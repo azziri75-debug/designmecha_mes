@@ -324,7 +324,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
         } else if (initialItems && initialItems.length > 0) {
             // 1. 공급사 자동 매칭 보강
             const firstItem = initialItems[0];
-            const rawPartnerName = (firstItem.partner_name || firstItem.supplier_name || '').trim();
+            const rawPartnerName = (firstItem.requested_partner_name || firstItem.partner_name || firstItem.supplier_name || '').trim();
             const foundPartner = rawPartnerName
                 ? partners.find(p =>
                     p.name.trim() === rawPartnerName ||
@@ -365,12 +365,15 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                     
                     if (purchaseTypeState === 'CONSUMABLE' || isConsumableOrder) {
                         const cObj = item?.consumable || item?.product || {};
-                        parsedProductId = item?.consumable_id || item?.consumableId || cObj?.id || '';
+                        parsedProductId = item?.product_id || item?.consumable_id || item?.consumableId || cObj?.id || '';
                         parsedProductName = item?.requested_item_name || item?.consumable_name || cObj?.name || item?.product_name || item?.name || '';
-                        parsedSpec = item?.remarks || item?.consumable_spec || cObj?.specification || item?.specification || '';
+                        parsedSpec = item?.requested_spec || item?.consumable_spec || cObj?.specification || item?.specification || '';
 
                         if (!parsedProductId && parsedProductName && products.length > 0) {
-                            const autoMatch = products.find(p => p.name.trim() === parsedProductName.trim());
+                            const targetName = parsedProductName.trim().toLowerCase();
+                            const autoMatch =
+                                products.find(p => p.item_type === 'CONSUMABLE' && (p.name || '').trim().toLowerCase() === targetName) ||
+                                products.find(p => (p.name || '').trim().toLowerCase() === targetName);
                             if (autoMatch) parsedProductId = autoMatch.id;
                         }
                     } else {
@@ -396,6 +399,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                             || (item?.cost && item?.quantity ? Math.round(item.cost / item.quantity) : 0)
                             || (masterProduct?.recent_price ?? 0),
                         material: item.material || masterProduct?.material || '',
+                        manufacturer: item.manufacturer || item.requested_manufacturer || '',
                         note: item.note || item.remarks || '',
                         production_plan_item_id: item.type === 'PENDING' ? item.id : (item.production_plan_item_id || null),
                         consumable_purchase_wait_id: isConsumableOrder ? item.id : (item.consumable_purchase_wait_id || null),
@@ -435,10 +439,27 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
             if (!prev.items || prev.items.length === 0) return prev;
             let needsUpdate = false;
             const newItems = prev.items.map(item => {
-                if (!item.product_id) return item;
-                const product = products.find(p => String(p.id) === String(item.product_id));
+                let targetProductId = item.product_id;
+                let product = targetProductId
+                    ? products.find(p => String(p.id) === String(targetProductId))
+                    : null;
+
+                if (!product && item.product_name) {
+                    const targetName = item.product_name.trim().toLowerCase();
+                    product = (purchaseTypeState === 'CONSUMABLE'
+                        ? products.find(p => p.item_type === 'CONSUMABLE' && (p.name || '').trim().toLowerCase() === targetName)
+                        : null) || products.find(p => (p.name || '').trim().toLowerCase() === targetName);
+                    if (product) {
+                        targetProductId = product.id;
+                    }
+                }
+
                 if (!product) return item;
                 const updated = { ...item };
+                if (!item.product_id && targetProductId) {
+                    updated.product_id = targetProductId;
+                    needsUpdate = true;
+                }
                 if (!item.material && product.material) {
                     updated.material = product.material;
                     needsUpdate = true;
@@ -475,7 +496,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
         if (!isOpen || !partners.length || !initialItems?.length) return;
         if (formData.partner_id) return; // 이미 설정된 경우 skip
         const firstItem = initialItems[0];
-        const rawName = (firstItem.partner_name || firstItem.supplier_name || '').trim();
+        const rawName = (firstItem.requested_partner_name || firstItem.partner_name || firstItem.supplier_name || '').trim();
         if (!rawName) return;
         const found = partners.find(p =>
             p.name.trim() === rawName ||
@@ -674,6 +695,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                     note: item.note || '',
                     order_size: item.order_size || '',
                     material: item.material || '',
+                    manufacturer: item.manufacturer || '',
                     currency: isImport ? 'USD' : 'KRW',
                     production_plan_item_id: item.production_plan_item_id || null,
                     material_requirement_id: item.material_requirement_id || null,

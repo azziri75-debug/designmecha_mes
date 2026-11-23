@@ -529,17 +529,19 @@ async def get_consumable_waits(
         .options(
             selectinload(ConsumablePurchaseWait.product).options(
                 selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                selectinload(Product.bom_items)
+                selectinload(Product.bom_items).selectinload(BOM.child_product),
+                selectinload(Product.price_history)
             ),
             selectinload(ConsumablePurchaseWait.approval_document)
-        )
+        )\
+        .order_by(desc(ConsumablePurchaseWait.created_at), desc(ConsumablePurchaseWait.id))
     
     if major_group_id and str(major_group_id).isdigit():
         major_group_id_int = int(major_group_id)
         from app.models.product import ProductGroup
         subquery = select(ConsumablePurchaseWait.id).join(Product).join(ProductGroup, Product.group_id == ProductGroup.id)\
                      .where(or_(ProductGroup.id == major_group_id_int, ProductGroup.parent_id == major_group_id_int))
-        query = query.where(ConsumablePurchaseWait.id.in_(subquery))
+        query = query.where(or_(ConsumablePurchaseWait.id.in_(subquery), ConsumablePurchaseWait.product_id.is_(None)))
     
     result = await db.execute(query)
     waits = result.scalars().all()
@@ -571,6 +573,8 @@ async def get_consumable_waits(
     filtered_waits = []
     for wait in waits:
         if wait.approval_document:
+            if wait.approval_document.deleted_at is not None:
+                continue
             wait.approval_title = wait.approval_document.title
             if wait.approval_document.author_id in author_map:
                 wait.author_name = author_map[wait.approval_document.author_id]
@@ -582,16 +586,55 @@ async def get_consumable_waits(
                 continue
             wait.original_quantity = orig_qty
             wait.ordered_quantity = ordered_qty
-            wait_out = schemas.ConsumablePurchaseWait.model_validate(wait)
+            wait_out = schemas.ConsumablePurchaseWaitResponse.model_validate(wait)
             wait_out.quantity = remaining_qty
             filtered_waits.append(wait_out)
         else:
             wait.original_quantity = orig_qty
             wait.ordered_quantity = ordered_qty
-            wait_out = schemas.ConsumablePurchaseWait.model_validate(wait)
+            wait_out = schemas.ConsumablePurchaseWaitResponse.model_validate(wait)
             filtered_waits.append(wait_out)
 
     return filtered_waits
+
+
+@router.post("/purchase/consumable-waits/sync-approved")
+async def sync_approved_consumable_waits(
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Any = Depends(deps.get_current_user),
+):
+    """이미 결재 완료(COMPLETED)되었으나 발주대기에 누락된 소모품 구매신청서를 일괄 동기화"""
+    from app.models.approval import ApprovalDocument, ApprovalStatus
+    from app.api.endpoints.approval import process_consumables
+
+    existing_app_ids_subq = select(ConsumablePurchaseWait.approval_id).distinct()
+    stmt = (
+        select(ApprovalDocument)
+        .where(
+            ApprovalDocument.doc_type.in_(["CONSUMABLES_PURCHASE", "SUPPLIES"]),
+            ApprovalDocument.status == ApprovalStatus.COMPLETED,
+            ApprovalDocument.deleted_at.is_(None),
+            ApprovalDocument.id.notin_(existing_app_ids_subq),
+        )
+        .order_by(ApprovalDocument.created_at.desc())
+    )
+    missing_docs = (await db.execute(stmt)).scalars().all()
+    if not missing_docs:
+        return {"synced_docs": 0, "created_waits": 0, "message": "누락된 결재 완료 소모품 구매신청서가 없습니다."}
+
+    before_cnt = int((await db.execute(select(func.count(ConsumablePurchaseWait.id)))).scalar() or 0)
+    synced_docs = 0
+    for doc in missing_docs:
+        await process_consumables(db, doc)
+        synced_docs += 1
+    await db.commit()
+    after_cnt = int((await db.execute(select(func.count(ConsumablePurchaseWait.id)))).scalar() or 0)
+    created_waits = max(0, after_cnt - before_cnt)
+    return {
+        "synced_docs": synced_docs,
+        "created_waits": created_waits,
+        "message": f"결재 완료된 소모품 신청서 {synced_docs}건에서 {created_waits}개 품목을 발주대기로 불러왔습니다.",
+    }
 
 @router.get("/purchase/consumables/match", response_model=List[schemas.Product])
 async def match_consumables(
@@ -661,24 +704,28 @@ async def register_consumable_order(
             next_seq = 1
     order_no = f"PO-{today_str}-{next_seq:03d}"
     
+    order_qty = int(req.quantity) if (req.quantity and int(req.quantity) > 0) else int(wait_item.quantity or 0)
+    unit_price_val = float(req.unit_price or 0)
+    total_amount_val = round(order_qty * unit_price_val, 2)
+
     new_po = PurchaseOrder(
         order_no=order_no,
         partner_id=req.partner_id,
         order_date=date.today(),
         status=PurchaseStatus.PENDING,
         purchase_type="CONSUMABLE",
+        total_amount=total_amount_val,
         note=req.note
     )
     db.add(new_po)
     await db.flush()
     
     # 4. Create Purchase Order Item (support split quantity)
-    order_qty = int(req.quantity) if (req.quantity and int(req.quantity) > 0) else int(wait_item.quantity or 0)
     po_item = PurchaseOrderItem(
         purchase_order_id=new_po.id,
         product_id=product_id,
         quantity=order_qty,
-        unit_price=req.unit_price,
+        unit_price=unit_price_val,
         manufacturer=req.manufacturer or wait_item.requested_manufacturer,
         consumable_purchase_wait_id=wait_item.id
     )
@@ -1104,6 +1151,11 @@ async def create_purchase_order(
         filtered_data["status"] = PurchaseStatus.PENDING
         if not filtered_data.get("purchase_type"):
             filtered_data["purchase_type"] = "PART"
+        if not filtered_data.get("total_amount"):
+            filtered_data["total_amount"] = round(
+                sum(int(it.quantity or 0) * float(it.unit_price or 0) for it in (order_in.items or [])),
+                2
+            )
 
         db_order = PurchaseOrder(**filtered_data)
         db.add(db_order)
@@ -1118,6 +1170,7 @@ async def create_purchase_order(
                 note=item.note,
                 order_size=item.order_size,
                 material=item.material,
+                manufacturer=getattr(item, "manufacturer", None),
                 production_plan_item_id=item.production_plan_item_id,
                 material_requirement_id=item.material_requirement_id,
                 consumable_purchase_wait_id=item.consumable_purchase_wait_id

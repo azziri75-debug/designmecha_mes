@@ -6,7 +6,7 @@ import {
     TableContainer, TableHead, TableRow, Chip, IconButton, Tabs, Tab, Checkbox, Tooltip,
     FormControlLabel, Switch, Collapse
 } from '@mui/material';
-import { Add as AddIcon, Edit as EditIcon, Print as PrintIcon, Delete as DeleteIcon, Description as DescIcon, AttachFile as AttachIcon, Send as SendIcon, CheckCircle as CheckCircleIcon } from '@mui/icons-material';
+import { Add as AddIcon, Edit as EditIcon, Print as PrintIcon, Delete as DeleteIcon, Description as DescIcon, AttachFile as AttachIcon, Send as SendIcon, CheckCircle as CheckCircleIcon, Sync as SyncIcon } from '@mui/icons-material';
 import api from '../lib/api';
 import { cn, safeParseJSON } from '../lib/utils';
 import ResizableTable from '../components/ResizableTable';
@@ -98,6 +98,7 @@ const PurchasePage = ({ type }) => {
     const [initialModalItems, setInitialModalItems] = useState([]);
     const [consumableModalOpen, setConsumableModalOpen] = useState(false);
     const [selectedConsumableWaitItem, setSelectedConsumableWaitItem] = useState(null);
+    const [syncingWaits, setSyncingWaits] = useState(false);
 
     // 견적의뢰서/구매발주서 모달
     const [sheetModalOpen, setSheetModalOpen] = useState(false);
@@ -361,6 +362,26 @@ const PurchasePage = ({ type }) => {
             alert('삭제 실패: ' + (error.response?.data?.detail || error.message));
         }
     };
+
+    const handleSyncApprovedConsumables = async () => {
+        setSyncingWaits(true);
+        try {
+            const res = await api.post('/purchasing/purchase/consumable-waits/sync-approved');
+            alert(res.data?.message || '동기화가 완료되었습니다.');
+            fetchPendingItems();
+        } catch (error) {
+            console.error('Sync failed', error);
+            alert('불러오기 실패: ' + (error.response?.data?.detail || error.message));
+        } finally {
+            setSyncingWaits(false);
+        }
+    };
+
+    const pendingCols = type === 'CONSUMABLE'
+        ? (currentUser?.user_type === 'ADMIN'
+            ? PENDING_CONSUMABLE_COLS
+            : PENDING_CONSUMABLE_COLS.filter(c => c.key !== 'delete'))
+        : PENDING_COLS;
 
     const handleTabChange = (event, newValue) => {
         setTabValue(newValue);
@@ -758,7 +779,18 @@ const PurchasePage = ({ type }) => {
                                 </span>
                             )}
                         </Box>
-                        <Box sx={{ display: 'flex', gap: 1 }}>
+                        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                            {type === 'CONSUMABLE' && (
+                                <Button
+                                    variant="outlined"
+                                    color="info"
+                                    startIcon={<SyncIcon />}
+                                    onClick={handleSyncApprovedConsumables}
+                                    disabled={syncingWaits}
+                                >
+                                    {syncingWaits ? '불러오는 중...' : '결재완료 누락건 불러오기'}
+                                </Button>
+                            )}
                             <Button
                                 variant="outlined"
                                 color="error"
@@ -779,15 +811,15 @@ const PurchasePage = ({ type }) => {
                         </Box>
                     </Box>
                     <ResizableTable
-                        columns={type === 'CONSUMABLE' ? PENDING_CONSUMABLE_COLS : PENDING_COLS}
+                        columns={pendingCols}
                         className="w-full text-left text-sm"
                         theadClassName="bg-gray-800/80 text-gray-400 font-semibold text-xs uppercase tracking-wider border-b border-gray-700"
                         thClassName="px-4 py-3"
                     >
                         {loading ? (
-                            <tr><td colSpan={(type === 'CONSUMABLE' ? PENDING_CONSUMABLE_COLS : PENDING_COLS).length} className="px-4 py-12 text-center text-gray-400 animate-pulse">데이터 로딩 중...</td></tr>
+                            <tr><td colSpan={pendingCols.length} className="px-4 py-12 text-center text-gray-400 animate-pulse">데이터 로딩 중...</td></tr>
                         ) : pendingItems.length === 0 ? (
-                            <tr><td colSpan={(type === 'CONSUMABLE' ? PENDING_CONSUMABLE_COLS : PENDING_COLS).length} className="px-4 py-12 text-center text-gray-500">발주 대기 중인 품목이 없습니다.</td></tr>
+                            <tr><td colSpan={pendingCols.length} className="px-4 py-12 text-center text-gray-500">발주 대기 중인 품목이 없습니다.</td></tr>
                         ) : (
                             pendingItems.map((item) => (
                                 <tr 

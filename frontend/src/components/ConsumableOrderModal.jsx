@@ -25,10 +25,10 @@ const NewPartnerForm = ({ defaultName, onSuccess, onCancel }) => {
         try {
             const res = await api.post('/basics/partners/', {
                 name: name.trim(),
-                type: 'SUPPLIER',
+                partner_type: ['SUPPLIER'],
                 phone: phone || null,
                 email: email || null,
-                manager_name: manager || null,
+                representative: manager || null,
             });
             alert(`거래처 '${res.data.name}'이(가) 등록되었습니다.`);
             onSuccess(res.data);

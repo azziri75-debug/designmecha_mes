@@ -931,7 +931,11 @@ async def process_approval(
 ):
     """승인 또는 반려 처리"""
     # 1. 문서 및 내 단계 찾기
-    result = await db.execute(select(ApprovalDocument).where(ApprovalDocument.id == doc_id))
+    result = await db.execute(
+        select(ApprovalDocument)
+        .options(selectinload(ApprovalDocument.author))
+        .where(ApprovalDocument.id == doc_id)
+    )
     doc = result.scalars().first()
     if not doc:
         raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
@@ -1138,62 +1142,89 @@ def calculate_ot_details(record_date, start_time_str, end_time_str):
         return None
 
 async def process_consumables(db: AsyncSession, doc: ApprovalDocument):
-    """결재 완료된 소모품 신청서를 기반으로 품목 마스터 자동 등록 및 발주 대기 생성"""
+    """결재 완료된 소모품 신청서를 기반으로 발주 대기 생성 (멱등성 보장)"""
     print(f"[DEBUG] process_consumables called for Doc ID: {doc.id}, Type: {doc.doc_type}")
     try:
-        
+        # 이미 해당 결재문서로 생성된 발주대기가 있으면 중복 생성하지 않음
+        existing_res = await db.execute(
+            select(ConsumablePurchaseWait.id)
+            .where(ConsumablePurchaseWait.approval_id == doc.id)
+            .limit(1)
+        )
+        if existing_res.scalar_one_or_none() is not None:
+            print(f"[DEBUG] ConsumablePurchaseWait already exists for Doc ID: {doc.id}. Skipping.")
+            return
+
         content = doc.content or {}
         items = content.get("items")
         print(f"[DEBUG] Items in doc {doc.id}: {items}")
-        
+
         # 만약 과거 데이터라서 문자열(Textarea)로 들어왔다면 무시 (하위 호환)
         if not items or not isinstance(items, list):
             print(f"[DEBUG] No items list found in doc {doc.id}. Skipping.")
             return
-            
+
+        # AsyncSession에서 doc.author 지연 로드 시 MissingGreenlet 방지를 위해 명시적으로 조회
+        requester_name = None
+        department = (content.get("dept") or "").strip() or None
+        if doc.author_id:
+            author_res = await db.execute(
+                select(Staff)
+                .options(selectinload(Staff.dept))
+                .where(Staff.id == doc.author_id)
+            )
+            author = author_res.scalars().first()
+            if author:
+                requester_name = author.name
+                dept_name = (author.dept.name if author.dept else None) or author.department
+                if dept_name:
+                    department = dept_name
+
         for item in items:
             # Handle potential non-dict items (legacy or malformed data)
             if not isinstance(item, dict):
                 print(f"[DEBUG] Skipping non-dict item in consumables: {item}")
                 continue
-                
-            name = item.get("product_name")
+
+            name = str(item.get("product_name") or item.get("name") or "").strip()
             qty_val = item.get("quantity", 1)
             try:
-                qty = int(qty_val) if qty_val else 1
+                qty = max(1, int(float(qty_val))) if qty_val not in (None, "") else 1
             except (ValueError, TypeError):
                 qty = 1
-            remarks = item.get("remarks", "")
-            spec = item.get("spec", "")
-            manufacturer = item.get("manufacturer", "")
+            remarks = str(item.get("remarks") or "").strip() or None
+            spec = str(item.get("spec") or "").strip() or None
+            manufacturer = str(item.get("manufacturer") or "").strip() or None
             # 신청서 폼에서 직접 입력한 거래처명 사용
-            partner_name = item.get("partner_name", "") or item.get("supplier", "")
-            
-            if not name: 
+            partner_name = str(item.get("partner_name") or item.get("supplier") or "").strip() or None
+
+            if not name:
                 print("[DEBUG] Skipping item with no product_name")
                 continue
-            
+
             print(f"[DEBUG] Adding to ConsumablePurchaseWait (No Master Create): {name}, Qty: {qty}, Spec: {spec}")
-            
+
             # 대기열 등록 (품목 마스터 없이 기안 텍스트 그대로 저장)
             wait_record = ConsumablePurchaseWait(
                 approval_id=doc.id,
                 product_id=None,
                 requested_item_name=name,
-                requested_spec=spec or None,
-                requested_manufacturer=manufacturer or None,
-                requested_partner_name=partner_name or None,
+                requested_spec=spec,
+                requested_manufacturer=manufacturer,
+                requested_partner_name=partner_name,
                 quantity=qty,
                 remarks=remarks,
-                requester_name=doc.author.name if doc.author else None,
-                department=doc.author.department if doc.author else None,
-                status="PENDING" # Explicitly set
+                requester_name=requester_name,
+                department=department,
+                status="PENDING"  # Explicitly set
             )
             db.add(wait_record)
-            
+
         await db.flush()
         print(f"[DEBUG] process_consumables completed for Doc ID: {doc.id}")
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         print(f"Error processing consumables: {e}")
 
 async def create_attendance_record(db: AsyncSession, doc: ApprovalDocument):
@@ -1486,7 +1517,7 @@ async def update_document(
         # 관계형 데이터 로드 (is_editable에서 필요)
         result = await db.execute(
             select(ApprovalDocument)
-            .options(selectinload(ApprovalDocument.steps))
+            .options(selectinload(ApprovalDocument.steps), selectinload(ApprovalDocument.author))
             .where(ApprovalDocument.id == doc_id)
         )
         doc = result.scalars().first()
@@ -1712,6 +1743,8 @@ async def update_document(
                 if doc.doc_type in ["VACATION", "EARLY_LEAVE", "OVERTIME", "LEAVE_REQUEST"]:
                     await db.execute(delete(EmployeeTimeRecord).where(EmployeeTimeRecord.approval_id == doc.id))
                     await create_attendance_record(db, doc)
+                elif doc.doc_type in ["SUPPLIES", "CONSUMABLES_PURCHASE"]:
+                    await process_consumables(db, doc)
     
         # 🚨 추가 로직: 업데이트 후 결재 대기/진행 중인 경우 다음 결재권자에게 이메일 & 푸시 발송
         if should_reset_status and doc.status in [ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]:
