@@ -80,7 +80,12 @@ const ChatbotWidget = ({ isMobile = false }) => {
         setSavingKey(true);
         try {
             const res = await api.put('/chatbot/api-key', { api_key: apiKeyInput.trim() });
-            setStatus((prev) => ({ ...prev, configured: Boolean(res.data?.configured) }));
+            setStatus((prev) => ({
+                ...prev,
+                configured: Boolean(res.data?.configured),
+                masked_key: res.data?.masked_key || null,
+                key_source: res.data?.key_source || null,
+            }));
             setApiKeyInput('');
             setShowKeyForm(false);
             alert('Gemini API 키가 저장되었습니다.');
@@ -177,6 +182,11 @@ const ChatbotWidget = ({ isMobile = false }) => {
                             <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
                                 <KeyRound className="w-3.5 h-3.5" />
                                 <span>Gemini API 키 설정 (운영 서버 DB 저장)</span>
+                            </div>
+                            <div className="text-[11px] text-gray-300 bg-gray-900/70 px-2.5 py-1.5 rounded border border-gray-700">
+                                {status.configured
+                                    ? `적용 키: ${status.masked_key || '설정됨'} (출처: ${status.key_source === 'db' ? 'DB 저장 키' : '서버 환경변수'})`
+                                    : '현재 설정된 키가 없습니다.'}
                             </div>
                             <div className="flex gap-2">
                                 <input

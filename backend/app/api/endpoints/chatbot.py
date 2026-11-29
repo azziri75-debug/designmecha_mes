@@ -65,16 +65,34 @@ def _is_admin_user(user: Staff) -> bool:
     return (getattr(user, "user_type", None) == "ADMIN") or bool(getattr(user, "is_sysadmin", False))
 
 
+def _extract_clean_api_key(raw: Optional[str]) -> str:
+    s = (raw or "").replace('"', "").replace("'", "").strip()
+    if not s:
+        return ""
+    m = re.search(r"AIza[0-9A-Za-z_-]{20,}", s)
+    if m:
+        return m.group(0)
+    return s
+
+
+def _mask_api_key(key: Optional[str]) -> Optional[str]:
+    if not key:
+        return None
+    if len(key) <= 12:
+        return f"*** ({len(key)}자)"
+    return f"{key[:6]}...{key[-4:]} ({len(key)}자)"
+
+
 async def _resolve_gemini_api_key(db: AsyncSession) -> tuple[str, Optional[str]]:
-    env_key = settings.GEMINI_API_KEY_STR
-    if env_key:
-        return env_key, "env"
     res = await db.execute(select(Company).order_by(Company.id.asc()).limit(1))
     comp = res.scalars().first()
     if comp and getattr(comp, "gemini_api_key", None):
-        db_key = str(comp.gemini_api_key).replace('"', "").replace("'", "").strip()
+        db_key = _extract_clean_api_key(str(comp.gemini_api_key))
         if db_key:
             return db_key, "db"
+    env_key = _extract_clean_api_key(settings.GEMINI_API_KEY_STR)
+    if env_key:
+        return env_key, "env"
     return "", None
 
 
@@ -88,6 +106,7 @@ async def get_chatbot_status(
         "configured": bool(key),
         "is_admin": _is_admin_user(current_user),
         "key_source": source,
+        "masked_key": _mask_api_key(key),
     }
 
 
@@ -99,7 +118,28 @@ async def update_chatbot_api_key(
 ):
     if not _is_admin_user(current_user):
         raise HTTPException(status_code=403, detail="관리자만 API 키를 설정할 수 있습니다.")
-    cleaned = (payload.api_key or "").replace('"', "").replace("'", "").strip()
+    cleaned = _extract_clean_api_key(payload.api_key)
+    if cleaned:
+        try:
+            resp = await asyncio.to_thread(
+                requests.get,
+                f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODELS[0]}",
+                params={"key": cleaned},
+                timeout=(5, 10),
+            )
+            if resp.status_code >= 400 and resp.status_code not in (429, 500, 502, 503, 504):
+                raise HTTPException(
+                    status_code=400,
+                    detail=_format_gemini_http_error(
+                        RuntimeError(f"HTTP {resp.status_code}: {resp.text[:400]}"),
+                        masked_key=_mask_api_key(cleaned),
+                    ),
+                )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            print(f"[CHATBOT] API key validation skipped due to network warning: {exc}")
+
     res = await db.execute(select(Company).order_by(Company.id.asc()).limit(1))
     comp = res.scalars().first()
     if not comp:
@@ -108,7 +148,14 @@ async def update_chatbot_api_key(
     else:
         comp.gemini_api_key = cleaned or None
     await db.commit()
-    return {"status": "ok", "configured": bool(cleaned)}
+
+    active_key, active_source = await _resolve_gemini_api_key(db)
+    return {
+        "status": "ok",
+        "configured": bool(active_key),
+        "masked_key": _mask_api_key(active_key),
+        "key_source": active_source,
+    }
 
 
 # ---------------------------------------------------------------------
@@ -746,10 +793,26 @@ async def _call_gemini_with_fallback(
     raise RuntimeError(f"Gemini API 호출 실패: {last_err}")
 
 
-def _format_gemini_http_error(err: Exception) -> str:
+def _format_gemini_http_error(err: Exception, masked_key: Optional[str] = None) -> str:
     s = re.sub(r"AIza[0-9A-Za-z_-]+", "***", str(err))
-    if "API_KEY_INVALID" in s or "HTTP 400" in s or "HTTP 403" in s:
-        return "Gemini API 키가 유효하지 않거나 권한이 없습니다. API 키를 다시 확인해 주세요."
+    key_info = f" [적용 키: {masked_key}]" if masked_key else ""
+    if "API_KEY_INVALID" in s or "API key not valid" in s or "API key expired" in s:
+        return f"Gemini API 키가 유효하지 않거나 만료되었습니다.{key_info} API 키를 다시 확인해 주세요."
+    if (
+        "HTTP 403" in s
+        or "PERMISSION_DENIED" in s
+        or "API_KEY_HTTP_REFERRER_BLOCKED" in s
+        or "API_KEY_IP_ADDRESS_BLOCKED" in s
+        or "referer" in s.lower()
+    ):
+        return (
+            f"Gemini API 키 권한/도메인(리퍼러)·IP 제한 오류입니다.{key_info} "
+            "Google Cloud에서 키 제한을 '없음'으로 설정해 주세요."
+        )
+    if "FAILED_PRECONDITION" in s:
+        return f"Gemini API 사용 지역 또는 프로젝트 설정 제한 오류입니다.{key_info}"
+    if "HTTP 400" in s or "INVALID_ARGUMENT" in s:
+        return f"AI 요청 형식 오류가 발생했습니다. 대화 초기화를 누른 후 다시 시도해 주세요. ({s[:120]})"
     if "HTTP 429" in s or "RESOURCE_EXHAUSTED" in s:
         return "무료 등급 분당 요청 한도(Quota)를 초과했습니다. 약 1분 후 다시 시도해 주세요."
     if "CERTIFICATE_VERIFY_FAILED" in s or "SSLError" in s:
@@ -793,11 +856,19 @@ async def ask_chatbot(
     contents: List[Dict[str, Any]] = []
     for h in (req.history or [])[-8:]:
         txt = (h.text or "").strip()
-        if not txt:
+        if not txt or txt.startswith("⚠️"):
             continue
         r = "model" if h.role in ("assistant", "model") else "user"
-        contents.append({"role": r, "parts": [{"text": txt}]})
-    contents.append({"role": "user", "parts": [{"text": message}]})
+        if not contents and r == "model":
+            continue
+        if contents and contents[-1]["role"] == r:
+            contents[-1]["parts"][0]["text"] += f"\n{txt}"
+        else:
+            contents.append({"role": r, "parts": [{"text": txt}]})
+    if contents and contents[-1]["role"] == "user":
+        contents[-1]["parts"][0]["text"] += f"\n{message}"
+    else:
+        contents.append({"role": "user", "parts": [{"text": message}]})
 
     step1_payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -811,7 +882,10 @@ async def ask_chatbot(
         resp1, used_model = await _call_gemini_with_fallback(api_key, step1_payload)
     except Exception as e:
         print(f"[CHATBOT] Step 1 error: {e}")
-        raise HTTPException(status_code=502, detail=_format_gemini_http_error(e))
+        raise HTTPException(
+            status_code=502,
+            detail=_format_gemini_http_error(e, masked_key=_mask_api_key(api_key)),
+        )
 
     candidates = resp1.get("candidates") or []
     if not candidates:
@@ -889,7 +963,10 @@ async def ask_chatbot(
         )
     except Exception as e:
         print(f"[CHATBOT] Step 2 error: {e}")
-        raise HTTPException(status_code=502, detail=_format_gemini_http_error(e))
+        raise HTTPException(
+            status_code=502,
+            detail=_format_gemini_http_error(e, masked_key=_mask_api_key(api_key)),
+        )
 
     cands2 = resp2.get("candidates") or []
     reply_texts = []
