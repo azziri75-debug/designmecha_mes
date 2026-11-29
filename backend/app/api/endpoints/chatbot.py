@@ -1,9 +1,10 @@
 import asyncio
 import json
-import urllib.error
-import urllib.request
+import re
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
+
+import requests
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -29,8 +30,6 @@ GEMINI_MODELS = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
     "gemini-flash-lite-latest",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
 ]
 
 NON_MES_OUT_OF_SCOPE_MSG = (
@@ -695,19 +694,17 @@ GEMINI_TOOLS_DECLARATION = [
 
 
 def _call_gemini_sync(api_key: str, model: str, body_dict: Dict[str, Any]) -> Dict[str, Any]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    req = urllib.request.Request(
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    resp = requests.post(
         url,
-        data=json.dumps(body_dict).encode("utf-8"),
+        params={"key": api_key},
+        data=json.dumps(body_dict, default=str),
         headers={"Content-Type": "application/json"},
-        method="POST",
+        timeout=(5, 15),
     )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {e.code}: {err_body}")
+    if resp.status_code >= 400:
+        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:500]}")
+    return resp.json()
 
 
 def _sanitize_model_content_for_fallback(model_content: Dict[str, Any]) -> Dict[str, Any]:
@@ -750,12 +747,16 @@ async def _call_gemini_with_fallback(
 
 
 def _format_gemini_http_error(err: Exception) -> str:
-    s = str(err)
+    s = re.sub(r"AIza[0-9A-Za-z_-]+", "***", str(err))
     if "API_KEY_INVALID" in s or "HTTP 400" in s or "HTTP 403" in s:
         return "Gemini API 키가 유효하지 않거나 권한이 없습니다. API 키를 다시 확인해 주세요."
     if "HTTP 429" in s or "RESOURCE_EXHAUSTED" in s:
-        return "AI 요청 한도(Quota)를 초과했습니다. 잠시 후 다시 시도해 주세요."
-    return "AI 서비스가 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주세요."
+        return "무료 등급 분당 요청 한도(Quota)를 초과했습니다. 약 1분 후 다시 시도해 주세요."
+    if "CERTIFICATE_VERIFY_FAILED" in s or "SSLError" in s:
+        return f"서버 SSL 인증서 검증 오류가 발생했습니다. ({s[:120]})"
+    if "ReadTimeout" in s or "ConnectTimeout" in s or "timed out" in s:
+        return "AI 서버 응답 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요."
+    return f"AI 서비스 연결 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요. ({s[:120]})"
 
 
 @router.post("/ask")
