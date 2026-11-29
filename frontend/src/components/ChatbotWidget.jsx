@@ -4,15 +4,17 @@ import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 
 const QUICK_PROMPTS = [
-    '내 남은 연차 알려줘',
+    '이번 달 수주·매출 현황 알려줘',
+    '미납 수주 및 최근 납품 내역',
     '현재 생산중인 품목 알려줘',
     '재고 현황 요약해줘',
-    '내 오늘 업무 요약해줘',
+    '거래처 목록 요약해줘',
+    '내 남은 연차 알려줘',
 ];
 
 const INITIAL_BOT_MESSAGE = {
     role: 'assistant',
-    text: '안녕하세요! DESIGNMECHA MES AI 도우미입니다.\n재고 문의, 현재 생산중인 품목, 남은 연차·근태, 작업일지 등 시스템에 등록된 업무 정보를 물어보세요.',
+    text: '안녕하세요! DESIGNMECHA MES AI 도우미입니다.\n수주·납품·거래처·품목/BOM·생산·구매/외주·재고·품질·결산·전자결재·근태·작업일지 등 시스템에 등록된 모든 업무 정보를 물어보세요.',
 };
 
 const ChatbotWidget = ({ isMobile = false }) => {
@@ -266,7 +268,7 @@ const ChatbotWidget = ({ isMobile = false }) => {
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
                             onKeyDown={handleKeyDown}
-                            placeholder="재고, 생산현황, 연차, 작업일지 등을 질문하세요..."
+                            placeholder="수주, 납품, 거래처, 생산, 구매/외주, 재고, 품질, 결산, 연차 등을 질문하세요..."
                             className="flex-1 resize-none px-3 py-2 bg-gray-800 border border-gray-700 rounded-xl text-xs text-white placeholder-gray-400 outline-none focus:border-blue-500 max-h-24"
                         />
                         <button
