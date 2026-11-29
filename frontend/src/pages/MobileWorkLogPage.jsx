@@ -376,9 +376,7 @@ const MobileWorkLogPage = () => {
         if (
             useHistoryBack &&
             (searchParams.get('docId') || searchParams.get('create')) &&
-            window.history.state &&
-            !window.history.state.__mesGuard &&
-            !window.history.state.__mesExitBase
+            (window.history.state?.idx ?? 0) > 0
         ) {
             navigate(-1);
             return;
@@ -1316,9 +1314,7 @@ const MobileWorkLogPage = () => {
                                         onClick={() => {
                                             if (
                                                 searchParams.get('step') === 'form' &&
-                                                window.history.state &&
-                                                !window.history.state.__mesGuard &&
-                                                !window.history.state.__mesExitBase
+                                                (window.history.state?.idx ?? 0) > 0
                                             ) {
                                                 navigate(-1);
                                             } else {

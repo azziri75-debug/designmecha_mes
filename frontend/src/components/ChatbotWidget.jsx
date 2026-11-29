@@ -152,17 +152,26 @@ const ChatbotWidget = ({ isMobile: isMobileProp = false }) => {
                         right: isMobile ? '16px' : '24px',
                         width: isMobile ? '52px' : '56px',
                         height: isMobile ? '52px' : '56px',
+                        borderRadius: '9999px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: 'none',
+                        cursor: 'pointer',
                         zIndex: 1250,
                         backgroundColor: '#2563eb',
                         color: '#ffffff',
+                        boxShadow: '0 10px 25px rgba(30, 58, 138, 0.45)',
+                        transform: 'translate3d(0, 0, 0)',
+                        WebkitTransform: 'translate3d(0, 0, 0)',
                     }}
                     className={
                         isMobile
-                            ? 'rounded-full hover:bg-blue-500 shadow-xl shadow-blue-900/40 flex items-center justify-center transition-transform active:scale-95'
-                            : 'rounded-full hover:bg-blue-500 shadow-xl shadow-blue-900/40 flex items-center justify-center transition-transform hover:scale-105'
+                            ? 'hover:bg-blue-500 transition-transform active:scale-95'
+                            : 'hover:bg-blue-500 transition-transform hover:scale-105'
                     }
                 >
-                    <Bot className="w-7 h-7" />
+                    <Bot width={28} height={28} style={{ width: 28, height: 28, display: 'block', flexShrink: 0 }} />
                 </button>
             )}
 

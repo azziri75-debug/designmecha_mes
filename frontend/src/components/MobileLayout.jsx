@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Outlet, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import {
     BottomNavigation,
@@ -15,8 +15,6 @@ import {
     MenuItem,
     Fab,
     Zoom,
-    Snackbar,
-    Button,
 } from '@mui/material';
 import {
     Assignment as AssignmentIcon,
@@ -36,7 +34,6 @@ import { useAuth } from '../contexts/AuthContext';
 import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useWorkOrderBadge } from '../contexts/WorkOrderBadgeContext';
 import usePushNotifications from '../hooks/usePushNotifications';
-import { wasOverlayJustPopped } from '../hooks/useOverlayBack';
 import TodayDutyBanner from './TodayDutyBanner';
 
 const MobileLayout = () => {
@@ -51,11 +48,6 @@ const MobileLayout = () => {
     
     const [anchorEl, setAnchorEl] = useState(null);
     const [showScrollTop, setShowScrollTop] = useState(false);
-    const [exitToastOpen, setExitToastOpen] = useState(false);
-    const exitTimerRef = useRef(null);
-    const isAtHomeRef = useRef(true);
-    const navigateRef = useRef(navigate);
-    navigateRef.current = navigate;
 
     const handlePushClick = async () => {
         if (!push.supported) {
@@ -120,17 +112,6 @@ const MobileLayout = () => {
         (searchParams.get('tab') === '0' || !searchParams.get('tab')) &&
         !isSubView;
 
-    useEffect(() => {
-        isAtHomeRef.current = isAtHome;
-        if (!isAtHome && exitToastOpen) {
-            if (exitTimerRef.current) {
-                clearTimeout(exitTimerRef.current);
-                exitTimerRef.current = null;
-            }
-            setExitToastOpen(false);
-        }
-    }, [isAtHome, exitToastOpen]);
-
     const handleTabChange = (event, newValue) => {
         const currentTab = getActiveTab();
         if (newValue === currentTab && !isSubView) {
@@ -153,76 +134,26 @@ const MobileLayout = () => {
         }
     };
 
-    // Hardware Back Button Handling (1회 마운트 + 2회 뒤로가기 종료)
+    // 딥링크 직접 진입 시 최하단에 홈(/mobile/work-logs?tab=0) 엔트리를 한 번만 구성
     useEffect(() => {
-        const curState = (window.history.state && typeof window.history.state === 'object')
-            ? window.history.state
-            : {};
-
-        if (curState.__mesExitBase === true) {
-            window.history.pushState(
-                { ...curState, __mesExitBase: false, __mesGuard: true },
-                '',
-                window.location.href
-            );
-        } else if (!sessionStorage.getItem('__mesBaseReady')) {
-            window.history.replaceState(
-                { ...curState, __mesExitBase: true },
-                '',
-                window.location.href
-            );
+        if (!sessionStorage.getItem('__mesBaseReady')) {
             sessionStorage.setItem('__mesBaseReady', '1');
-            window.history.pushState(
-                { ...curState, __mesExitBase: false, __mesGuard: true },
-                '',
-                window.location.href
-            );
+            const curIdx = window.history.state?.idx ?? 0;
+            if (!isAtHome && curIdx === 0) {
+                const currentHref = window.location.href;
+                const baseState = (window.history.state && typeof window.history.state === 'object')
+                    ? window.history.state
+                    : { usr: null, key: 'default', idx: 0 };
+                window.history.replaceState({ ...baseState, idx: 0 }, '', '/mobile/work-logs?tab=0');
+                window.history.pushState({ ...baseState, key: `${baseState.key || 'init'}_dl`, idx: 1 }, '', currentHref);
+            }
         }
-
-        const handlePopState = (event) => {
-            if (wasOverlayJustPopped()) return;
-
-            if (event.state?.__mesExitBase === true) {
-                if (!isAtHomeRef.current) {
-                    const homeUrl = '/mobile/work-logs?tab=0';
-                    window.history.pushState(
-                        { ...(event.state || {}), __mesExitBase: false, __mesGuard: true },
-                        '',
-                        homeUrl
-                    );
-                    navigateRef.current(homeUrl, { replace: true });
-                    return;
-                }
-
-                setExitToastOpen(true);
-                if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
-                exitTimerRef.current = setTimeout(() => {
-                    exitTimerRef.current = null;
-                    setExitToastOpen(false);
-                    if (window.history.state?.__mesExitBase === true) {
-                        window.history.pushState(
-                            { ...(window.history.state || {}), __mesExitBase: false, __mesGuard: true },
-                            '',
-                            window.location.href
-                        );
-                    }
-                }, 2500);
-            }
-        };
-
-        window.addEventListener('popstate', handlePopState);
-        return () => {
-            window.removeEventListener('popstate', handlePopState);
-            if (exitTimerRef.current) {
-                clearTimeout(exitTimerRef.current);
-                exitTimerRef.current = null;
-            }
-        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     // Header Back Button Logic
     const handleHeaderBack = () => {
-        if (window.history.state && !window.history.state.__mesGuard && !window.history.state.__mesExitBase) {
+        if ((window.history.state?.idx ?? 0) > 0) {
             navigate(-1);
             return;
         }
@@ -242,23 +173,6 @@ const MobileLayout = () => {
             setSearchParams(next, { replace: true });
         } else {
             navigate('/mobile/work-logs?tab=0', { replace: true });
-        }
-    };
-
-    const handleForceExit = () => {
-        if (exitTimerRef.current) {
-            clearTimeout(exitTimerRef.current);
-            exitTimerRef.current = null;
-        }
-        setExitToastOpen(false);
-        try {
-            navigator.app?.exitApp?.();
-        } catch {
-            // ignore
-        }
-        window.close();
-        if (window.history.length > 1) {
-            window.history.back();
         }
     };
 
@@ -429,17 +343,6 @@ const MobileLayout = () => {
                     <BottomNavigationAction label="재고현황" icon={<InventoryIcon />} />
                 </BottomNavigation>
             </Paper>
-            <Snackbar
-                open={exitToastOpen}
-                message="'뒤로' 버튼을 한 번 더 누르면 종료됩니다."
-                anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-                sx={{ bottom: { xs: 76, sm: 24 }, zIndex: 1400 }}
-                action={
-                    <Button color="warning" size="small" onClick={handleForceExit} sx={{ fontWeight: 'bold' }}>
-                        종료
-                    </Button>
-                }
-            />
         </Box>
     );
 };
