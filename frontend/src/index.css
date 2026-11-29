@@ -274,3 +274,18 @@ html.light-mode .bg-gray-900 table { background-color: #f8fafc !important; }
 /* 스크롤바 */
 html.light-mode ::-webkit-scrollbar-track { background: #e2e8f0 !important; }
 html.light-mode ::-webkit-scrollbar-thumb { background-color: #94a3b8 !important; }
+
+/* 챗봇 위젯 라이트모드 색상 보호 (전역 !important 오버라이드 차단) */
+html.light-mode .mes-chatbot-root .text-white { color: #ffffff !important; }
+html.light-mode .mes-chatbot-root .text-gray-100 { color: #f3f4f6 !important; }
+html.light-mode .mes-chatbot-root .text-gray-200 { color: #e5e7eb !important; }
+html.light-mode .mes-chatbot-root .text-gray-300 { color: #d1d5db !important; }
+html.light-mode .mes-chatbot-root .bg-gray-900 { background-color: #111827 !important; }
+html.light-mode .mes-chatbot-root .bg-gray-800 { background-color: #1f2937 !important; }
+html.light-mode .mes-chatbot-root .bg-gray-950\/60 { background-color: rgba(3, 7, 18, 0.85) !important; }
+html.light-mode .mes-chatbot-root input,
+html.light-mode .mes-chatbot-root textarea {
+    background-color: #1f2937 !important;
+    color: #ffffff !important;
+    border-color: #374151 !important;
+}

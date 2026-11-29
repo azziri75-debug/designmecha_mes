@@ -15,6 +15,7 @@ import {
 } from '@mui/icons-material';
 import api from '../lib/api';
 import useSSE from '../hooks/useSSE';
+import useOverlayBack from '../hooks/useOverlayBack';
 
 const TYPE_MAP = {
     PRODUCED: '제품',
@@ -281,6 +282,9 @@ const MobileInventoryPage = () => {
     // 편집
     const [editingStock, setEditingStock] = useState(null);
     const [editOpen, setEditOpen] = useState(false);
+
+    useOverlayBack(filterOpen, () => setFilterOpen(false), 'mobile-inv-filter');
+    useOverlayBack(editOpen, () => setEditOpen(false), 'mobile-inv-edit');
 
     const fetchGroups = async () => {
         try {

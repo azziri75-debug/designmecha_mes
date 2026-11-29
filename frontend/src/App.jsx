@@ -5,6 +5,7 @@ import Layout from './components/Layout';
 import LoginPage from './pages/LoginPage';
 import MobileLayout from './components/MobileLayout';
 import MobileRedirectHandler from './components/MobileRedirectHandler';
+import ChatbotWidget from './components/ChatbotWidget';
 
 // 페이지별 코드 스플리팅 (초기 번들 다운로드 및 파싱 속도 대폭 개선)
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -49,15 +50,9 @@ const ProtectedRoute = ({ children, menuKey }) => {
   return children;
 };
 
-const RootRedirect = () => {
-  const { user } = useAuth();
-  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-
-  if (isMobile && user) {
-    return <Navigate to="/mobile/work-logs" replace />;
-  }
-  return <Dashboard />;
-};
+const isMobileDevice = () =>
+  typeof navigator !== 'undefined' &&
+  /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
 const App = () => {
   const { user } = useAuth();
@@ -76,30 +71,38 @@ const App = () => {
       <MobileRedirectHandler />
       <Suspense fallback={<PageLoader />}>
         <Routes>
-          <Route path="/login" element={<Navigate to="/" replace />} />
-          <Route path="/" element={<Layout />}>
-            <Route index element={<RootRedirect />} />
-            <Route path="basics" element={<ProtectedRoute menuKey="basics"><BasicsPage /></ProtectedRoute>} />
-            <Route path="products/produced" element={<ProtectedRoute menuKey="products_produced"><ProductsPage type="PRODUCED" /></ProtectedRoute>} />
-            <Route path="products/parts" element={<ProtectedRoute menuKey="products_parts"><ProductsPage type="PART" /></ProtectedRoute>} />
-            <Route path="products/consumables" element={<ProtectedRoute menuKey="products_consumables"><ProductsPage type="CONSUMABLE" /></ProtectedRoute>} />
-            <Route path="products" element={<Navigate to="/products/produced" replace />} />
-            <Route path="sales" element={<ProtectedRoute menuKey="sales_order"><SalesPage /></ProtectedRoute>} />
-            <Route path="purchasing/materials" element={<ProtectedRoute menuKey="purchasing_materials"><PurchasePage type="PART" /></ProtectedRoute>} />
-            <Route path="purchasing/consumables" element={<ProtectedRoute menuKey="purchasing_consumables"><PurchasePage type="CONSUMABLE" /></ProtectedRoute>} />
-            <Route path="purchasing" element={<Navigate to="/purchasing/materials" replace />} />
-            <Route path="production" element={<ProtectedRoute menuKey="production"><ProductionPage /></ProtectedRoute>} />
-            <Route path="work-logs" element={<ProtectedRoute menuKey="worklogs"><WorkLogPage /></ProtectedRoute>} />
-            <Route path="outsourcing" element={<ProtectedRoute menuKey="outsourcing"><OutsourcingPage /></ProtectedRoute>} />
-            <Route path="quality" element={<ProtectedRoute menuKey="quality_status"><QualityPage /></ProtectedRoute>} />
-            <Route path="delivery" element={<ProtectedRoute menuKey="delivery"><DeliveryPage /></ProtectedRoute>} />
-            <Route path="inventory" element={<ProtectedRoute menuKey="inventory"><InventoryPage /></ProtectedRoute>} />
-            <Route path="approval" element={<ProtectedRoute menuKey="approval"><ApprovalPage /></ProtectedRoute>} />
-            <Route path="approval/draft" element={<ProtectedRoute menuKey="approval"><ApprovalDraftPage /></ProtectedRoute>} />
-            <Route path="settlement" element={<ProtectedRoute menuKey="sales_settlement"><SettlementPage /></ProtectedRoute>} />
-            <Route path="attendance" element={<ProtectedRoute menuKey="hr"><AttendancePage /></ProtectedRoute>} />
-            <Route path="complaints" element={<ProtectedRoute menuKey="quality_complaints"><CustomerComplaintPage /></ProtectedRoute>} />
-            <Route path="db-management" element={<ProtectedRoute menuKey="ADMIN"><DataManagementPage /></ProtectedRoute>} />
+          <Route
+            path="/login"
+            element={<Navigate to={isMobileDevice() ? "/mobile/work-logs?tab=0" : "/"} replace />}
+          />
+          <Route
+            path="/"
+            element={isMobileDevice() ? <Navigate to="/mobile/work-logs?tab=0" replace /> : <Layout />}
+          >
+            <Route index element={<Dashboard />} />
+          </Route>
+          <Route element={<Layout />}>
+            <Route path="/basics" element={<ProtectedRoute menuKey="basics"><BasicsPage /></ProtectedRoute>} />
+            <Route path="/products/produced" element={<ProtectedRoute menuKey="products_produced"><ProductsPage type="PRODUCED" /></ProtectedRoute>} />
+            <Route path="/products/parts" element={<ProtectedRoute menuKey="products_parts"><ProductsPage type="PART" /></ProtectedRoute>} />
+            <Route path="/products/consumables" element={<ProtectedRoute menuKey="products_consumables"><ProductsPage type="CONSUMABLE" /></ProtectedRoute>} />
+            <Route path="/products" element={<Navigate to="/products/produced" replace />} />
+            <Route path="/sales" element={<ProtectedRoute menuKey="sales_order"><SalesPage /></ProtectedRoute>} />
+            <Route path="/purchasing/materials" element={<ProtectedRoute menuKey="purchasing_materials"><PurchasePage type="PART" /></ProtectedRoute>} />
+            <Route path="/purchasing/consumables" element={<ProtectedRoute menuKey="purchasing_consumables"><PurchasePage type="CONSUMABLE" /></ProtectedRoute>} />
+            <Route path="/purchasing" element={<Navigate to="/purchasing/materials" replace />} />
+            <Route path="/production" element={<ProtectedRoute menuKey="production"><ProductionPage /></ProtectedRoute>} />
+            <Route path="/work-logs" element={<ProtectedRoute menuKey="worklogs"><WorkLogPage /></ProtectedRoute>} />
+            <Route path="/outsourcing" element={<ProtectedRoute menuKey="outsourcing"><OutsourcingPage /></ProtectedRoute>} />
+            <Route path="/quality" element={<ProtectedRoute menuKey="quality_status"><QualityPage /></ProtectedRoute>} />
+            <Route path="/delivery" element={<ProtectedRoute menuKey="delivery"><DeliveryPage /></ProtectedRoute>} />
+            <Route path="/inventory" element={<ProtectedRoute menuKey="inventory"><InventoryPage /></ProtectedRoute>} />
+            <Route path="/approval" element={<ProtectedRoute menuKey="approval"><ApprovalPage /></ProtectedRoute>} />
+            <Route path="/approval/draft" element={<ProtectedRoute menuKey="approval"><ApprovalDraftPage /></ProtectedRoute>} />
+            <Route path="/settlement" element={<ProtectedRoute menuKey="sales_settlement"><SettlementPage /></ProtectedRoute>} />
+            <Route path="/attendance" element={<ProtectedRoute menuKey="hr"><AttendancePage /></ProtectedRoute>} />
+            <Route path="/complaints" element={<ProtectedRoute menuKey="quality_complaints"><CustomerComplaintPage /></ProtectedRoute>} />
+            <Route path="/db-management" element={<ProtectedRoute menuKey="ADMIN"><DataManagementPage /></ProtectedRoute>} />
           </Route>
           <Route path="/mobile" element={<ProtectedRoute><MobileLayout /></ProtectedRoute>}>
             <Route path="work-logs" element={<MobileWorkLogPage />} />
@@ -107,9 +110,13 @@ const App = () => {
             <Route path="inventory" element={<MobileInventoryPage />} />
           </Route>
           <Route path="/weight-calculator" element={<WeightCalculatorPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route
+            path="*"
+            element={<Navigate to={isMobileDevice() ? "/mobile/work-logs?tab=0" : "/"} replace />}
+          />
         </Routes>
       </Suspense>
+      <ChatbotWidget />
     </>
   );
 };

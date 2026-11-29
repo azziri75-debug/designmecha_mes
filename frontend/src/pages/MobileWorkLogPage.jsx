@@ -74,6 +74,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useWorkOrderBadge } from '../contexts/WorkOrderBadgeContext';
 import { useSSE } from '../hooks/useSSE';
+import useOverlayBack from '../hooks/useOverlayBack';
 import api from '../lib/api';
 import { safeParseJSON } from '../lib/utils';
 
@@ -97,6 +98,7 @@ const MobileWorkLogPage = () => {
     // Selection States
     const selectedPlanId = searchParams.get('planId');
     const selectedItemId = searchParams.get('itemId');
+    const stepInUrl = searchParams.get('step');
     const createDocInUrl = searchParams.get('create') === 'true';
     const selectedDocIdInUrl = searchParams.get('docId');
 
@@ -176,6 +178,19 @@ const MobileWorkLogPage = () => {
     const [woFileViewerOpen, setWoFileViewerOpen] = useState(false);
     const [woFiles, setWoFiles] = useState([]);   // { name, url } 배열
     const [woFileTitle, setWoFileTitle] = useState('');
+
+    useOverlayBack(internalWorkModalOpen, () => {
+        if (!internalWorkSaving) setInternalWorkModalOpen(false);
+    }, 'worklog-internal-modal');
+    useOverlayBack(conflictOpen, () => setConflictOpen(false), 'worklog-conflict-modal');
+
+    useEffect(() => {
+        if (!selectedPlanId) {
+            setShowForm(false);
+        } else {
+            setShowForm(stepInUrl === 'form');
+        }
+    }, [selectedPlanId, stepInUrl]);
 
     // Derived selections
     const selectedPlan = useMemo(() =>
@@ -335,7 +350,7 @@ const MobileWorkLogPage = () => {
                 // If not found, close it (prevents stale state)
                 const params = new URLSearchParams(searchParams);
                 params.delete('docId');
-                setSearchParams(params);
+                setSearchParams(params, { replace: true });
             }
         } else {
             setShowDetailModal(false);
@@ -354,11 +369,24 @@ const MobileWorkLogPage = () => {
         setSearchParams(params);
     };
 
-    const closeModals = () => {
+    const closeModals = (useHistoryBack = false) => {
+        setShowCreateModal(false);
+        setShowDetailModal(false);
+        setEditingDocId(null);
+        if (
+            useHistoryBack &&
+            (searchParams.get('docId') || searchParams.get('create')) &&
+            window.history.state &&
+            !window.history.state.__mesGuard &&
+            !window.history.state.__mesExitBase
+        ) {
+            navigate(-1);
+            return;
+        }
         const params = new URLSearchParams(searchParams);
         params.delete('docId');
         params.delete('create');
-        setSearchParams(params);
+        setSearchParams(params, { replace: true });
     };
 
     useEffect(() => {
@@ -590,12 +618,11 @@ const MobileWorkLogPage = () => {
             setShowForm(false);
             setBulkGoodQty('');
             setBulkBadQty('0');
-            setSelectedPlan(null);
             setNote('');
             setItemPhotos({});
             setWorkDate(new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\. /g, '-').replace('.', ''));
-            setTab(0);
             setConflictOpen(false);
+            setSearchParams({ tab: '0' }, { replace: true });
             fetchAllPlans();
         } catch (err) {
             if (err.response?.status === 409) {
@@ -736,8 +763,7 @@ const MobileWorkLogPage = () => {
                 await api.post('/approval/documents', payload);
                 alert("기안이 완료되었습니다.");
             }
-            setShowCreateModal(false);
-            setEditingDocId(null);
+            closeModals(false);
             fetchApprovalDocs();
         } catch (err) {
             console.error('Approval creation error:', err);
@@ -767,6 +793,10 @@ const MobileWorkLogPage = () => {
         setOriginalAuthor(doc.author || null); // 원본 기안자 정보 보존
         setShowDetailModal(false);
         setShowCreateModal(true);
+        const params = new URLSearchParams(searchParams);
+        params.delete('docId');
+        params.set('create', 'true');
+        setSearchParams(params, { replace: true });
     };
 
     const handleDeleteApproval = async (docId) => {
@@ -775,7 +805,7 @@ const MobileWorkLogPage = () => {
         try {
             await api.delete(`/approval/documents/${docId}`);
             alert("삭제되었습니다.");
-            setShowDetailModal(false);
+            closeModals(false);
             fetchApprovalDocs();
         } catch (err) {
             console.error('Delete error:', err);
@@ -798,7 +828,7 @@ const MobileWorkLogPage = () => {
                 comment
             });
             alert(status === 'APPROVED' ? "승인되었습니다." : "반려되었습니다.");
-            setShowDetailModal(false);
+            closeModals(false);
             setComment('');
             fetchApprovalDocs();
         } catch (err) {
@@ -1267,6 +1297,9 @@ const MobileWorkLogPage = () => {
                                                 });
                                                 setItemRecords(initRecords);
                                                 setShowForm(true);
+                                                const params = new URLSearchParams(searchParams);
+                                                params.set('step', 'form');
+                                                setSearchParams(params);
                                             }}
                                             sx={{ py: 1.5, borderRadius: 2, fontWeight: 'bold' }}
                                         >
@@ -1279,7 +1312,24 @@ const MobileWorkLogPage = () => {
                             /* Step 3: Registration Form */
                             <Box component={Paper} sx={{ p: 3, borderRadius: 2, boxShadow: '0 2px 8px rgba(0,0,0,0.1)' }}>
                                 <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
-                                    <IconButton onClick={() => setShowForm(false)} sx={{ mr: 1, ml: -1.5 }}>
+                                    <IconButton
+                                        onClick={() => {
+                                            if (
+                                                searchParams.get('step') === 'form' &&
+                                                window.history.state &&
+                                                !window.history.state.__mesGuard &&
+                                                !window.history.state.__mesExitBase
+                                            ) {
+                                                navigate(-1);
+                                            } else {
+                                                const params = new URLSearchParams(searchParams);
+                                                params.delete('step');
+                                                setSearchParams(params, { replace: true });
+                                                setShowForm(false);
+                                            }
+                                        }}
+                                        sx={{ mr: 1, ml: -1.5 }}
+                                    >
                                         <ArrowBackIcon />
                                     </IconButton>
                                     <Typography variant="subtitle1" fontWeight="bold">실적 등록 ({selectedItems.length}개 공정)</Typography>
@@ -2173,10 +2223,10 @@ const MobileWorkLogPage = () => {
             </Dialog >
 
             {/* Create Doc Modal (Mobile optimized) */}
-            < Dialog fullScreen open={showCreateModal} onClose={() => { setShowCreateModal(false); setEditingDocId(null); }}>
+            < Dialog fullScreen open={showCreateModal} onClose={() => closeModals(true)}>
                 <AppBar sx={{ position: 'relative', bgcolor: '#fff', color: '#000' }}>
                     <Toolbar size="small">
-                        <IconButton edge="start" color="inherit" onClick={() => { setShowCreateModal(false); setEditingDocId(null); }}>
+                        <IconButton edge="start" color="inherit" onClick={() => closeModals(true)}>
                             <CloseIcon />
                         </IconButton>
                         <Typography sx={{ ml: 2, flex: 1, fontWeight: 'bold' }}>
@@ -2555,10 +2605,10 @@ const MobileWorkLogPage = () => {
             </Dialog >
 
             {/* Doc Detail Modal */}
-            < Dialog fullScreen open={showDetailModal} onClose={() => setShowDetailModal(false)}>
+            < Dialog fullScreen open={showDetailModal} onClose={() => closeModals(true)}>
                 <AppBar sx={{ position: 'relative', bgcolor: '#fff', color: '#000' }}>
                     <Toolbar size="small">
-                        <IconButton edge="start" color="inherit" onClick={() => setShowDetailModal(false)}>
+                        <IconButton edge="start" color="inherit" onClick={() => closeModals(true)}>
                             <CloseIcon />
                         </IconButton>
                         <Typography sx={{ ml: 2, flex: 1, fontWeight: 'bold' }}>문서 상세</Typography>

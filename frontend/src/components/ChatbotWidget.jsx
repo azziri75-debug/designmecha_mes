@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation } from 'react-router-dom';
 import { Bot, X, Send, Settings, RotateCcw, KeyRound, Loader2 } from 'lucide-react';
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import useOverlayBack from '../hooks/useOverlayBack';
 
 const QUICK_PROMPTS = [
     '이번 달 수주·매출 현황 알려줘',
@@ -17,14 +20,20 @@ const INITIAL_BOT_MESSAGE = {
     text: '안녕하세요! DESIGNMECHA MES AI 도우미입니다.\n수주·납품·거래처·품목/BOM·생산·구매/외주·재고·품질·결산·전자결재·근태·작업일지 등 시스템에 등록된 모든 업무 정보를 물어보세요.',
 };
 
-const ChatbotWidget = ({ isMobile = false }) => {
+const ChatbotWidget = ({ isMobile: isMobileProp = false }) => {
     const { user } = useAuth();
+    const location = useLocation();
     const isAdmin = user?.user_type === 'ADMIN' || Boolean(user?.is_sysadmin);
 
     const [open, setOpen] = useState(false);
     const [messages, setMessages] = useState([INITIAL_BOT_MESSAGE]);
     const [input, setInput] = useState('');
     const [sending, setSending] = useState(false);
+    const [isNarrow, setIsNarrow] = useState(() => (
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+            ? window.matchMedia('(max-width: 768px)').matches
+            : false
+    ));
 
     const [status, setStatus] = useState({ configured: true, is_admin: isAdmin, key_source: null });
     const [showKeyForm, setShowKeyForm] = useState(false);
@@ -32,6 +41,25 @@ const ChatbotWidget = ({ isMobile = false }) => {
     const [savingKey, setSavingKey] = useState(false);
 
     const endRef = useRef(null);
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+        const mq = window.matchMedia('(max-width: 768px)');
+        const onChange = (e) => setIsNarrow(e.matches);
+        setIsNarrow(mq.matches);
+        if (mq.addEventListener) {
+            mq.addEventListener('change', onChange);
+            return () => mq.removeEventListener('change', onChange);
+        }
+        mq.addListener(onChange);
+        return () => mq.removeListener(onChange);
+    }, []);
+
+    const isMobileUa = typeof navigator !== 'undefined'
+        && /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+    const isMobile = Boolean(isMobileProp) || location.pathname.startsWith('/mobile') || isNarrow || isMobileUa;
+
+    useOverlayBack(open, () => setOpen(false), 'mes-chatbot');
 
     useEffect(() => {
         if (!user || !open) return;
@@ -46,7 +74,7 @@ const ChatbotWidget = ({ isMobile = false }) => {
         }
     }, [messages, open, sending]);
 
-    if (!user) return null;
+    if (!user || typeof document === 'undefined') return null;
 
     const sendMessage = async (textOverride) => {
         const msg = (textOverride !== undefined ? textOverride : input).trim();
@@ -109,8 +137,8 @@ const ChatbotWidget = ({ isMobile = false }) => {
         setMessages([INITIAL_BOT_MESSAGE]);
     };
 
-    return (
-        <>
+    return createPortal(
+        <div className="mes-chatbot-root">
             {/* 플로팅 버튼 */}
             {!open && (
                 <button
@@ -118,10 +146,20 @@ const ChatbotWidget = ({ isMobile = false }) => {
                     onClick={() => setOpen(true)}
                     aria-label="MES AI 챗봇 열기"
                     title="MES AI 도우미"
+                    style={{
+                        position: 'fixed',
+                        bottom: isMobile ? '80px' : '24px',
+                        right: isMobile ? '16px' : '24px',
+                        width: isMobile ? '52px' : '56px',
+                        height: isMobile ? '52px' : '56px',
+                        zIndex: 1250,
+                        backgroundColor: '#2563eb',
+                        color: '#ffffff',
+                    }}
                     className={
                         isMobile
-                            ? 'fixed bottom-20 right-4 z-[1200] w-13 h-13 p-3.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white shadow-xl shadow-blue-900/40 flex items-center justify-center transition-transform active:scale-95'
-                            : 'fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-500 text-white shadow-xl shadow-blue-900/40 flex items-center justify-center transition-transform hover:scale-105'
+                            ? 'rounded-full hover:bg-blue-500 shadow-xl shadow-blue-900/40 flex items-center justify-center transition-transform active:scale-95'
+                            : 'rounded-full hover:bg-blue-500 shadow-xl shadow-blue-900/40 flex items-center justify-center transition-transform hover:scale-105'
                     }
                 >
                     <Bot className="w-7 h-7" />
@@ -131,10 +169,11 @@ const ChatbotWidget = ({ isMobile = false }) => {
             {/* 대화창 */}
             {open && (
                 <div
+                    style={{ zIndex: 1300 }}
                     className={
                         isMobile
-                            ? 'fixed inset-x-3 bottom-20 h-[72vh] z-[1250] bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-gray-100'
-                            : 'fixed bottom-6 right-6 w-[390px] h-[570px] max-h-[82vh] z-50 bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-gray-100'
+                            ? 'fixed inset-x-3 bottom-20 h-[72vh] bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-gray-100'
+                            : 'fixed bottom-6 right-6 w-[390px] h-[570px] max-h-[82vh] bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-gray-100'
                     }
                 >
                     {/* 헤더 */}
@@ -283,7 +322,8 @@ const ChatbotWidget = ({ isMobile = false }) => {
                     </div>
                 </div>
             )}
-        </>
+        </div>,
+        document.body
     );
 };
 

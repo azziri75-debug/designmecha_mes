@@ -15,14 +15,24 @@ const MobileRedirectHandler = () => {
         const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
         
         if (isMobile) {
-            // 결재 페이지 접근 시 모바일 결재 탭(tab=2)으로 이동
+            // 결재 페이지 접근 시 모바일 전자결재 탭(tab=3)으로 이동
             if (location.pathname === '/approval' || location.pathname === '/approval/draft') {
-                navigate('/mobile/work-logs?tab=2', { replace: true });
+                navigate('/mobile/work-logs?tab=3', { replace: true });
             }
-            
+
             // 근태 관리 페이지 접근 시 모바일 근태 페이지로 이동
             if (location.pathname === '/attendance') {
                 navigate('/mobile/attendance', { replace: true });
+            }
+
+            // 재고 관리 페이지 접근 시 모바일 재고 페이지로 이동
+            if (location.pathname === '/inventory') {
+                navigate('/mobile/inventory', { replace: true });
+            }
+
+            // 작업일지 페이지 접근 시 모바일 작업일지 홈으로 이동
+            if (location.pathname === '/work-logs') {
+                navigate('/mobile/work-logs?tab=0', { replace: true });
             }
 
             // 대시보드 접근 시 모바일 홈(생산현황)으로 이동
