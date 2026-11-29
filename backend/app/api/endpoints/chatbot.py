@@ -25,7 +25,13 @@ from app.models.sales import SalesOrder
 
 router = APIRouter()
 
-GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"]
+GEMINI_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+]
 
 NON_MES_OUT_OF_SCOPE_MSG = (
     "죄송합니다. 저는 사내 MES 시스템 DB 기반 업무 조회 전용 챗봇입니다. "
@@ -697,23 +703,59 @@ def _call_gemini_sync(api_key: str, model: str, body_dict: Dict[str, Any]) -> Di
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {e.code}: {err_body}")
 
 
-async def _call_gemini_with_fallback(api_key: str, body_dict: Dict[str, Any]) -> Dict[str, Any]:
+def _sanitize_model_content_for_fallback(model_content: Dict[str, Any]) -> Dict[str, Any]:
+    cleaned_parts = []
+    for p in model_content.get("parts") or []:
+        if not isinstance(p, dict) or p.get("thought"):
+            continue
+        cp = {k: v for k, v in p.items() if k != "thoughtSignature"}
+        cleaned_parts.append(cp)
+    return {"role": model_content.get("role", "model"), "parts": cleaned_parts}
+
+
+async def _call_gemini_with_fallback(
+    api_key: str,
+    body_dict: Dict[str, Any],
+    preferred_model: Optional[str] = None,
+    fallback_body_dict: Optional[Dict[str, Any]] = None,
+) -> tuple[Dict[str, Any], str]:
+    models_to_try = list(GEMINI_MODELS)
+    if preferred_model and preferred_model in models_to_try:
+        models_to_try = [preferred_model] + [m for m in models_to_try if m != preferred_model]
+
     last_err = None
-    for model in GEMINI_MODELS:
+    for idx, model in enumerate(models_to_try):
+        payload_for_model = body_dict
+        if idx > 0 and fallback_body_dict is not None:
+            payload_for_model = fallback_body_dict
         try:
-            return await asyncio.to_thread(_call_gemini_sync, api_key, model, body_dict)
+            resp = await asyncio.to_thread(_call_gemini_sync, api_key, model, payload_for_model)
+            return resp, model
         except Exception as e:
             last_err = e
-            print(f"[CHATBOT] Gemini model {model} failed: {e}")
+            err_str = str(e)
+            print(f"[CHATBOT] Gemini model {model} failed: {err_str[:300]}")
+            # 키 자체가 잘못되었거나 권한이 없는 경우 다른 모델 재시도 불필요
+            if "API_KEY_INVALID" in err_str or "HTTP 403" in err_str:
+                break
             continue
     raise RuntimeError(f"Gemini API 호출 실패: {last_err}")
+
+
+def _format_gemini_http_error(err: Exception) -> str:
+    s = str(err)
+    if "API_KEY_INVALID" in s or "HTTP 400" in s or "HTTP 403" in s:
+        return "Gemini API 키가 유효하지 않거나 권한이 없습니다. API 키를 다시 확인해 주세요."
+    if "HTTP 429" in s or "RESOURCE_EXHAUSTED" in s:
+        return "AI 요청 한도(Quota)를 초과했습니다. 잠시 후 다시 시도해 주세요."
+    return "AI 서비스가 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주세요."
 
 
 @router.post("/ask")
@@ -765,10 +807,10 @@ async def ask_chatbot(
     }
 
     try:
-        resp1 = await _call_gemini_with_fallback(api_key, step1_payload)
+        resp1, used_model = await _call_gemini_with_fallback(api_key, step1_payload)
     except Exception as e:
         print(f"[CHATBOT] Step 1 error: {e}")
-        raise HTTPException(status_code=502, detail="AI 서비스 응답 중 오류가 발생했습니다. API 키 상태 또는 네트워크를 확인해 주세요.")
+        raise HTTPException(status_code=502, detail=_format_gemini_http_error(e))
 
     candidates = resp1.get("candidates") or []
     if not candidates:
@@ -815,24 +857,38 @@ async def ask_chatbot(
             }
         })
 
-    # Gemini 2.5 호환: model_content(thought/thoughtSignature 포함) 원본을 그대로 유지
-    step2_contents = contents + [
-        model_content,
-        {"role": "user", "parts": tool_response_parts},
-    ]
+    # 동일 모델 우선 시 model_content 원본(thoughtSignature 포함) 유지, 타 모델 폴백 시 thought/signature 제거
     step2_payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": step2_contents,
+        "contents": contents + [
+            model_content,
+            {"role": "user", "parts": tool_response_parts},
+        ],
+        "tools": GEMINI_TOOLS_DECLARATION,
+        "toolConfig": {"functionCallingConfig": {"mode": "NONE"}},
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 1200},
+    }
+    step2_fallback_payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": contents + [
+            _sanitize_model_content_for_fallback(model_content),
+            {"role": "user", "parts": tool_response_parts},
+        ],
         "tools": GEMINI_TOOLS_DECLARATION,
         "toolConfig": {"functionCallingConfig": {"mode": "NONE"}},
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": 1200},
     }
 
     try:
-        resp2 = await _call_gemini_with_fallback(api_key, step2_payload)
+        resp2, _ = await _call_gemini_with_fallback(
+            api_key,
+            step2_payload,
+            preferred_model=used_model,
+            fallback_body_dict=step2_fallback_payload,
+        )
     except Exception as e:
         print(f"[CHATBOT] Step 2 error: {e}")
-        raise HTTPException(status_code=502, detail="AI 답변 생성 중 오류가 발생했습니다.")
+        raise HTTPException(status_code=502, detail=_format_gemini_http_error(e))
 
     cands2 = resp2.get("candidates") or []
     reply_texts = []
