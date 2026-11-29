@@ -69,6 +69,7 @@ class Company(Base):
     work_end_time = Column(Time, default="17:30")
     grace_period_start_mins = Column(Integer, default=0)
     grace_period_end_mins = Column(Integer, default=0)
+    gemini_api_key = Column(String, nullable=True)
 
 class AttendanceStatus(str, enum.Enum):
     NORMAL = "NORMAL"

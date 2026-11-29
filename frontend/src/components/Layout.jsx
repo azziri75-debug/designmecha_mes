@@ -40,6 +40,7 @@ import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useTheme } from '../contexts/ThemeContext';
 import usePushNotifications from '../hooks/usePushNotifications';
 import TodayDutyBanner from './TodayDutyBanner';
+import ChatbotWidget from './ChatbotWidget';
 import { Dialog, DialogTitle, DialogContent, DialogActions, TextField, Button, Fab } from '@mui/material';
 
 const SidebarItem = ({ icon: Icon, label, to, active, badge }) => {
@@ -329,6 +330,7 @@ const Layout = () => {
                     </Button>
                 </DialogActions>
             </Dialog>
+            <ChatbotWidget />
         </div>
     );
 };

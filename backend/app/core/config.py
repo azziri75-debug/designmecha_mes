@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     def VAPID_PRIVATE_KEY_STR(self) -> str:
         key = self.VAPID_PRIVATE_KEY or ""
         return key.replace('"', '').replace("'", "").strip()
+
+    # Gemini AI Chatbot
+    GEMINI_API_KEY: str = ""
+
+    @property
+    def GEMINI_API_KEY_STR(self) -> str:
+        key = self.GEMINI_API_KEY or ""
+        return key.replace('"', '').replace("'", "").strip()
     
     # CORS
     BACKEND_CORS_ORIGINS: List[str] = [

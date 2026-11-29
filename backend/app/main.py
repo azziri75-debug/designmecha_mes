@@ -1943,6 +1943,22 @@ async def startup_event():
                 await db.rollback()
                 print(f"Startup: 공장장 normalization failed: {e}")
 
+            # companies.gemini_api_key 컬럼 추가 (챗봇 API 키 DB 보관용)
+            try:
+                if is_sqlite:
+                    comp_cols = await db.execute(text("PRAGMA table_info('companies')"))
+                    comp_cols_list = [row[1] for row in comp_cols.fetchall()]
+                    if "gemini_api_key" not in comp_cols_list:
+                        await db.execute(text("ALTER TABLE companies ADD COLUMN gemini_api_key VARCHAR"))
+                        print("Startup: Added gemini_api_key to companies (SQLite)")
+                else:
+                    await db.execute(text("ALTER TABLE companies ADD COLUMN IF NOT EXISTS gemini_api_key VARCHAR"))
+                    print("Startup: Added gemini_api_key to companies (Postgres)")
+                await db.commit()
+            except Exception as e:
+                await db.rollback()
+                print(f"Startup: companies gemini_api_key migration failed (may already exist): {e}")
+
 
     except Exception as e:
         print(f"Startup: DB initialization crashed: {e}")

@@ -35,6 +35,7 @@ import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useWorkOrderBadge } from '../contexts/WorkOrderBadgeContext';
 import usePushNotifications from '../hooks/usePushNotifications';
 import TodayDutyBanner from './TodayDutyBanner';
+import ChatbotWidget from './ChatbotWidget';
 
 const MobileLayout = () => {
     const { user, logout } = useAuth();
@@ -338,6 +339,7 @@ const MobileLayout = () => {
                     <BottomNavigationAction label="재고현황" icon={<InventoryIcon />} />
                 </BottomNavigation>
             </Paper>
+            <ChatbotWidget isMobile />
         </Box>
     );
 };
