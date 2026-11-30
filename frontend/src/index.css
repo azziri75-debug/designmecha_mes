@@ -283,6 +283,8 @@ html.light-mode .mes-chatbot-root .text-gray-300 { color: #d1d5db !important; }
 html.light-mode .mes-chatbot-root .bg-gray-900 { background-color: #111827 !important; }
 html.light-mode .mes-chatbot-root .bg-gray-800 { background-color: #1f2937 !important; }
 html.light-mode .mes-chatbot-root .bg-gray-950\/60 { background-color: rgba(3, 7, 18, 0.85) !important; }
+html.light-mode .mes-chatbot-root .border-gray-700 { border-color: #374151 !important; }
+html.light-mode .mes-chatbot-root .border-gray-800 { border-color: #1f2937 !important; }
 html.light-mode .mes-chatbot-root input,
 html.light-mode .mes-chatbot-root textarea {
     background-color: #1f2937 !important;
