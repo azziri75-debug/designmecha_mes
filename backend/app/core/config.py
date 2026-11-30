@@ -48,12 +48,13 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://localhost:3000",
         "http://192.168.0.23:3000",
-        "https://designmecha-mes.vercel.app"
+        "http://dmmes.synology.me",
+        "https://dmmes.synology.me"
     ]
     
     @property
     def SQLALCHEMY_DATABASE_URI(self) -> str:
-        # Check if DATABASE_URL env var is set (e.g. from Render)
+        # Check if DATABASE_URL env var is set (e.g. from Docker Compose)
         import os
         env_db_url = os.getenv("DATABASE_URL")
         if env_db_url:
