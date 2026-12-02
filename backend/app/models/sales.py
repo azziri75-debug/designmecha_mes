@@ -112,6 +112,7 @@ class DeliveryHistory(Base):
     order_id = Column(Integer, ForeignKey("sales_orders.id"), nullable=False)
     override_partner_id = Column(Integer, ForeignKey("partners.id"), nullable=True)  # 수주 거래처와 다른 업체로 납품 시
     delivery_date = Column(Date, default=now_kst)
+    tax_invoice_date = Column(Date, nullable=True)  # 세금계산서 발행일 (매출귀속 기준일; 미지정 시 delivery_date 사용)
     delivery_no = Column(String, unique=True, index=True)
     note = Column(Text, nullable=True)
     attachment_files = Column(JSON, nullable=True)

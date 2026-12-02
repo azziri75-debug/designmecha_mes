@@ -190,6 +190,7 @@ class DeliveryHistoryItem(DeliveryHistoryItemBase):
 class DeliveryHistoryBase(BaseModel):
     order_id: int
     delivery_date: Optional[date] = None
+    tax_invoice_date: Optional[date] = None
     delivery_no: Optional[str] = None
     note: Optional[str] = None
     attachment_files: Optional[List[Any]] = None
@@ -209,6 +210,7 @@ class DeliveryHistoryCreate(DeliveryHistoryBase):
 
 class DeliveryHistoryUpdate(BaseModel):
     delivery_date: Optional[date] = None
+    tax_invoice_date: Optional[date] = None
     note: Optional[str] = None
     statement_json: Optional[dict] = None
     supplier_info: Optional[dict] = None
@@ -233,6 +235,7 @@ class DeliveryHistoryForStatus(BaseModel):
     id: int
     order_id: int
     delivery_date: Optional[date] = None
+    tax_invoice_date: Optional[date] = None
     delivery_no: Optional[str] = None
     note: Optional[str] = None
     attachment_files: Optional[List[Any]] = None

@@ -453,6 +453,21 @@ const SettlementPage = () => {
                     { key: "partner_name", label: "업체명", width: 140 },
                     { key: "order_date", label: "수주일", width: 110 },
                     { key: "delivery_date", label: "납품일", width: 110 },
+                    {
+                        key: "tax_invoice_date",
+                        label: "계산서일(매출기준)",
+                        width: 145,
+                        renderCell: (val, row) => {
+                            if (!val) return <span className="text-gray-600">-</span>;
+                            const isDiffMonth = row?.delivery_date && val.slice(0, 7) !== row.delivery_date.slice(0, 7);
+                            return (
+                                <span className="inline-flex items-center gap-1 font-mono font-bold text-amber-400" title="세금계산서 발행일 기준으로 매출 집계됨">
+                                    {val}
+                                    {isDiffMonth && <span className="px-1 py-0.5 text-[10px] rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">이월</span>}
+                                </span>
+                            );
+                        }
+                    },
                     { key: "product_name", label: "품명", width: 180 },
                     { key: "specification", label: "규격", width: 150 },
                     { key: "quantity", label: "수량", align: "right", width: 80 },

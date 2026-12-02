@@ -104,6 +104,20 @@ async def main():
         except Exception as e:
             print(f"Failed to add staff_no to staff table: {e}")
 
+        # 4-1. Add tax_invoice_date column to delivery_histories table
+        try:
+            if dialect == 'sqlite':
+                res = await conn.execute(text("PRAGMA table_info(delivery_histories)"))
+                columns = [row[1] for row in res.fetchall()]
+                if 'tax_invoice_date' not in columns:
+                    await conn.execute(text("ALTER TABLE delivery_histories ADD COLUMN tax_invoice_date DATE;"))
+                    print("Added 'tax_invoice_date' column to 'delivery_histories' (SQLite).")
+            elif dialect == 'postgresql':
+                await conn.execute(text("ALTER TABLE delivery_histories ADD COLUMN IF NOT EXISTS tax_invoice_date DATE;"))
+                print("Added 'tax_invoice_date' column to 'delivery_histories' (PostgreSQL).")
+        except Exception as e:
+            print(f"Failed to add tax_invoice_date to delivery_histories table: {e}")
+
         # 5. Create performance indexes for large list queries and joins
         index_statements = [
             "CREATE INDEX IF NOT EXISTS idx_products_group_id ON products(group_id)",
@@ -124,6 +138,8 @@ async def main():
             "CREATE INDEX IF NOT EXISTS idx_sales_order_items_order_id ON sales_order_items(order_id)",
             "CREATE INDEX IF NOT EXISTS idx_sales_order_items_product_id ON sales_order_items(product_id)",
             "CREATE INDEX IF NOT EXISTS idx_delivery_histories_order_id ON delivery_histories(order_id)",
+            "CREATE INDEX IF NOT EXISTS idx_delivery_histories_delivery_date ON delivery_histories(delivery_date)",
+            "CREATE INDEX IF NOT EXISTS idx_delivery_histories_tax_invoice_date ON delivery_histories(tax_invoice_date)",
             "CREATE INDEX IF NOT EXISTS idx_production_plans_order_id ON production_plans(order_id)",
             "CREATE INDEX IF NOT EXISTS idx_production_plans_sp_id ON production_plans(stock_production_id)",
             "CREATE INDEX IF NOT EXISTS idx_production_plans_spo_id ON production_plans(stock_production_order_id)",

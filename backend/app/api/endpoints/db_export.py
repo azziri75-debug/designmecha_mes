@@ -609,14 +609,14 @@ async def export_all(
         for item in (dh.items or []):
             oi = item.order_item
             prod = oi.product if oi else None
-            dh_rows.append([dh.delivery_no or "", _d(dh.delivery_date), pname, order_no,
+            dh_rows.append([dh.delivery_no or "", _d(dh.delivery_date), _d(dh.tax_invoice_date), pname, order_no,
                             prod.name if prod else "", prod.specification if prod else "",
                             item.quantity or 0,
                             _n((item.quantity or 0)*(oi.unit_price if oi else 0)),
                             dh.note or ""])
     _apply_sheet(wb.create_sheet("납품이력"),
-        ["납품번호","납품일자","거래처","수주번호","제품명","규격","수량","금액","비고"],
-        dh_rows, [18,12,20,18,28,16,8,14,22])
+        ["납품번호","납품일자","계산서발행일","거래처","수주번호","제품명","규격","수량","금액","비고"],
+        dh_rows, [18,12,14,20,18,28,16,8,14,22])
 
     # 11. 작업일지
     from app.models.production import WorkLog, WorkLogItem
@@ -766,8 +766,8 @@ async def export_delivery_history(
     result = await db.execute(q)
     deliveries = result.unique().scalars().all()
 
-    headers = ["납품번호","납품일자","거래처","수주번호","제품명","규격","수량","금액","비고"]
-    col_widths = [18,12,20,18,28,16,8,14,22]
+    headers = ["납품번호","납품일자","계산서발행일","거래처","수주번호","제품명","규격","수량","금액","비고"]
+    col_widths = [18,12,14,20,18,28,16,8,14,22]
 
     rows = []
     for dh in deliveries:
@@ -777,7 +777,7 @@ async def export_delivery_history(
         for item in (dh.items or []):
             oi = item.order_item
             prod = oi.product if oi else None
-            rows.append([dh.delivery_no or "", _d(dh.delivery_date), pname, order_no,
+            rows.append([dh.delivery_no or "", _d(dh.delivery_date), _d(dh.tax_invoice_date), pname, order_no,
                          prod.name if prod else "",
                          prod.specification if prod else "",
                          item.quantity or 0,

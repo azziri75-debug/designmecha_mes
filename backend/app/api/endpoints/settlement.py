@@ -17,6 +17,9 @@ from app.models.approval import ApprovalDocument, ApprovalStatus, DocumentType
 
 router = APIRouter()
 
+# 매출 귀속 기준일: 세금계산서 발행일이 지정되어 있으면 해당 날짜, 없으면 납품일
+EFFECTIVE_SALES_DATE = func.coalesce(DeliveryHistory.tax_invoice_date, DeliveryHistory.delivery_date)
+
 
 def get_month_filter(model_attr, year: int, month):
     if month:
@@ -72,11 +75,13 @@ async def get_settlement_sales(
 
     # ── Query 1 [수정]: DELIVERY_COMPLETED / DELIVERED 수주
     # 반드시 DeliveryHistory 기준으로 집계해야 분할납품 시 각 납품일이 정확히 반영됨
-    # (SalesOrder.actual_delivery_date 사용 시 최종납품일로 모든 분할분이 집계되는 버그 발생)
+    # 세금계산서 발행일(tax_invoice_date)이 별도 지정된 경우 매출 기준일로 우선 사용
     q1 = select(
         Partner.name.label("partner_name"),
         SalesOrder.order_date,
         DeliveryHistory.delivery_date.label("delivery_date"),
+        DeliveryHistory.tax_invoice_date.label("tax_invoice_date"),
+        EFFECTIVE_SALES_DATE.label("sales_date"),
         Product.name.label("product_name"),
         Product.specification,
         DeliveryHistoryItem.quantity,
@@ -91,7 +96,7 @@ async def get_settlement_sales(
      .join(Product, SalesOrderItem.product_id == Product.id)\
      .where(
          SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
-         get_month_filter(DeliveryHistory.delivery_date, year, month)
+         get_month_filter(EFFECTIVE_SALES_DATE, year, month)
      )
 
     # ── Query 2: 거래명세서(statement_json)가 발행된 부분납품 수주 ─────────────────
@@ -102,12 +107,15 @@ async def get_settlement_sales(
         Partner.name.label("partner_name"),
         SalesOrder.order_date,
         DeliveryHistory.delivery_date.label("delivery_date"),
+        DeliveryHistory.tax_invoice_date.label("tax_invoice_date"),
+        EFFECTIVE_SALES_DATE.label("sales_date"),
         Product.name.label("product_name"),
         Product.specification,
         DeliveryHistoryItem.quantity,
         SalesOrderItem.unit_price,
         SalesOrderItem.currency,
-        (DeliveryHistoryItem.quantity * SalesOrderItem.unit_price).label("total_price")
+        (DeliveryHistoryItem.quantity * SalesOrderItem.unit_price).label("total_price"),
+        DeliveryHistory.statement_json.label("_stmt_json")
     ).select_from(DeliveryHistory)\
      .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)\
      .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)\
@@ -117,7 +125,7 @@ async def get_settlement_sales(
      .where(
          SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
          DeliveryHistory.statement_json.isnot(None),
-         get_month_filter(DeliveryHistory.delivery_date, year, month)
+         get_month_filter(EFFECTIVE_SALES_DATE, year, month)
      )
 
     if major_group_id:
@@ -127,9 +135,6 @@ async def get_settlement_sales(
         q2 = q2.where(group_filter)
 
     res1 = await db.execute(q1)
-    res2 = await db.execute(q2)
-
-    q2 = q2.add_columns(DeliveryHistory.statement_json.label("_stmt_json"))
     res2 = await db.execute(q2)
 
     partial_rows = []
@@ -552,7 +557,7 @@ async def get_chart_summary(
     ))
 
     # 매출 (USD 환산) — 납품완료/완납 수주 [수정]
-    # 분할납품 시 각 납품 건별 납품일 및 수량을 정확히 반영하기 위해 DeliveryHistory 기준 집계
+    # 분할납품 시 각 납품 건별 납품일(또는 세금계산서 발행일) 및 수량을 정확히 반영하기 위해 DeliveryHistory 기준 집계
     dhi_amount_full = DeliveryHistoryItem.quantity * SalesOrderItem.unit_price
     r_sales = await db.execute(pd(
         with_grp(
@@ -565,15 +570,16 @@ async def get_chart_summary(
             .join(Product, SalesOrderItem.product_id == Product.id)
             .where(SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]))
             .group_by(group_expr)
-        ), DeliveryHistory.delivery_date
+        ), EFFECTIVE_SALES_DATE
     ))
 
-    # 매출 추가 집계 — 부분납품 중 거래명세서 발행건 (매출내역 탭과 동일 기준)
+    # 매출 추가 집계 — 부분납품 중 원본 거래명세서 발행건 (행정용 단독 저장 건 제외, 매출내역 탭과 동일 기준)
     dhi_amount = DeliveryHistoryItem.quantity * SalesOrderItem.unit_price
     r_sales_partial = await db.execute(pd(
         with_grp(
             select(group_expr.label("g"),
-                   func.sum(krw_expr(dhi_amount, SalesOrderItem.currency)).label("v"))
+                   krw_expr(dhi_amount, SalesOrderItem.currency).label("v"),
+                   DeliveryHistory.statement_json.label("stmt_json"))
             .select_from(DeliveryHistory)
             .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
             .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
@@ -583,8 +589,7 @@ async def get_chart_summary(
                 SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
                 DeliveryHistory.statement_json.isnot(None)
             )
-            .group_by(group_expr)
-        ), DeliveryHistory.delivery_date
+        ), EFFECTIVE_SALES_DATE
     ))
 
     # 두 매출 소스 합산
@@ -593,6 +598,9 @@ async def get_chart_summary(
         key = r[0] or "미분류"
         sales_map[key] = sales_map.get(key, 0.0) + float(r[1] or 0)
     for r in r_sales_partial.fetchall():
+        stmt_j = r[2]
+        if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
+            continue
         key = r[0] or "미분류"
         sales_map[key] = sales_map.get(key, 0.0) + float(r[1] or 0)
     sales_data = [{"name": k, "value": v} for k, v in sorted(sales_map.items(), key=lambda x: -x[1])]
@@ -773,20 +781,47 @@ async def get_chart_summary(
         CustomerComplaint.receipt_date
     ))
 
-    # 매출처 순위 Top10 (USD 환산)
-    so_amount_rank = SalesOrderItem.quantity * SalesOrderItem.unit_price
-    sal_sum = func.sum(krw_expr(so_amount_rank, SalesOrderItem.currency))
-    r_sales_rank = await db.execute(pd(
-        select(Partner.name.label("g"), sal_sum.label("v"))
-        .select_from(SalesOrderItem)
-        .join(SalesOrder, SalesOrderItem.order_id == SalesOrder.id)
-        .join(Partner,    SalesOrder.partner_id == Partner.id)
+    # 매출처 순위 Top10 (USD 환산 — EFFECTIVE_SALES_DATE 기준, 완납 + 거래명세서 발행 부분납품 포함)
+    dhi_amount_rank = DeliveryHistoryItem.quantity * SalesOrderItem.unit_price
+    r_sales_rank_full = await db.execute(pd(
+        select(Partner.name.label("g"),
+               func.sum(krw_expr(dhi_amount_rank, SalesOrderItem.currency)).label("v"))
+        .select_from(DeliveryHistory)
+        .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+        .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+        .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+        .join(Partner, SalesOrder.partner_id == Partner.id)
         .where(SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]))
-        .group_by(Partner.name)
-        .order_by(sal_sum.desc())
-        .limit(10),
-        SalesOrder.actual_delivery_date
+        .group_by(Partner.name),
+        EFFECTIVE_SALES_DATE
     ))
+    r_sales_rank_partial = await db.execute(pd(
+        select(Partner.name.label("g"),
+               krw_expr(dhi_amount_rank, SalesOrderItem.currency).label("v"),
+               DeliveryHistory.statement_json.label("stmt_json"))
+        .select_from(DeliveryHistory)
+        .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+        .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+        .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+        .join(Partner, SalesOrder.partner_id == Partner.id)
+        .where(
+            SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
+            DeliveryHistory.statement_json.isnot(None)
+        ),
+        EFFECTIVE_SALES_DATE
+    ))
+    sales_rank_map: dict = {}
+    for r in r_sales_rank_full.fetchall():
+        key = r[0] or "미분류"
+        sales_rank_map[key] = sales_rank_map.get(key, 0.0) + float(r[1] or 0)
+    for r in r_sales_rank_partial.fetchall():
+        stmt_j = r[2]
+        if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
+            continue
+        key = r[0] or "미분류"
+        sales_rank_map[key] = sales_rank_map.get(key, 0.0) + float(r[1] or 0)
+    sales_ranking = [{"name": k, "value": v}
+                     for k, v in sorted(sales_rank_map.items(), key=lambda x: -x[1])[:10]]
 
     # 매입처 순위 Top10 = 구매발주 + 외주발주 합산 (USD 환산)
     po_amount_rank = PurchaseOrderItem.quantity * PurchaseOrderItem.unit_price
@@ -832,7 +867,7 @@ async def get_chart_summary(
         "defects":          [{"name": r[0] or "미분류", "value": float(r[1] or 0), "count": int(r[2] or 0)}
                              for r in r_defects.fetchall()],
         "complaints":       row2(r_complaints),
-        "sales_ranking":    row2(r_sales_rank),
+        "sales_ranking":    sales_ranking,
         "purchase_ranking": purchase_ranking,
     }
 
@@ -1044,11 +1079,11 @@ async def get_cost_analysis(
 
 @router.get("/available-years")
 async def get_available_years(db: AsyncSession = Depends(get_db)):
-    """납품 실적이 존재하는 모든 연도 조회"""
+    """매출/납품 실적이 존재하는 모든 연도 조회"""
     from app.models.sales import DeliveryHistory
-    query = select(extract('year', DeliveryHistory.delivery_date).label("year"))\
+    query = select(extract('year', EFFECTIVE_SALES_DATE).label("year"))\
            .distinct()\
-           .order_by(extract('year', DeliveryHistory.delivery_date).desc())
+           .order_by(extract('year', EFFECTIVE_SALES_DATE).desc())
     result = await db.execute(query)
     return [int(r[0]) for r in result if r[0] is not None]
 
@@ -1077,7 +1112,7 @@ async def get_annual_performance(
         Product.id.label("product_id"),
         Product.name.label("product_name"),
         Product.specification.label("specification"),
-        extract('month', DeliveryHistory.delivery_date).label("month"),
+        extract('month', EFFECTIVE_SALES_DATE).label("month"),
         func.sum(DeliveryHistoryItem.quantity).label("total_qty"),
         func.sum(krw_amount).label("total_amount")
     ).select_from(DeliveryHistoryItem)\
@@ -1087,14 +1122,14 @@ async def get_annual_performance(
      .join(Partner, SalesOrder.partner_id == Partner.id)\
      .join(Product, SalesOrderItem.product_id == Product.id)\
      .where(
-         extract('year', DeliveryHistory.delivery_date) == year
+         extract('year', EFFECTIVE_SALES_DATE) == year
      )\
      .group_by(
          Partner.name,
          Product.id,
          Product.name,
          Product.specification,
-         extract('month', DeliveryHistory.delivery_date)
+         extract('month', EFFECTIVE_SALES_DATE)
      )
 
     if major_group_id:

@@ -1186,6 +1186,7 @@ async def create_delivery(
     db_delivery = DeliveryHistory(
         order_id=order_id,
         delivery_date=delivery_in.delivery_date or now_kst().date(),
+        tax_invoice_date=delivery_in.tax_invoice_date,
         delivery_no=delivery_no,
         note=delivery_in.note,
         attachment_files=delivery_in.attachment_files,
@@ -1380,6 +1381,8 @@ async def update_order_delivery(
         db_delivery.supplier_info = delivery_update.supplier_info
     if delivery_update.invoice_no is not None:
         db_delivery.invoice_no = delivery_update.invoice_no
+    if "tax_invoice_date" in delivery_update.model_fields_set:
+        db_delivery.tax_invoice_date = delivery_update.tax_invoice_date
     
     await db.commit()
     await db.refresh(db_delivery)
@@ -1662,6 +1665,8 @@ async def update_delivery_history(
         history.note = delivery_update.note
     if delivery_update.delivery_date is not None:
         history.delivery_date = delivery_update.delivery_date
+    if "tax_invoice_date" in delivery_update.model_fields_set:
+        history.tax_invoice_date = delivery_update.tax_invoice_date
     if delivery_update.statement_json is not None:
         existing_stmt = history.statement_json or {}
         if isinstance(existing_stmt, str):

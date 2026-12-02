@@ -271,6 +271,7 @@ const DeliveryPage = () => {
             await api.put(`/sales/delivery-histories/${editHistoryModal.id}`, {
                 note: editHistoryModal.note,
                 delivery_date: editHistoryModal.delivery_date,
+                tax_invoice_date: editHistoryModal.tax_invoice_date || null,
                 items: editHistoryModal.items.map(it => ({
                     order_item_id: it.order_item_id,
                     quantity: it.quantity
@@ -580,7 +581,17 @@ const DeliveryPage = () => {
                                                                                     <div className="w-full">
                                                                                         <div className="flex justify-between items-center mb-2">
                                                                                             <div>
-                                                                                                <div className="text-xs font-bold text-gray-300">{dh.delivery_date}</div>
+                                                                                                <div className="flex items-center gap-2 flex-wrap">
+                                                                                                    <span className="text-xs font-bold text-gray-300">{dh.delivery_date}</span>
+                                                                                                    {dh.tax_invoice_date && (
+                                                                                                        <span
+                                                                                                            title="결산 매출 집계 시 이 세금계산서 발행일 기준으로 집계됩니다 (원본 거래명세서 날짜 유지)"
+                                                                                                            className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/40"
+                                                                                                        >
+                                                                                                            🧾 계산서(매출기준): {dh.tax_invoice_date}
+                                                                                                        </span>
+                                                                                                    )}
+                                                                                                </div>
                                                                                                 <div className="text-[10px] text-gray-500 font-mono italic">{dh.delivery_no}</div>
                                                                                             </div>
                                                                                             <div className="text-right">
@@ -633,6 +644,7 @@ const DeliveryPage = () => {
                                                                                                 onClick={() => setEditHistoryModal({
                                                                                                     id: dh.id,
                                                                                                     delivery_date: dh.delivery_date || '',
+                                                                                                    tax_invoice_date: dh.tax_invoice_date || '',
                                                                                                     note: dh.note || '',
                                                                                                     items: dh.items.map(it => ({ ...it })) // clone items for editing
                                                                                                 })}
@@ -758,6 +770,29 @@ const DeliveryPage = () => {
                                     onChange={e => setEditHistoryModal(p => ({ ...p, delivery_date: e.target.value }))}
                                     className="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500"
                                 />
+                            </div>
+                            <div>
+                                <div className="flex items-center justify-between mb-1">
+                                    <label className="text-xs text-amber-400 font-bold">세금계산서 발행일 (매출귀속일 · 선택)</label>
+                                    {editHistoryModal.tax_invoice_date && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditHistoryModal(p => ({ ...p, tax_invoice_date: '' }))}
+                                            className="text-[11px] text-gray-400 hover:text-white underline"
+                                        >
+                                            초기화
+                                        </button>
+                                    )}
+                                </div>
+                                <input
+                                    type="date"
+                                    value={editHistoryModal.tax_invoice_date || ''}
+                                    onChange={e => setEditHistoryModal(p => ({ ...p, tax_invoice_date: e.target.value }))}
+                                    className="w-full bg-gray-800 border border-amber-500/40 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-amber-500"
+                                />
+                                <p className="mt-1 text-[11px] text-gray-400 leading-snug">
+                                    ※ 비워두면 납품 일자 기준으로 결산 매출에 집계됩니다. 입력 시 원본 거래명세서 날짜는 그대로 유지되고 결산 매출만 이 날짜의 연·월로 집계됩니다.
+                                </p>
                             </div>
                             <div>
                                 <label className="text-xs text-gray-400 font-bold block mb-1">비고</label>

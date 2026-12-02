@@ -898,6 +898,7 @@ async def _tool_query_deliveries(db: AsyncSession, args: Dict[str, Any]) -> Dict
         matched.append({
             "delivery_no": dh.delivery_no or f"DLV#{dh.id}",
             "delivery_date": dh.delivery_date.isoformat() if dh.delivery_date else None,
+            "tax_invoice_date": dh.tax_invoice_date.isoformat() if dh.tax_invoice_date else None,
             "order_no": order_no,
             "partner_name": partner_name,
             "override_partner_name": override_name,
@@ -1658,10 +1659,12 @@ async def _tool_query_settlement_and_dashboard(db: AsyncSession, args: Dict[str,
             if r.order_date:
                 orders_by_month[r.order_date.month] = orders_by_month.get(r.order_date.month, 0.0) + amt
 
-    # 3. 매출 집계 (납품 완료 + 거래명세서 발행된 부분납품)
+    # 3. 매출 집계 (납품 완료 + 거래명세서 발행된 부분납품, 계산서 발행일 우선 기준)
+    eff_sales_date = func.coalesce(DeliveryHistory.tax_invoice_date, DeliveryHistory.delivery_date)
     dlv_q = (
         select(
             DeliveryHistory.delivery_date,
+            DeliveryHistory.tax_invoice_date,
             DeliveryHistory.statement_json,
             SalesOrder.status.label("so_status"),
             DeliveryHistoryItem.quantity,
@@ -1675,7 +1678,7 @@ async def _tool_query_settlement_and_dashboard(db: AsyncSession, args: Dict[str,
         .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
         .outerjoin(Partner, SalesOrder.partner_id == Partner.id)
         .where(
-            extract("year", DeliveryHistory.delivery_date) == year,
+            extract("year", eff_sales_date) == year,
             or_(
                 SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
                 and_(
@@ -1686,7 +1689,7 @@ async def _tool_query_settlement_and_dashboard(db: AsyncSession, args: Dict[str,
         )
     )
     if month:
-        dlv_q = dlv_q.where(extract("month", DeliveryHistory.delivery_date) == month)
+        dlv_q = dlv_q.where(extract("month", eff_sales_date) == month)
     dlv_rows = (await db.execute(dlv_q)).all()
 
     sales_by_currency: Dict[str, float] = {}
@@ -1701,8 +1704,9 @@ async def _tool_query_settlement_and_dashboard(db: AsyncSession, args: Dict[str,
         if curr == "KRW":
             pname = r.partner_name or "-"
             sales_by_partner[pname] = sales_by_partner.get(pname, 0.0) + amt
-            if r.delivery_date:
-                sales_by_month[r.delivery_date.month] = sales_by_month.get(r.delivery_date.month, 0.0) + amt
+            eff_d = r.tax_invoice_date or r.delivery_date
+            if eff_d:
+                sales_by_month[eff_d.month] = sales_by_month.get(eff_d.month, 0.0) + amt
 
     # 4. 매입 집계 (구매입고 + 외주완료)
     po_q = (

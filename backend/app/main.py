@@ -1030,6 +1030,7 @@ async def startup_event():
                         id SERIAL PRIMARY KEY,
                         order_id INTEGER NOT NULL REFERENCES sales_orders(id),
                         delivery_date DATE DEFAULT CURRENT_DATE,
+                        tax_invoice_date DATE,
                         delivery_no VARCHAR UNIQUE,
                         note TEXT,
                         attachment_files JSONB,
@@ -1958,6 +1959,23 @@ async def startup_event():
             except Exception as e:
                 await db.rollback()
                 print(f"Startup: companies gemini_api_key migration failed (may already exist): {e}")
+
+            # delivery_histories.tax_invoice_date 컬럼 추가 (세금계산서 발행일 / 매출귀속 기준일)
+            try:
+                if is_sqlite:
+                    dh_cols = await db.execute(text("PRAGMA table_info('delivery_histories')"))
+                    dh_cols_list = [row[1] for row in dh_cols.fetchall()]
+                    if "tax_invoice_date" not in dh_cols_list:
+                        await db.execute(text("ALTER TABLE delivery_histories ADD COLUMN tax_invoice_date DATE"))
+                        print("Startup: Added tax_invoice_date to delivery_histories (SQLite)")
+                else:
+                    await db.execute(text("ALTER TABLE delivery_histories ADD COLUMN IF NOT EXISTS tax_invoice_date DATE"))
+                    await db.execute(text("CREATE INDEX IF NOT EXISTS idx_delivery_histories_tax_invoice_date ON delivery_histories(tax_invoice_date)"))
+                    print("Startup: Added tax_invoice_date to delivery_histories (Postgres)")
+                await db.commit()
+            except Exception as e:
+                await db.rollback()
+                print(f"Startup: delivery_histories tax_invoice_date migration failed (may already exist): {e}")
 
 
     except Exception as e:

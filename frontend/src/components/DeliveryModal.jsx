@@ -83,6 +83,7 @@ const DeliveryModal = ({ isOpen, onClose, onSuccess, order }) => {
     const [loading, setLoading] = useState(false);
     const [formData, setFormData] = useState({
         delivery_date: '',
+        tax_invoice_date: '',
         note: '',
         items: [],
         attachment_files: [],
@@ -104,6 +105,7 @@ const DeliveryModal = ({ isOpen, onClose, onSuccess, order }) => {
         if (order) {
             setFormData({
                 delivery_date: new Date().toISOString().split('T')[0],
+                tax_invoice_date: '',
                 note: '',
                 items: order.items.map(item => ({
                     ...item,
@@ -185,6 +187,7 @@ const DeliveryModal = ({ isOpen, onClose, onSuccess, order }) => {
         const basePayload = {
             order_id: order.id,
             delivery_date: formData.delivery_date,
+            tax_invoice_date: formData.tax_invoice_date || null,
             note: formData.note,
             attachment_files: formData.attachment_files,
             is_export: formData.is_export,
@@ -341,6 +344,32 @@ const DeliveryModal = ({ isOpen, onClose, onSuccess, order }) => {
                                         value={formData.delivery_date}
                                         onChange={(e) => setFormData({ ...formData, delivery_date: e.target.value })}
                                     />
+                                </div>
+
+                                <div>
+                                    <div className="flex items-center justify-between mb-1">
+                                        <label className="block text-xs font-medium text-amber-400">
+                                            세금계산서 발행일 (매출귀속일 · 선택)
+                                        </label>
+                                        {formData.tax_invoice_date && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setFormData({ ...formData, tax_invoice_date: '' })}
+                                                className="text-[11px] text-gray-400 hover:text-white underline"
+                                            >
+                                                초기화
+                                            </button>
+                                        )}
+                                    </div>
+                                    <input
+                                        type="date"
+                                        className="w-full bg-gray-700 border border-gray-600 rounded-lg text-white p-2.5 focus:ring-2 focus:ring-amber-500"
+                                        value={formData.tax_invoice_date || ''}
+                                        onChange={(e) => setFormData({ ...formData, tax_invoice_date: e.target.value })}
+                                    />
+                                    <p className="mt-1 text-[11px] text-gray-400 leading-snug">
+                                        납품월과 세금계산서 발행월이 다를 때만 입력 (미입력 시 납품일 기준 집계 · 원본 거래명세서 일자는 납품일로 유지)
+                                    </p>
                                 </div>
 
                                 {/* 납품처 변경 */}
