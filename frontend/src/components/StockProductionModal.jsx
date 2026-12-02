@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, Search, Plus, Trash2, ChevronLeft, Package, Building2, CalendarDays } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, Search, Plus, Trash2, Package, Building2 } from 'lucide-react';
+import Select from 'react-select';
 import api from '../lib/api';
 import { cn } from '../lib/utils';
 
@@ -7,12 +8,113 @@ import { cn } from '../lib/utils';
 const emptyItem = () => ({
     _id: Math.random(),
     product: null,
-    productSearch: '',
-    showDropdown: false,
     quantity: 1,
     target_date: '',
     note: '',
 });
+
+// ── react-select 다크 테마 스타일 (모달 내부 오버레이/포털 호환) ──
+const productSelectStyles = {
+    control: (base, state) => ({
+        ...base,
+        minHeight: '38px',
+        backgroundColor: '#111827',
+        borderColor: state.isFocused ? '#3b82f6' : '#4b5563',
+        borderRadius: '0.5rem',
+        boxShadow: state.isFocused ? '0 0 0 2px rgba(59, 130, 246, 0.35)' : 'none',
+        fontSize: '0.875rem',
+        color: '#ffffff',
+        '&:hover': {
+            borderColor: '#60a5fa',
+        },
+    }),
+    valueContainer: (base) => ({
+        ...base,
+        padding: '2px 10px',
+    }),
+    input: (base) => ({
+        ...base,
+        color: '#ffffff',
+        margin: 0,
+        padding: 0,
+    }),
+    placeholder: (base) => ({
+        ...base,
+        color: '#9ca3af',
+        fontSize: '0.875rem',
+    }),
+    singleValue: (base) => ({
+        ...base,
+        color: '#ffffff',
+    }),
+    clearIndicator: (base) => ({
+        ...base,
+        color: '#9ca3af',
+        cursor: 'pointer',
+        '&:hover': { color: '#ffffff' },
+    }),
+    dropdownIndicator: (base) => ({
+        ...base,
+        color: '#9ca3af',
+        cursor: 'pointer',
+        '&:hover': { color: '#ffffff' },
+    }),
+    indicatorSeparator: (base) => ({
+        ...base,
+        backgroundColor: '#374151',
+    }),
+    menuPortal: (base) => ({
+        ...base,
+        zIndex: 10050,
+    }),
+    menu: (base) => ({
+        ...base,
+        backgroundColor: '#111827',
+        border: '1px solid #374151',
+        borderRadius: '0.75rem',
+        overflow: 'hidden',
+        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.6)',
+    }),
+    menuList: (base) => ({
+        ...base,
+        maxHeight: '260px',
+        padding: '4px',
+    }),
+    option: (base, state) => ({
+        ...base,
+        backgroundColor: state.isSelected
+            ? '#2563eb'
+            : state.isFocused
+                ? 'rgba(37, 99, 235, 0.22)'
+                : 'transparent',
+        color: '#ffffff',
+        borderRadius: '0.5rem',
+        padding: '8px 10px',
+        cursor: 'pointer',
+        '&:active': {
+            backgroundColor: 'rgba(37, 99, 235, 0.35)',
+        },
+    }),
+    noOptionsMessage: (base) => ({
+        ...base,
+        color: '#9ca3af',
+        fontSize: '0.8rem',
+        padding: '16px',
+    }),
+    loadingMessage: (base) => ({
+        ...base,
+        color: '#60a5fa',
+        fontSize: '0.8rem',
+    }),
+};
+
+const filterProductOption = (option, rawInput) => {
+    const q = (rawInput || '').trim().toLowerCase();
+    if (!q) return true;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const target = option.data?.searchText || '';
+    return tokens.every(tok => target.includes(tok));
+};
 
 // ── 메인 컴포넌트 ─────────────────────────────────────
 const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
@@ -20,15 +122,17 @@ const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
 
     // Step 1: 거래처 / Step 2: 품목 입력
     const [step, setStep] = useState(1);
-    const [partners, setPartners]       = useState([]);
+    const [partners, setPartners] = useState([]);
     const [partnerSearch, setPartnerSearch] = useState('');
     const [selectedPartner, setSelectedPartner] = useState(null);
 
-    const [commonDate, setCommonDate]   = useState(new Date().toISOString().split('T')[0]); // 요청일
-    const [items, setItems]             = useState([emptyItem()]);
+    const [commonDate, setCommonDate] = useState(new Date().toISOString().split('T')[0]); // 요청일
+    const [items, setItems] = useState([emptyItem()]);
     const [productOptions, setProductOptions] = useState([]);
-    const [loading, setLoading]         = useState(false);
-    const [submitting, setSubmitting]   = useState(false);
+    const [includeAllPartners, setIncludeAllPartners] = useState(false);
+    const [loading, setLoading] = useState(false);
+    const [loadingProducts, setLoadingProducts] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
 
     // ── 초기화 ──────────────────────────────────────
     useEffect(() => {
@@ -42,17 +146,20 @@ const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
         if (isEdit) {
             setSelectedPartner(initialData.partner || null);
             setCommonDate(initialData.request_date || new Date().toISOString().split('T')[0]);
+            setIncludeAllPartners(false);
             setItems([{
                 _id: Math.random(),
                 product: initialData.product || null,
-                productSearch: initialData.product?.name || '',
-                showDropdown: false,
                 quantity: initialData.quantity || 1,
                 target_date: initialData.target_date || '',
                 note: initialData.note || '',
             }]);
             setStep(2);
-            if (initialData.partner?.id) loadProducts(initialData.partner.id);
+            if (initialData.partner?.id) {
+                loadProducts(initialData.partner.id, false);
+            } else {
+                loadProducts(null, true);
+            }
         } else {
             reset();
         }
@@ -65,22 +172,51 @@ const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
         setCommonDate(new Date().toISOString().split('T')[0]);
         setItems([emptyItem()]);
         setProductOptions([]);
+        setIncludeAllPartners(false);
     };
 
-    const loadProducts = async (partnerId) => {
+    const loadProducts = async (partnerId, loadAll = false) => {
+        setLoadingProducts(true);
         try {
-            const r = await api.get('/product/products/', { params: { partner_id: partnerId } });
-            setProductOptions(r.data || []);
-        } catch { setProductOptions([]); }
+            const params = (loadAll || !partnerId)
+                ? { limit: 9999 }
+                : { partner_id: partnerId, limit: 9999 };
+            const r = await api.get('/product/products/', { params });
+            // 소모품(CONSUMABLE)은 재고생산 대상에서 제외하고, 선택 고객사 전용 -> 공용 -> 타사 순으로 정렬
+            const list = (r.data || []).filter(p => p.item_type !== 'CONSUMABLE');
+            const pidNum = partnerId ? Number(partnerId) : null;
+            const getGroupRank = (p) => {
+                if (pidNum && Number(p.partner_id) === pidNum) return 0; // 선택 고객사 전용
+                if (!p.partner_id) return 1; // 공용 품목
+                return 2; // 타 거래처 품목
+            };
+            list.sort((a, b) => {
+                const gDiff = getGroupRank(a) - getGroupRank(b);
+                if (gDiff !== 0) return gDiff;
+                const tA = a.item_type === 'PART' ? 1 : 0;
+                const tB = b.item_type === 'PART' ? 1 : 0;
+                if (tA !== tB) return tA - tB;
+                return (a.name || '').localeCompare(b.name || '', 'ko');
+            });
+            setProductOptions(list);
+        } catch {
+            setProductOptions([]);
+        } finally {
+            setLoadingProducts(false);
+        }
     };
 
     // ── 거래처 선택 ──────────────────────────────────
     const handlePartnerSelect = async (partner) => {
         setSelectedPartner(partner);
-        setLoading(true);
-        await loadProducts(partner.id);
-        setLoading(false);
+        setIncludeAllPartners(false);
         setStep(2);
+        await loadProducts(partner.id, false);
+    };
+
+    const handleToggleIncludeAll = async (checked) => {
+        setIncludeAllPartners(checked);
+        await loadProducts(selectedPartner?.id, checked);
     };
 
     // ── 품목 행 수정 ──────────────────────────────────
@@ -91,13 +227,41 @@ const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
     const addItem = () => setItems(prev => [...prev, emptyItem()]);
     const removeItem = (idx) => setItems(prev => prev.filter((_, i) => i !== idx));
 
-    const handleProductSearch = (idx, val) => {
-        updateItem(idx, { productSearch: val, showDropdown: true });
+    const handleProductSelect = (idx, product) => {
+        updateItem(idx, { product: product || null });
     };
 
-    const handleProductSelect = (idx, product) => {
-        updateItem(idx, { product, productSearch: product.name, showDropdown: false });
-    };
+    // react-select 옵션 목록 메모이제이션
+    const selectOptions = useMemo(() => {
+        const pidNum = selectedPartner?.id ? Number(selectedPartner.id) : null;
+        return productOptions.map(p => {
+            const isDedicated = Boolean(pidNum && Number(p.partner_id) === pidNum);
+            const isCommon = !p.partner_id;
+            const base = p.specification ? `${p.name} (${p.specification})` : (p.name || '');
+            const prefix = isCommon ? '[공용] ' : (!isDedicated && p.partner_name ? `[${p.partner_name}] ` : '');
+            return {
+                value: p.id,
+                label: `${prefix}${base}`,
+                product: p,
+                isDedicated,
+                isCommon,
+                searchText: `${p.name || ''} ${p.specification || ''} ${p.material || ''} ${p.partner_name || ''}`.toLowerCase(),
+            };
+        });
+    }, [productOptions, selectedPartner?.id]);
+
+    const { dedicatedCount, commonCount, otherCount } = useMemo(() => {
+        const pidNum = selectedPartner?.id ? Number(selectedPartner.id) : null;
+        let dedicated = 0;
+        let common = 0;
+        let other = 0;
+        for (const p of productOptions) {
+            if (pidNum && Number(p.partner_id) === pidNum) dedicated++;
+            else if (!p.partner_id) common++;
+            else other++;
+        }
+        return { dedicatedCount: dedicated, commonCount: common, otherCount: other };
+    }, [productOptions, selectedPartner?.id]);
 
     // ── 제출 ──────────────────────────────────────────
     const handleSubmit = async () => {
@@ -152,13 +316,14 @@ const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
         }
     };
 
-
     if (!isOpen) return null;
 
-    const filteredPartners = partners.filter(p =>
-        (p.name || '').toLowerCase().includes(partnerSearch.toLowerCase()) ||
-        (p.code || '').toLowerCase().includes(partnerSearch.toLowerCase())
-    );
+    const partnerTokens = partnerSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const filteredPartners = partners.filter(p => {
+        if (partnerTokens.length === 0) return true;
+        const haystack = `${p.name || ''} ${p.code || ''} ${p.business_no || ''} ${p.representative || ''}`.toLowerCase();
+        return partnerTokens.every(tok => haystack.includes(tok));
+    });
 
     return (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
@@ -270,16 +435,34 @@ const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
 
                             {/* 품목 테이블 */}
                             <div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">품목 목록</span>
-                                    {!isEdit && (
-                                        <button
-                                            onClick={addItem}
-                                            className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 bg-blue-600/10 hover:bg-blue-600/20 border border-blue-600/20 rounded-lg px-3 py-1.5 transition-all"
-                                        >
-                                            <Plus className="w-3 h-3" /> 품목 추가
-                                        </button>
-                                    )}
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">품목 목록</span>
+                                        <span className="text-[11px] text-gray-500">
+                                            {loadingProducts
+                                                ? '(품목 불러오는 중...)'
+                                                : `(고객사 전용 ${dedicatedCount}건 · 공용 ${commonCount}건${includeAllPartners && otherCount > 0 ? ` · 타사 ${otherCount}건` : ''})`}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-3">
+                                        <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none">
+                                            <input
+                                                type="checkbox"
+                                                checked={includeAllPartners}
+                                                onChange={(e) => handleToggleIncludeAll(e.target.checked)}
+                                                className="rounded border-gray-600 bg-gray-800 text-blue-500 focus:ring-blue-500"
+                                            />
+                                            타 거래처 품목 포함
+                                        </label>
+                                        {!isEdit && (
+                                            <button
+                                                onClick={addItem}
+                                                className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 bg-blue-600/10 hover:bg-blue-600/20 border border-blue-600/20 rounded-lg px-3 py-1.5 transition-all"
+                                            >
+                                                <Plus className="w-3 h-3" /> 품목 추가
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
 
                                 <div className="space-y-3">
@@ -288,11 +471,12 @@ const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
                                             key={it._id}
                                             item={it}
                                             idx={idx}
-                                            productOptions={productOptions}
+                                            selectOptions={selectOptions}
+                                            selectedPartnerId={selectedPartner?.id}
+                                            loadingProducts={loadingProducts}
                                             canDelete={items.length > 1 && !isEdit}
                                             onUpdate={(patch) => updateItem(idx, patch)}
                                             onDelete={() => removeItem(idx)}
-                                            onProductSearch={(val) => handleProductSearch(idx, val)}
                                             onProductSelect={(prod) => handleProductSelect(idx, prod)}
                                         />
                                     ))}
@@ -328,64 +512,113 @@ const StockProductionModal = ({ isOpen, onClose, onSuccess, initialData }) => {
 };
 
 // ── 품목 입력 행 컴포넌트 ─────────────────────────────
-const ItemRow = ({ item, idx, productOptions, canDelete, onUpdate, onDelete, onProductSearch, onProductSelect }) => {
-    const dropdownRef = useRef(null);
+const ItemRow = ({ item, idx, selectOptions, selectedPartnerId, loadingProducts, canDelete, onUpdate, onDelete, onProductSelect }) => {
+    const selectedOption = item.product
+        ? selectOptions.find(o => o.value === item.product.id) || {
+            value: item.product.id,
+            label: `${!item.product.partner_id ? '[공용] ' : ''}${item.product.name || ''}${item.product.specification ? ` (${item.product.specification})` : ''}`,
+            product: item.product,
+            isDedicated: Boolean(selectedPartnerId && Number(item.product.partner_id) === Number(selectedPartnerId)),
+            isCommon: !item.product.partner_id,
+            searchText: `${item.product.name || ''} ${item.product.specification || ''} ${item.product.material || ''} ${item.product.partner_name || ''}`.toLowerCase(),
+        }
+        : null;
 
-    const filtered = productOptions.filter(p =>
-        (p.name || '').toLowerCase().includes((item.productSearch || '').toLowerCase()) ||
-        (p.code || '').toLowerCase().includes((item.productSearch || '').toLowerCase())
-    );
+    const formatOptionLabel = (opt, { context }) => {
+        const p = opt.product || {};
+        if (context === 'value') {
+            return (
+                <div className="flex items-center gap-1.5 truncate">
+                    {opt.isCommon && (
+                        <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">
+                            공용
+                        </span>
+                    )}
+                    {!opt.isDedicated && !opt.isCommon && p.partner_name && (
+                        <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-semibold">
+                            {p.partner_name}
+                        </span>
+                    )}
+                    <span className="truncate font-medium text-white">{p.name}</span>
+                    {p.specification && (
+                        <span className="text-xs text-gray-400 truncate">({p.specification})</span>
+                    )}
+                </div>
+            );
+        }
 
-    // 외부 클릭 시 드롭다운 닫기
-    useEffect(() => {
-        const handler = (e) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
-                onUpdate({ showDropdown: false });
-            }
-        };
-        document.addEventListener('mousedown', handler);
-        return () => document.removeEventListener('mousedown', handler);
-    }, []);
+        return (
+            <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                    {opt.isDedicated ? (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-semibold">
+                            전용
+                        </span>
+                    ) : opt.isCommon ? (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">
+                            공용
+                        </span>
+                    ) : (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 font-semibold">
+                            타사{p.partner_name ? `: ${p.partner_name}` : ''}
+                        </span>
+                    )}
+                    {p.item_type === 'PART' && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-700 text-gray-300">
+                            부품
+                        </span>
+                    )}
+                    <span className="font-medium text-sm text-white">{p.name}</span>
+                </div>
+                {(p.specification || p.material) && (
+                    <div className="text-xs text-gray-400 pl-0.5">
+                        {p.specification && <span>규격: {p.specification}</span>}
+                        {p.specification && p.material && <span> · </span>}
+                        {p.material && <span>재질: {p.material}</span>}
+                    </div>
+                )}
+            </div>
+        );
+    };
 
     return (
         <div className="bg-gray-800/60 border border-gray-700 rounded-xl p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
-                <span className="text-xs text-gray-500 font-mono pt-1 w-6 shrink-0">#{idx + 1}</span>
+                <span className="text-xs text-gray-500 font-mono pt-2 w-6 shrink-0">#{idx + 1}</span>
 
-                {/* 제품 검색 */}
-                <div className="relative flex-1" ref={dropdownRef}>
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500" />
-                    <input
-                        type="text"
-                        placeholder="제품명 또는 코드 검색..."
-                        value={item.productSearch}
-                        onChange={e => onProductSearch(e.target.value)}
-                        onFocus={() => onUpdate({ showDropdown: true })}
-                        className="w-full bg-gray-900 border border-gray-600 rounded-lg pl-9 pr-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-blue-500"
+                {/* 제품 검색 (react-select 포털 렌더링) */}
+                <div className="flex-1 min-w-0">
+                    <Select
+                        options={selectOptions}
+                        value={selectedOption}
+                        onChange={(opt) => onProductSelect(opt ? opt.product : null)}
+                        filterOption={filterProductOption}
+                        formatOptionLabel={formatOptionLabel}
+                        styles={productSelectStyles}
+                        menuPortalTarget={document.body}
+                        menuPosition="fixed"
+                        isLoading={loadingProducts}
+                        isClearable
+                        isSearchable
+                        openMenuOnFocus
+                        placeholder="품명, 규격, 재질로 검색하거나 클릭하여 선택..."
+                        noOptionsMessage={({ inputValue }) =>
+                            inputValue
+                                ? `'${inputValue}'에 해당하는 품목이 없습니다. (타 거래처 품목이 필요하면 위 체크박스를 선택하세요)`
+                                : '등록된 품목이 없습니다.'
+                        }
                     />
-                    {item.product && (
-                        <div className="text-[10px] text-blue-400 mt-1 ml-1">{item.product.specification}</div>
-                    )}
-                    {item.showDropdown && item.productSearch && (
-                        <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-gray-900 border border-gray-700 rounded-xl shadow-2xl max-h-44 overflow-y-auto">
-                            {filtered.length === 0 ? (
-                                <div className="p-3 text-xs text-gray-500 text-center">검색 결과 없음</div>
-                            ) : filtered.map(p => (
-                                <button
-                                    key={p.id}
-                                    onMouseDown={() => onProductSelect(p)}
-                                    className="w-full px-3 py-2.5 text-left text-sm border-b border-gray-800 last:border-0 hover:bg-blue-600/20 transition-colors"
-                                >
-                                    <div className="font-medium text-white">{p.name}</div>
-                                    <div className="text-xs text-gray-500">{p.code} {p.specification && `· ${p.specification}`}</div>
-                                </button>
-                            ))}
+                    {item.product && (item.product.specification || item.product.material) && (
+                        <div className="text-[11px] text-blue-400 mt-1 ml-1 truncate">
+                            {item.product.specification && `규격: ${item.product.specification}`}
+                            {item.product.specification && item.product.material && ' · '}
+                            {item.product.material && `재질: ${item.product.material}`}
                         </div>
                     )}
                 </div>
 
                 {canDelete && (
-                    <button onClick={onDelete} className="text-red-500/60 hover:text-red-400 p-1 transition-colors shrink-0">
+                    <button onClick={onDelete} className="text-red-500/60 hover:text-red-400 p-1.5 transition-colors shrink-0">
                         <Trash2 className="w-4 h-4" />
                     </button>
                 )}
