@@ -19,8 +19,12 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
     const [editOverride, setEditOverride] = useState(false); // 결재완료 후 수정 모드
     const { currentUser } = useAuth();
 
+    const isOutsourcing = orderType === 'outsourcing';
+    const poDocLabel = isOutsourcing ? '외주발주서' : '구매발주서';
+    const poSpacedTitle = isOutsourcing ? '외 주 발 주 서' : '구 매 발 주 서';
+
     const [metadata, setMetadata] = useState({
-        title: activeTab === 'purchase_order' ? "구 매 발 주 서" : "견 적 의 뢰 서",
+        title: activeTab === 'purchase_order' ? poSpacedTitle : "견 적 의 뢰 서",
         order_no: "",
         special_notes: "",
         delivery_date: "",
@@ -34,13 +38,19 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
     const sheetRef = useRef(null);
 
     useEffect(() => {
+        if (isOpen && sheetType) {
+            setActiveTab(sheetType);
+        }
+    }, [isOpen, sheetType]);
+
+    useEffect(() => {
         if (isOpen && order) {
             fetchCompany();
             initializeMetadata();
             fetchApprovalDoc();
             setEditOverride(false); // 열 때마다 수정 모드 초기화
         }
-    }, [isOpen, order, activeTab]);
+    }, [isOpen, order, activeTab, orderType]);
 
     const fetchApprovalDoc = async () => {
         try {
@@ -112,7 +122,7 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
             ...prev,
             title: isImportOrder
                 ? (activeTab === 'rfq' ? 'REQUEST FOR QUOTATION' : 'PURCHASE ORDER')
-                : (activeTab === 'purchase_order' ? "구 매 발 주 서" : "견 적 의 뢰 서"),
+                : (activeTab === 'purchase_order' ? poSpacedTitle : "견 적 의 뢰 서"),
             order_no: order.order_no || "",
             partner_name: order.partner?.name || "",
             partner_phone: order.partner?.phone || "",
@@ -121,6 +131,7 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
             delivery_date: order.delivery_date || '',
             special_notes: order.note || "",
             is_import: isImportOrder,
+            purchase_type: isOutsourcing ? 'OUTSOURCING' : (order.purchase_type || 'PURCHASE'),
             colWidths: savedColWidths || defaultWidths,
             items: items
         }));
@@ -154,7 +165,10 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
     };
 
     const handlePrintWindow = async () => {
-        await printAsImage(sheetRef.current, { title: '발주서/견적의뢰서', orientation: 'portrait' });
+        const printTitle = order?.is_import
+            ? (activeTab === 'rfq' ? 'RFQ' : 'Purchase Order')
+            : (activeTab === 'purchase_order' ? poDocLabel : '견적의뢰서');
+        await printAsImage(sheetRef.current, { title: printTitle, orientation: 'portrait' });
     };
 
     const generatePDF = async (action = 'save') => {
@@ -164,7 +178,7 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
             const isImportOrder = !!(order.is_import);
             const type = isImportOrder
                 ? (activeTab === 'rfq' ? 'RFQ' : 'ImportPO')
-                : (activeTab === 'purchase_order' ? '구매발주서' : '견적의뢰서');
+                : (activeTab === 'purchase_order' ? poDocLabel : '견적의뢰서');
             const vendorName = order.partner?.name || '공급사';
             const items = order.items || [];
             const firstItemName = items[0]?.product?.name || '품명';
@@ -255,7 +269,7 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
                         ) : (
                             <>
                                 <button onClick={() => setActiveTab('estimate_request')} className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors", activeTab === 'estimate_request' ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white")}>견적의뢰서</button>
-                                <button onClick={() => setActiveTab('purchase_order')} className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors", activeTab === 'purchase_order' ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white")}>구매발주서</button>
+                                <button onClick={() => setActiveTab('purchase_order')} className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors", activeTab === 'purchase_order' ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white")}>{poDocLabel}</button>
                             </>
                         )}
                     </div>
@@ -317,9 +331,11 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
                                         const partnerName = metadata.partner_name || '공급사미지정';
 
                                         const approvalPayload = {
-                                            title: `(${partnerName}) - ${firstItemProcess} - ${customerName}`,
+                                            title: `[${poDocLabel}] (${partnerName}) - ${firstItemProcess} - ${customerName}`,
                                             doc_type: order.is_import ? 'IMPORT_PURCHASE_ORDER' : 'PURCHASE_ORDER',
                                             content: {
+                                                title: metadata.title,
+                                                purchase_type: isOutsourcing ? 'OUTSOURCING' : (order.purchase_type || 'PURCHASE'),
                                                 order_no: metadata.order_no,
                                                 partner_name: metadata.partner_name,
                                                 partner_phone: metadata.partner_phone,

@@ -13,6 +13,7 @@ import { useAuth } from '../contexts/AuthContext';
 import PurchaseOrderTemplate from './PurchaseOrderTemplate';
 import { EditableText, StampOverlay, ResizableTable } from './DocumentUtils';
 import ProductModal from './ProductModal';
+import OrderNoteHistoryPopover from './OrderNoteHistoryPopover';
 import CreatableSelect from 'react-select/creatable';
 import { createFilterOptions } from '@mui/material/Autocomplete';
 
@@ -153,6 +154,13 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
     const [priceHistory, setPriceHistory] = useState([]);
     const [activeItemIndex, setActiveItemIndex] = useState(null);
     const [loadingHistory, setLoadingHistory] = useState(false);
+
+    // 이전 비고 이력 Popover 상태
+    const [noteAnchorEl, setNoteAnchorEl] = useState(null);
+    const [noteTarget, setNoteTarget] = useState(null); // 'HEADER' | number
+    const [noteHistory, setNoteHistory] = useState([]);
+    const [loadingNoteHistory, setLoadingNoteHistory] = useState(false);
+    const [activeTargetProc, setActiveTargetProc] = useState('');
 
     // New Product Registration Modal State
     const [newProductModalOpen, setNewProductModalOpen] = useState(false);
@@ -668,6 +676,81 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
         setAnchorEl(null);
     };
 
+    // 품목의 구매 공정명 추론
+    const resolveItemProcessName = (item) => {
+        if (!item) return '';
+        if (item.process_name) return String(item.process_name).trim();
+        const prodObj = products.find(p => String(p.id) === String(item.product_id));
+        if (!prodObj?.standard_processes?.length) return '';
+        const purProcs = prodObj.standard_processes.filter(sp => {
+            const ct = (sp.course_type || sp.process?.course_type || '').toUpperCase();
+            return ct.includes('PURCHASE');
+        });
+        const selPartner = partners.find(p => String(p.id) === String(formData.partner_id))?.name?.trim() || '';
+        if (selPartner) {
+            const partnerMatch = purProcs.find(sp => (sp.partner_name || '').trim() === selPartner);
+            if (partnerMatch?.process?.name) return partnerMatch.process.name.trim();
+        }
+        if (purProcs.length === 1 && purProcs[0]?.process?.name) {
+            return purProcs[0].process.name.trim();
+        }
+        return '';
+    };
+
+    const handleOpenNoteHistory = async (event, target) => {
+        let productIds = [];
+        let procName = '';
+        if (target === 'HEADER') {
+            productIds = [...new Set(formData.items.map(it => it.product_id).filter(Boolean))];
+            if (productIds.length === 0) {
+                return alert('품목을 먼저 선택해 주세요.');
+            }
+            const procs = [...new Set(formData.items.map(it => resolveItemProcessName(it)).filter(Boolean))];
+            if (procs.length === 1) procName = procs[0];
+        } else {
+            const item = formData.items[target];
+            if (!item?.product_id) {
+                return alert('품목을 먼저 선택해 주세요.');
+            }
+            productIds = [item.product_id];
+            procName = resolveItemProcessName(item);
+        }
+
+        setNoteAnchorEl(event.currentTarget);
+        setNoteTarget(target);
+        setActiveTargetProc(procName);
+        setLoadingNoteHistory(true);
+        try {
+            const res = await api.get('/purchasing/note-history', {
+                params: {
+                    order_type: 'PURCHASE',
+                    product_ids: productIds.join(','),
+                    process_name: procName || undefined,
+                    purchase_type: purchaseTypeState || undefined,
+                }
+            });
+            setNoteHistory(res.data || []);
+        } catch (err) {
+            console.error('Failed to fetch note history', err);
+            setNoteHistory([]);
+        } finally {
+            setLoadingNoteHistory(false);
+        }
+    };
+
+    const handleApplyNoteHistory = (noteText, mode = 'replace') => {
+        if (noteTarget === 'HEADER') {
+            setFormData(prev => ({
+                ...prev,
+                note: mode === 'append' && prev.note ? `${prev.note}\n${noteText}` : noteText
+            }));
+        } else if (typeof noteTarget === 'number') {
+            const curNote = formData.items[noteTarget]?.note || '';
+            const nextVal = mode === 'append' && curNote ? `${curNote}\n${noteText}` : noteText;
+            handleItemChange(noteTarget, 'note', nextVal);
+        }
+    };
+
     const handleSubmit = async () => {
         // Validation
         if (!formData.partner_id) return alert("거래처를 선택해 주세요.");
@@ -726,7 +809,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
         const code = p.code || p.product_code || '';
         const name = p.name || p.product_name || '';
         const spec = p.specification || p.spec || '';
-        return `[${code || 'N/A'}] ${name}${spec ? ` (${spec})` : ''}`;
+        return `${code ? `[${code}] ` : ''}${name}${spec ? ` (${spec})` : ''}`;
     };
 
     return (
@@ -776,6 +859,21 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                         size="small"
                         placeholder="특이사항 입력"
                         sx={{ flexGrow: 2 }}
+                        InputProps={{
+                            endAdornment: (
+                                <Tooltip title="동일 품목·공정의 기존 비고 불러오기">
+                                    <Button
+                                        className="no-print"
+                                        size="small"
+                                        onClick={(e) => handleOpenNoteHistory(e, 'HEADER')}
+                                        startIcon={<HistoryIcon fontSize="small" />}
+                                        sx={{ whiteSpace: 'nowrap', minWidth: 'auto', px: 1, fontSize: '0.72rem', fontWeight: 'bold' }}
+                                    >
+                                        이전 비고
+                                    </Button>
+                                </Tooltip>
+                            )
+                        }}
                     />
                     
                     {formData.display_order_no && (
@@ -1071,6 +1169,21 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                                                         value={item.note || ''}
                                                         onChange={(e) => handleItemChange(index, 'note', e.target.value)}
                                                         sx={{ bgcolor: 'white' }}
+                                                        InputProps={{
+                                                            endAdornment: (
+                                                                <Tooltip title="동일 품목·공정의 기존 비고 불러오기">
+                                                                    <Button
+                                                                        className="no-print"
+                                                                        size="small"
+                                                                        onClick={(e) => handleOpenNoteHistory(e, index)}
+                                                                        startIcon={<HistoryIcon fontSize="small" />}
+                                                                        sx={{ whiteSpace: 'nowrap', minWidth: 'auto', px: 1, fontSize: '0.72rem', fontWeight: 'bold' }}
+                                                                    >
+                                                                        이전 비고
+                                                                    </Button>
+                                                                </Tooltip>
+                                                            )
+                                                        }}
                                                     />
                                                 </TableCell>
                                             </TableRow>
@@ -1171,6 +1284,20 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                     )}
                 </Box>
             </Popover>
+
+            <OrderNoteHistoryPopover
+                anchorEl={noteAnchorEl}
+                onClose={() => setNoteAnchorEl(null)}
+                loading={loadingNoteHistory}
+                notes={noteHistory}
+                targetProcess={activeTargetProc}
+                hasExistingText={
+                    noteTarget === 'HEADER'
+                        ? Boolean((formData.note || '').trim())
+                        : Boolean((typeof noteTarget === 'number' && formData.items[noteTarget]?.note || '').trim())
+                }
+                onSelectNote={handleApplyNoteHistory}
+            />
 
             <ProductModal 
                 isOpen={newProductModalOpen} 

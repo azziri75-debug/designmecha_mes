@@ -203,6 +203,8 @@ const OutsourcingPage = () => {
             title: `[외주발주서] (${partnerName}) - ${firstItemProcess} - ${customerSuffix}`,
             doc_type: 'PURCHASE_ORDER',
             content: {
+                title: '외 주 발 주 서',
+                purchase_type: 'OUTSOURCING',
                 order_no: order.order_no,
                 partner_name: order.partner?.name,
                 partner_phone: order.partner?.phone,
@@ -890,7 +892,7 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                                 <DescIcon fontSize="small" />
                             </IconButton>
                         </Tooltip>
-                        <Tooltip title="구매발주서">
+                        <Tooltip title="외주발주서">
                             <IconButton size="small" color="success" onClick={() => onOpenSheet(order, 'purchase_order')}>
                                 <PrintIcon fontSize="small" />
                             </IconButton>

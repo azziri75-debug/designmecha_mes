@@ -11,6 +11,7 @@ import { ChevronRight, Printer, Search, Trash } from 'lucide-react';
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import PurchaseOrderTemplate from './PurchaseOrderTemplate';
+import OrderNoteHistoryPopover from './OrderNoteHistoryPopover';
 
 const ProductSelectionModal = ({ isOpen, onClose, onSelect, products }) => {
     const [searchTerm, setSearchTerm] = useState('');
@@ -128,6 +129,13 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
     const [priceHistory, setPriceHistory] = useState([]);
     const [activeItemIndex, setActiveItemIndex] = useState(null);
     const [loadingHistory, setLoadingHistory] = useState(false);
+
+    // 이전 비고 이력 Popover 상태
+    const [noteAnchorEl, setNoteAnchorEl] = useState(null);
+    const [noteTarget, setNoteTarget] = useState(null); // 'HEADER' | number
+    const [noteHistory, setNoteHistory] = useState([]);
+    const [loadingNoteHistory, setLoadingNoteHistory] = useState(false);
+    const [activeTargetProc, setActiveTargetProc] = useState('');
 
     // 외주업체 선택 시 해당 업체의 외주공정이 등록된 제품만 필터링
     const [filterByPartner, setFilterByPartner] = useState(true);
@@ -458,7 +466,11 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
             if (product && product.material) {
                 newItems[index].material = product.material;
             }
-            const processName = newItems[index].note || '';
+            const inferredProc = resolveItemProcessName({ ...newItems[index], product_id: value });
+            if (inferredProc && !newItems[index].process_name) {
+                newItems[index].process_name = inferredProc;
+            }
+            const processName = newItems[index].process_name || newItems[index].note || '';
             try {
                 const res = await api.get('/purchasing/price-history', {
                     params: { product_id: value, purchase_type: 'OUTSOURCING', process_name: processName || undefined, limit: 1 }
@@ -520,6 +532,80 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
         setAnchorEl(null);
     };
 
+    // 품목의 외주 공정명 추론 (직접 발주 시에도 표준공정·선택 외주처로 공정 매칭)
+    const resolveItemProcessName = (item) => {
+        if (!item) return '';
+        if (item.process_name) return String(item.process_name).trim();
+        const prodObj = products.find(p => String(p.id) === String(item.product_id));
+        if (!prodObj?.standard_processes?.length) return '';
+        const outProcs = prodObj.standard_processes.filter(sp => {
+            const ct = (sp.course_type || sp.process?.course_type || '').toUpperCase();
+            return ct.includes('OUTSOURCING');
+        });
+        const selPartner = partners.find(p => String(p.id) === String(formData.partner_id))?.name?.trim() || '';
+        if (selPartner) {
+            const partnerMatch = outProcs.find(sp => (sp.partner_name || '').trim() === selPartner);
+            if (partnerMatch?.process?.name) return partnerMatch.process.name.trim();
+        }
+        if (outProcs.length === 1 && outProcs[0]?.process?.name) {
+            return outProcs[0].process.name.trim();
+        }
+        return '';
+    };
+
+    const handleOpenNoteHistory = async (event, target) => {
+        let productIds = [];
+        let procName = '';
+        if (target === 'HEADER') {
+            productIds = [...new Set(formData.items.map(it => it.product_id).filter(Boolean))];
+            if (productIds.length === 0) {
+                return alert('품목을 먼저 선택해 주세요.');
+            }
+            const procs = [...new Set(formData.items.map(it => resolveItemProcessName(it)).filter(Boolean))];
+            if (procs.length === 1) procName = procs[0];
+        } else {
+            const item = formData.items[target];
+            if (!item?.product_id) {
+                return alert('품목을 먼저 선택해 주세요.');
+            }
+            productIds = [item.product_id];
+            procName = resolveItemProcessName(item);
+        }
+
+        setNoteAnchorEl(event.currentTarget);
+        setNoteTarget(target);
+        setActiveTargetProc(procName);
+        setLoadingNoteHistory(true);
+        try {
+            const res = await api.get('/purchasing/note-history', {
+                params: {
+                    order_type: 'OUTSOURCING',
+                    product_ids: productIds.join(','),
+                    process_name: procName || undefined,
+                }
+            });
+            setNoteHistory(res.data || []);
+        } catch (err) {
+            console.error('Failed to fetch note history', err);
+            setNoteHistory([]);
+        } finally {
+            setLoadingNoteHistory(false);
+        }
+    };
+
+    const handleApplyNoteHistory = (noteText, mode = 'replace') => {
+        if (noteTarget === 'HEADER') {
+            setFormData(prev => ({
+                ...prev,
+                note: mode === 'append' && prev.note ? `${prev.note}\n${noteText}` : noteText
+            }));
+        } else if (typeof noteTarget === 'number') {
+            const curNote = formData.items[noteTarget]?.note || '';
+            const nextVal = mode === 'append' && curNote ? `${curNote}\n${noteText}` : noteText;
+            handleItemChange(noteTarget, 'note', nextVal);
+        }
+    };
+
     const handleSubmit = async () => {
         if (!formData.partner_id) return alert("외주처를 선택해 주세요.");
         
@@ -579,7 +665,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
         const code = p.code || p.product_code || '';
         const name = p.name || p.product_name || '';
         const spec = p.specification || p.spec || '';
-        return `[${code || 'N/A'}] ${name}${spec ? ` (${spec})` : ''}`;
+        return `${code ? `[${code}] ` : ''}${name}${spec ? ` (${spec})` : ''}`;
     };
 
     // [Helper] 선택된 외주업체 이름
@@ -642,7 +728,28 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                         InputLabelProps={{ shrink: true }} 
                         required={!(formData.status === 'QUOTATION' || formData.status === 'QUOTATION_COMPLETE')} 
                     />
-                    <TextField label="비고" value={formData.note} onChange={(e) => setFormData(prev => ({ ...prev, note: e.target.value }))} size="small" placeholder="특이사항" sx={{ flexGrow: 2 }} />
+                    <TextField
+                        label="비고"
+                        value={formData.note}
+                        onChange={(e) => setFormData(prev => ({ ...prev, note: e.target.value }))}
+                        size="small"
+                        placeholder="특이사항"
+                        sx={{ flexGrow: 2 }}
+                        InputProps={{
+                            endAdornment: (
+                                <Tooltip title="동일 품목·공정의 기존 비고 불러오기">
+                                    <Button
+                                        size="small"
+                                        onClick={(e) => handleOpenNoteHistory(e, 'HEADER')}
+                                        startIcon={<HistoryIcon fontSize="small" />}
+                                        sx={{ whiteSpace: 'nowrap', minWidth: 'auto', px: 1, fontSize: '0.72rem', fontWeight: 'bold' }}
+                                    >
+                                        이전 비고
+                                    </Button>
+                                </Tooltip>
+                            )
+                        }}
+                    />
                 </Paper>
 
                 <Typography variant="subtitle2" gutterBottom sx={{ fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -761,7 +868,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                                             <li {...props}>
                                                                 <Box>
                                                                     <Typography variant="body2" sx={{ fontWeight: 'bold' }}>
-                                                                        [{option.code || option.product_code || 'N/A'}] {option.name}
+                                                                        {option.code || option.product_code ? `[${option.code || option.product_code}] ` : ''}{option.name}
                                                                     </Typography>
                                                                     <Typography variant="caption" color="textSecondary">
                                                                         규격: {option.specification || '-'}
@@ -902,7 +1009,16 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                                                 size="small" placeholder="비고"
                                                                 value={item.note || ''}
                                                                 onChange={e => handleItemChange(index, 'note', e.target.value)}
-                                                                sx={{ bgcolor: 'white', minWidth: 120 }}
+                                                                sx={{ bgcolor: 'white', minWidth: 160 }}
+                                                                InputProps={{
+                                                                    endAdornment: (
+                                                                        <Tooltip title="동일 품목·공정 기존 비고">
+                                                                            <IconButton size="small" onClick={(e) => handleOpenNoteHistory(e, index)}>
+                                                                                <HistoryIcon fontSize="small" />
+                                                                            </IconButton>
+                                                                        </Tooltip>
+                                                                    )
+                                                                }}
                                                             />
                                                         </Box>
                                                     </Box>
@@ -914,6 +1030,20 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                                         value={item.note || ''}
                                                         onChange={(e) => handleItemChange(index, 'note', e.target.value)}
                                                         sx={{ bgcolor: 'white' }}
+                                                        InputProps={{
+                                                            endAdornment: (
+                                                                <Tooltip title="동일 품목·공정의 기존 비고 불러오기">
+                                                                    <Button
+                                                                        size="small"
+                                                                        onClick={(e) => handleOpenNoteHistory(e, index)}
+                                                                        startIcon={<HistoryIcon fontSize="small" />}
+                                                                        sx={{ whiteSpace: 'nowrap', minWidth: 'auto', px: 1, fontSize: '0.72rem', fontWeight: 'bold' }}
+                                                                    >
+                                                                        이전 비고
+                                                                    </Button>
+                                                                </Tooltip>
+                                                            )
+                                                        }}
                                                     />
                                                 )}
                                             </TableCell>
@@ -956,6 +1086,20 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                     ))}
                 </Box>
             </Popover>
+
+            <OrderNoteHistoryPopover
+                anchorEl={noteAnchorEl}
+                onClose={() => setNoteAnchorEl(null)}
+                loading={loadingNoteHistory}
+                notes={noteHistory}
+                targetProcess={activeTargetProc}
+                hasExistingText={
+                    noteTarget === 'HEADER'
+                        ? Boolean((formData.note || '').trim())
+                        : Boolean((typeof noteTarget === 'number' && formData.items[noteTarget]?.note || '').trim())
+                }
+                onSelectNote={handleApplyNoteHistory}
+            />
         </Dialog>
     );
 };

@@ -60,6 +60,18 @@ const PurchaseOrderTemplate = ({
     const totalQty = (data.items || []).reduce((s, i) => s + (parseFloat(i.qty) || 0), 0);
 
     const isEstimate = docType === 'ESTIMATE_REQUEST';
+    const isOutsourcingDoc =
+        purchaseType === 'OUTSOURCING' ||
+        data?.purchase_type === 'OUTSOURCING' ||
+        documentData?.reference_type === 'OUTSOURCING' ||
+        (typeof data?.order_no === 'string' && data.order_no.startsWith('OS-'));
+    const defaultHeaderTitle = isEstimate
+        ? '견 적 의 뢰 서'
+        : (isOutsourcingDoc ? '외 주 발 주 서' : '구 매 발 주 서');
+    const resolvedHeaderTitle =
+        isOutsourcingDoc && (!data.title || String(data.title).replace(/\s+/g, '') === '구매발주서')
+            ? '외 주 발 주 서'
+            : (data.title || defaultHeaderTitle);
 
     const columns = [
         { key: 'idx', label: '순번', subLabel: 'Order', align: 'center' },
@@ -290,7 +302,7 @@ const PurchaseOrderTemplate = ({
                         textIndent: '8.5px',
                         whiteSpace: 'nowrap'
                     }}>
-                        {data.title || '구 매 발 주 서'}
+                        {resolvedHeaderTitle}
                     </div>
                 </div>
 

@@ -12,6 +12,7 @@ from app.models.production import ProductionPlanItem, ProductionPlan, Production
 from app.models.inventory import StockProduction
 from app.models.sales import SalesOrder, SalesOrderItem, OrderStatus
 from app.models.product import Product, ProductProcess, Process, BOM
+from app.models.basics import Partner
 from app.models.inventory import Stock, TransactionType
 from app.models.purchasing import ConsumablePurchaseWait
 from app.schemas import purchasing as schemas
@@ -905,6 +906,218 @@ async def get_price_history(
     history.sort(key=lambda x: str(x["order_date"]), reverse=True)
 
     return history[:10]
+
+
+@router.get("/note-history")
+async def get_note_history(
+    order_type: str = Query("PURCHASE"),
+    product_ids: str = Query(...),
+    process_name: Optional[str] = Query(None),
+    purchase_type: Optional[str] = Query(None),
+    db: AsyncSession = Depends(deps.get_db)
+) -> List[Any]:
+    """
+    동일 품목(및 동일 공정)에 대해 과거 발주서/표준공정에 기입되었던 비고 이력을 조회합니다.
+    """
+    pids = [int(x.strip()) for x in product_ids.split(",") if x.strip().isdigit()]
+    if not pids:
+        return []
+
+    otype = (order_type or "PURCHASE").strip().upper()
+    target_proc = (process_name or "").strip()
+    target_course_kw = "OUTSOURCING" if otype == "OUTSOURCING" else "PURCHASE"
+
+    # 제품별 표준공정 조회 (공정 보조 매핑 및 표준공정 비고 수집용)
+    sp_stmt = (
+        select(ProductProcess)
+        .options(
+            joinedload(ProductProcess.process),
+            joinedload(ProductProcess.product),
+        )
+        .where(ProductProcess.product_id.in_(pids))
+    )
+    sp_rows = (await db.execute(sp_stmt)).scalars().all()
+
+    sp_by_pid: dict[int, List[ProductProcess]] = {}
+    for sp in sp_rows:
+        sp_by_pid.setdefault(sp.product_id, []).append(sp)
+
+    def _infer_proc_name(pid: Optional[int], partner_name: Optional[str]) -> str:
+        if not pid or pid not in sp_by_pid:
+            return ""
+        matched_procs = []
+        all_type_procs = []
+        for sp in sp_by_pid[pid]:
+            ct = ((sp.course_type or (sp.process.course_type if sp.process else "")) or "").upper()
+            if target_course_kw in ct:
+                pname = sp.process.name if sp.process else ""
+                if pname:
+                    all_type_procs.append(pname)
+                    if partner_name and (sp.partner_name or "").strip() == partner_name.strip():
+                        matched_procs.append(pname)
+        if len(matched_procs) == 1:
+            return matched_procs[0]
+        if len(all_type_procs) == 1:
+            return all_type_procs[0]
+        return ""
+
+    raw_candidates: List[dict] = []
+
+    def _add_candidate(
+        note_text: Optional[str],
+        row_proc: str,
+        order_date: Any,
+        partner_name: str,
+        order_no: str,
+        product_name: str,
+        source: str,
+    ):
+        cleaned = (note_text or "").strip()
+        if not cleaned:
+            return
+        if target_proc:
+            if row_proc:
+                rp_l = row_proc.lower()
+                tp_l = target_proc.lower()
+                exact_proc = (rp_l == tp_l) or (tp_l in rp_l) or (rp_l in tp_l)
+                is_same = exact_proc
+            else:
+                exact_proc = False
+                is_same = True
+        else:
+            exact_proc = bool(row_proc)
+            is_same = True
+
+        is_echo = cleaned.lower() == (row_proc or "").strip().lower()
+        raw_candidates.append({
+            "note": cleaned,
+            "process_name": row_proc or "",
+            "order_date": str(order_date) if order_date else "-",
+            "partner_name": partner_name or "-",
+            "order_no": order_no or "",
+            "product_name": product_name or "",
+            "source": source,
+            "is_same_process": bool(is_same),
+            "_exact_proc": bool(exact_proc),
+            "_is_echo": bool(is_echo),
+            "_seq": len(raw_candidates),
+        })
+
+    # 1) 과거 발주 비고 이력 수집 (최신순 최대 100건 스캔)
+    if otype == "OUTSOURCING":
+        oo_stmt = (
+            select(OutsourcingOrderItem)
+            .join(OutsourcingOrder, OutsourcingOrderItem.outsourcing_order_id == OutsourcingOrder.id)
+            .options(
+                joinedload(OutsourcingOrderItem.outsourcing_order).joinedload(OutsourcingOrder.partner),
+                joinedload(OutsourcingOrderItem.product),
+                joinedload(OutsourcingOrderItem.production_plan_item),
+            )
+            .where(
+                OutsourcingOrderItem.product_id.in_(pids),
+                OutsourcingOrder.status != OutsourcingStatus.CANCELED,
+            )
+            .order_by(desc(OutsourcingOrder.order_date), desc(OutsourcingOrder.id))
+            .limit(100)
+        )
+        oo_items = (await db.execute(oo_stmt)).scalars().all()
+        for oi in oo_items:
+            oo = oi.outsourcing_order
+            if not oo:
+                continue
+            partner_name = oo.partner.name if oo.partner else "-"
+            prod_name = oi.product.name if oi.product else ""
+            row_proc = ""
+            if oi.production_plan_item and oi.production_plan_item.process_name:
+                row_proc = oi.production_plan_item.process_name.strip()
+            else:
+                row_proc = _infer_proc_name(oi.product_id, partner_name if partner_name != "-" else None)
+
+            _add_candidate(oo.note, row_proc, oo.order_date, partner_name, oo.order_no, prod_name, "발주비고")
+            _add_candidate(oi.note, row_proc, oo.order_date, partner_name, oo.order_no, prod_name, "품목비고")
+    else:
+        po_stmt = (
+            select(PurchaseOrderItem)
+            .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
+            .options(
+                joinedload(PurchaseOrderItem.purchase_order).joinedload(PurchaseOrder.partner),
+                joinedload(PurchaseOrderItem.product),
+                joinedload(PurchaseOrderItem.production_plan_item),
+            )
+            .where(
+                PurchaseOrderItem.product_id.in_(pids),
+                PurchaseOrder.status != PurchaseStatus.CANCELED,
+            )
+        )
+        if purchase_type:
+            po_stmt = po_stmt.where(PurchaseOrder.purchase_type == purchase_type)
+        po_stmt = po_stmt.order_by(desc(PurchaseOrder.order_date), desc(PurchaseOrder.id)).limit(100)
+
+        po_items = (await db.execute(po_stmt)).scalars().all()
+        for pi in po_items:
+            po = pi.purchase_order
+            if not po:
+                continue
+            partner_name = po.partner.name if po.partner else "-"
+            prod_name = pi.product.name if pi.product else ""
+            row_proc = ""
+            if pi.production_plan_item and pi.production_plan_item.process_name:
+                row_proc = pi.production_plan_item.process_name.strip()
+            else:
+                row_proc = _infer_proc_name(pi.product_id, partner_name if partner_name != "-" else None)
+
+            _add_candidate(po.note, row_proc, po.order_date, partner_name, po.order_no, prod_name, "발주비고")
+            _add_candidate(pi.note, row_proc, po.order_date, partner_name, po.order_no, prod_name, "품목비고")
+
+    # 2) 표준공정 비고(ProductProcess.notes) 수집
+    for sp in sp_rows:
+        ct = ((sp.course_type or (sp.process.course_type if sp.process else "")) or "").upper()
+        if target_course_kw not in ct:
+            continue
+        if not (sp.notes or "").strip():
+            continue
+        row_proc = sp.process.name.strip() if (sp.process and sp.process.name) else ""
+        prod_name = sp.product.name if sp.product else ""
+        _add_candidate(sp.notes, row_proc, "-", sp.partner_name or "-", "", prod_name, "표준공정 비고")
+
+    # 3) 중복 제거 (동일 비고 텍스트는 동일공정/정확일치/최신순 우선 보존)
+    dedup: dict[str, dict] = {}
+    for cand in raw_candidates:
+        key = cand["note"]
+        rank = (
+            1 if cand["is_same_process"] else 0,
+            1 if cand["_exact_proc"] else 0,
+            0 if cand["_is_echo"] else 1,
+            -cand["_seq"],
+        )
+        prev = dedup.get(key)
+        if prev is None or rank > prev["_rank"]:
+            cand["_rank"] = rank
+            dedup[key] = cand
+
+    sorted_items = sorted(
+        dedup.values(),
+        key=lambda c: (
+            not c["is_same_process"],
+            not c["_exact_proc"],
+            c["_is_echo"],
+            c["_seq"],
+        ),
+    )
+
+    return [
+        {
+            "note": c["note"],
+            "process_name": c["process_name"],
+            "order_date": c["order_date"],
+            "partner_name": c["partner_name"],
+            "order_no": c["order_no"],
+            "product_name": c["product_name"],
+            "source": c["source"],
+            "is_same_process": c["is_same_process"],
+        }
+        for c in sorted_items[:30]
+    ]
 
 # --- Pending Items (Waiting List) ---
 

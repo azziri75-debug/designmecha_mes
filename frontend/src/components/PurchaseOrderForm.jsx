@@ -30,6 +30,11 @@ const PurchaseOrderForm = ({ data, onChange, isReadOnly, currentUser, documentDa
         }
     }, [onChange]);
 
+    const isOutsourcingDoc =
+        documentData?.reference_type === 'OUTSOURCING' ||
+        data?.purchase_type === 'OUTSOURCING' ||
+        (typeof data?.order_no === 'string' && data.order_no.startsWith('OS-'));
+
     return (
         <PurchaseOrderTemplate 
             data={data}
@@ -38,6 +43,7 @@ const PurchaseOrderForm = ({ data, onChange, isReadOnly, currentUser, documentDa
             currentUser={currentUser}
             documentData={documentData}
             company={company}
+            purchaseType={isOutsourcingDoc ? 'OUTSOURCING' : 'PURCHASE'}
             className="w-full h-full"
         />
     );

@@ -49,6 +49,13 @@ const DOC_TYPES = {
     IMPORT_PURCHASE_ORDER: { label: '해외발주서 (Import PO)', color: 'emerald', showInSettings: false }
 };
 
+const getDocLabel = (doc) => {
+    if (doc?.doc_type === 'PURCHASE_ORDER' && doc?.reference_type === 'OUTSOURCING') {
+        return '외주발주서';
+    }
+    return DOC_TYPES[doc?.doc_type]?.label || '문서';
+};
+
 const STATUS_MAP = {
     PENDING: { label: '기안대기', bg: 'bg-gray-700', text: 'text-gray-300' },
     IN_PROGRESS: { label: '결재진행', bg: 'bg-blue-900/40', text: 'text-blue-400' },
@@ -95,7 +102,7 @@ const ApprovalPage = () => {
     const handleDownloadPDFApproval = async () => {
         const contentEl = document.querySelector('.doc-detail-modal .a4-wrapper');
         if (contentEl && selectedDoc) {
-            const docType = DOC_TYPES[selectedDoc.doc_type]?.label || '문서';
+            const docType = getDocLabel(selectedDoc);
             const authorName = selectedDoc.author?.name || '기안자';
             const date = format(new Date(selectedDoc.created_at), 'yyyyMMdd');
             const fileName = `${docType}-${authorName}-${date}.pdf`;
@@ -430,7 +437,7 @@ const ApprovalPage = () => {
                                             <td className="px-6 py-4 text-sm font-medium text-white truncate">{doc.author?.name} ({doc.author?.role})</td>
                                             <td className="px-6 py-4 truncate">
                                                 <span className={cn("px-2 py-1 rounded text-[10px] font-bold uppercase", `bg-${DOC_TYPES[doc.doc_type]?.color}-900/40 text-${DOC_TYPES[doc.doc_type]?.color}-400`)}>
-                                                    {DOC_TYPES[doc.doc_type]?.label}
+                                                    {getDocLabel(doc)}
                                                 </span>
                                             </td>
                                             <td className="px-6 py-4 text-sm text-gray-100 font-semibold truncate" onClick={(e) => e.stopPropagation()}>
