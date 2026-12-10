@@ -37,7 +37,7 @@ const ORDER_COLS = [
     { key: 'actual',  label: '실 납품일', width: 110 },
     { key: 'partner', label: '거래처',   width: 150 },
     { key: 'product_name', label: '품목명', width: 220 },
-    { key: 'status',  label: '상태',    width: 100 },
+    { key: 'status',  label: '상태 / 생산현황', width: 135 },
     { key: 'amount',  label: '총 금액',  width: 130 },
     { key: 'items',   label: '품목 수',  width: 80 },
     { key: 'attach',  label: '첨부파일', width: 90 },
@@ -516,10 +516,57 @@ const SalesPage = () => {
                                                 {ord.items?.[0]?.product?.name || ord.items?.[0]?.product_name || ord.items?.[0]?.name}
                                                 {ord.items?.length > 1 ? ` 외 ${ord.items.length - 1}건` : ''}
                                             </td>
-                                            <td className="px-4 py-4">
-                                                <span className={cn("px-2 py-0.5 rounded text-xs font-medium", ord.status === 'PENDING' ? 'bg-yellow-900/50 text-yellow-400 border border-yellow-700' : (ord.status === 'CONFIRMED' || ord.status === 'PRODUCTION_COMPLETED') ? 'bg-blue-900/50 text-blue-400 border border-blue-700' : ord.status === 'PARTIALLY_DELIVERED' ? 'bg-orange-900/50 text-orange-400 border border-orange-700' : (ord.status === 'DELIVERED' || ord.status === 'DELIVERY_COMPLETED') ? 'bg-green-900/50 text-green-400 border border-green-700' : 'bg-gray-800 text-gray-400')}>
-                                                    {ord.status === 'PARTIALLY_DELIVERED' ? '부분납품' : (ord.status === 'DELIVERED' || ord.status === 'DELIVERY_COMPLETED') ? '납품완료' : ord.status === 'PRODUCTION_COMPLETED' ? '생산완료' : ord.status === 'PENDING' ? '대기' : ord.status === 'CONFIRMED' ? '확정' : ord.status}
-                                                </span>
+                                            <td className="px-4 py-3">
+                                                {(ord.status === 'DELIVERED' || ord.status === 'DELIVERY_COMPLETED') ? (
+                                                    <span className="px-2 py-0.5 rounded text-xs font-medium bg-green-900/50 text-green-400 border border-green-700">
+                                                        납품완료
+                                                    </span>
+                                                ) : ord.status === 'PRODUCTION_COMPLETED' ? (
+                                                    <span className="px-2 py-0.5 rounded text-xs font-medium bg-blue-900/50 text-blue-400 border border-blue-700">
+                                                        생산완료
+                                                    </span>
+                                                ) : ord.status === 'CANCELLED' ? (
+                                                    <span className="px-2 py-0.5 rounded text-xs font-medium bg-gray-800 text-gray-400 border border-gray-700">
+                                                        취소
+                                                    </span>
+                                                ) : (() => {
+                                                    const pct = ord.production_progress ?? 0;
+                                                    return (
+                                                        <div className="w-full min-w-[96px] space-y-1">
+                                                            <div className="flex items-center justify-between gap-1 text-[11px]">
+                                                                <span className={cn(
+                                                                    "font-medium truncate",
+                                                                    ord.status === 'PARTIALLY_DELIVERED'
+                                                                        ? "text-orange-400"
+                                                                        : ord.has_production_plan
+                                                                            ? "text-cyan-300"
+                                                                            : "text-gray-400"
+                                                                )}>
+                                                                    {ord.status === 'PARTIALLY_DELIVERED'
+                                                                        ? '부분납품'
+                                                                        : ord.has_production_plan
+                                                                            ? '생산진행'
+                                                                            : '미계획'}
+                                                                </span>
+                                                                <span className={cn(
+                                                                    "font-bold font-mono",
+                                                                    pct > 0 ? "text-cyan-300" : "text-gray-400"
+                                                                )}>
+                                                                    {pct}%
+                                                                </span>
+                                                            </div>
+                                                            <div className="w-full h-1.5 bg-gray-700 rounded-full overflow-hidden">
+                                                                <div
+                                                                    className={cn(
+                                                                        "h-full rounded-full transition-all",
+                                                                        pct >= 100 ? "bg-emerald-500" : "bg-blue-500"
+                                                                    )}
+                                                                    style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })()}
                                             </td>
                                             <td className="px-4 py-4 truncate">{formatCurrency(ord.total_amount, ord.items?.[0]?.currency || 'KRW')}</td>
                                             <td className="px-4 py-4 truncate">{ord.items?.length || 0} 건</td>
@@ -553,18 +600,78 @@ const SalesPage = () => {
                                                                     <th className="px-3 py-2 text-right">수량</th>
                                                                     <th className="px-3 py-2 text-right">단가</th>
                                                                     <th className="px-3 py-2 text-right">공급가액</th>
+                                                                    <th className="px-3 py-2 text-center w-44">진행현황</th>
                                                                 </tr>
                                                             </thead>
                                                             <tbody className="divide-y divide-gray-800">
-                                                                {ord.items?.map((item, idx) => (
+                                                                {ord.items?.map((item, idx) => {
+                                                                    const pStatus = item.production_status || (
+                                                                        ord.status === 'CANCELLED' ? 'CANCELLED'
+                                                                        : (ord.status === 'DELIVERED' || ord.status === 'DELIVERY_COMPLETED' || ((item.quantity || 0) > 0 && (item.delivered_quantity || 0) >= item.quantity)) ? 'DELIVERY_COMPLETED'
+                                                                        : ord.status === 'PRODUCTION_COMPLETED' ? 'PRODUCTION_COMPLETED'
+                                                                        : 'NO_PLAN'
+                                                                    );
+                                                                    const pct = item.production_progress ?? 0;
+                                                                    const hasPartialDeliv = (item.delivered_quantity || 0) > 0 && (item.delivered_quantity || 0) < (item.quantity || 0);
+                                                                    return (
                                                                     <tr key={idx} className="hover:bg-gray-800/30 border-b border-gray-800">
                                                                         <td className="px-3 py-2">{item.product?.name || item.product_name || item.name}</td>
                                                                         <td className="px-3 py-2">{item.specification || item.product?.specification || '-'}</td>
                                                                         <td className="px-3 py-2 text-right">{item.quantity}</td>
                                                                         <td className="px-3 py-2 text-right">{formatCurrency(item.unit_price, item.currency || 'KRW')}</td>
                                                                         <td className="px-3 py-2 text-right">{formatCurrency(item.quantity * item.unit_price, item.currency || 'KRW')}</td>
+                                                                        <td className="px-3 py-2 text-center">
+                                                                            {pStatus === 'CANCELLED' ? (
+                                                                                <span className="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-gray-800 text-gray-400 border border-gray-700">
+                                                                                    취소
+                                                                                </span>
+                                                                            ) : pStatus === 'DELIVERY_COMPLETED' ? (
+                                                                                <span className="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-green-900/50 text-green-400 border border-green-700">
+                                                                                    납품완료
+                                                                                </span>
+                                                                            ) : pStatus === 'PRODUCTION_COMPLETED' ? (
+                                                                                <div className="inline-flex flex-col items-center gap-0.5">
+                                                                                    <span className="inline-block px-2 py-0.5 rounded text-[11px] font-medium bg-blue-900/50 text-blue-400 border border-blue-700">
+                                                                                        생산완료
+                                                                                    </span>
+                                                                                    {hasPartialDeliv && (
+                                                                                        <span className="text-[10px] text-orange-400">
+                                                                                            부분납품 ({item.delivered_quantity}/{item.quantity})
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                            ) : (
+                                                                                <div className="w-full max-w-[160px] mx-auto space-y-1 text-left">
+                                                                                    <div className="flex items-center gap-2">
+                                                                                        <div className="flex-1 h-1.5 bg-gray-700 rounded-full overflow-hidden">
+                                                                                            <div
+                                                                                                className="h-full bg-blue-500 rounded-full transition-all"
+                                                                                                style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                                                                                            />
+                                                                                        </div>
+                                                                                        <span className={cn(
+                                                                                            "text-[11px] font-bold font-mono shrink-0",
+                                                                                            pct > 0 ? "text-cyan-300" : "text-gray-400"
+                                                                                        )}>
+                                                                                            {pct}%
+                                                                                        </span>
+                                                                                    </div>
+                                                                                    <div className="text-[10px] text-gray-400 truncate">
+                                                                                        {(item.total_processes || 0) > 0
+                                                                                            ? `${item.completed_processes || 0}/${item.total_processes} 공정`
+                                                                                            : '생산 미계획'}
+                                                                                        {hasPartialDeliv && (
+                                                                                            <span className="text-orange-400 ml-1">
+                                                                                                · 납품 {item.delivered_quantity}/{item.quantity}
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                </div>
+                                                                            )}
+                                                                        </td>
                                                                     </tr>
-                                                                ))}
+                                                                    );
+                                                                })}
                                                             </tbody>
                                                         </table>
                                                     </div>
@@ -575,7 +682,7 @@ const SalesPage = () => {
                                 ))
                             )}
                             {(!loading && ((activeTab === 'estimates' && estimates.length === 0) || (activeTab === 'orders' && orders.length === 0))) && (
-                                <tr><td colSpan="12" className="px-6 py-12 text-center text-gray-500">데이터가 없습니다.</td></tr>
+                                <tr><td colSpan={activeTab === 'estimates' ? ESTIMATE_COLS.length : ORDER_COLS.length} className="px-6 py-12 text-center text-gray-500">데이터가 없습니다.</td></tr>
                             )}
                         </ResizableTable>
                     </div>

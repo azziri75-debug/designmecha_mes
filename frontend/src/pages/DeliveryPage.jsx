@@ -601,13 +601,28 @@ const DeliveryPage = () => {
                                                                                         </div>
                                                                                         {/* Minimal Items List */}
                                                                                         <div className="bg-black/20 rounded border border-gray-800/50 p-2 text-[10px] text-gray-400">
-                                                                                            {dh.items?.map(it => (
-                                                                                                <div key={it.id} className="flex justify-between py-0.5">
-                                                                                                    <span className="truncate flex-1">{it.order_item?.product?.name}</span>
-                                                                                                    <span className="w-12 text-right">{it.quantity?.toLocaleString()}개</span>
-                                                                                                    <span className="w-20 text-right font-bold text-gray-300">{formatCurrency(it.delivery_amount || 0, it.order_item?.currency || 'KRW')}</span>
-                                                                                                </div>
-                                                                                            ))}
+                                                                                            {dh.items?.map(it => {
+                                                                                                const prodName = it.order_item?.product?.name || it.order_item?.product_name || '품목명 없음';
+                                                                                                const prodSpec = it.order_item?.specification || it.order_item?.product?.specification;
+                                                                                                return (
+                                                                                                    <div key={it.id} className="flex items-center justify-between gap-2 py-0.5">
+                                                                                                        <div
+                                                                                                            className="min-w-0 flex-1 truncate"
+                                                                                                            title={prodSpec ? `${prodName} | ${prodSpec}` : prodName}
+                                                                                                        >
+                                                                                                            <span className="text-gray-200 font-medium">{prodName}</span>
+                                                                                                            {prodSpec && (
+                                                                                                                <>
+                                                                                                                    <span className="text-gray-600 mx-1.5">|</span>
+                                                                                                                    <span className="text-gray-400">{prodSpec}</span>
+                                                                                                                </>
+                                                                                                            )}
+                                                                                                        </div>
+                                                                                                        <span className="w-12 text-right shrink-0">{it.quantity?.toLocaleString()}개</span>
+                                                                                                        <span className="w-20 text-right font-bold text-gray-300 shrink-0">{formatCurrency(it.delivery_amount || 0, it.order_item?.currency || 'KRW')}</span>
+                                                                                                    </div>
+                                                                                                );
+                                                                                            })}
                                                                                         </div>
                                                                                     </div>
                                                                                     <div className="flex flex-col gap-1.5 shrink-0">
@@ -809,11 +824,15 @@ const DeliveryPage = () => {
 
                             <div className="space-y-3">
                                 <label className="text-xs text-blue-400 font-black uppercase tracking-widest block mb-2">납품 품목 수량 수정</label>
-                                {editHistoryModal.items?.map((item, idx) => (
+                                {editHistoryModal.items?.map((item, idx) => {
+                                    const itemName = item.order_item?.product?.name || item.order_item?.product_name || '품목명 없음';
+                                    const itemSpec = item.order_item?.specification || item.order_item?.product?.specification;
+                                    return (
                                     <div key={item.id || idx} className="flex items-center justify-between gap-4 bg-gray-800/50 p-3 rounded-xl border border-gray-700">
                                         <div className="flex-1 min-w-0">
-                                            <div className="text-xs font-bold text-gray-200 truncate">
-                                                {item.order_item?.product?.name || '품목명 없음'}
+                                            <div className="text-xs font-bold text-gray-200 truncate" title={itemSpec ? `${itemName} | ${itemSpec}` : itemName}>
+                                                {itemName}
+                                                {itemSpec && <span className="ml-1.5 font-normal text-gray-400">| {itemSpec}</span>}
                                             </div>
                                             <div className="text-[10px] text-gray-500">
                                                 단가: {formatCurrency(item.order_item?.unit_price || 0, item.order_item?.currency || 'KRW')} ·
@@ -833,7 +852,8 @@ const DeliveryPage = () => {
                                             />
                                         </div>
                                     </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         </div>
                         <div className="flex gap-3 mt-6 justify-end">

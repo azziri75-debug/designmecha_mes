@@ -668,6 +668,114 @@ async def read_orders(
                 item.specification = item.product.specification
     if changed_delivery_dates:
         await db.commit()
+        # commit() 이후 ORM 속성 만료 방지: 다시 한 번 안전하게 로드하거나 기본 필드 재유지
+        for order in orders:
+            for item in order.items:
+                if item.product:
+                    item.specification = item.product.specification
+
+    # ── 수주 및 품목별 생산 진행율/상태 일괄 계산 (commit 이후 설정하여 만료 방지) ──
+    order_ids = [o.id for o in orders]
+    plan_rows_by_order = {}
+    plan_rows_by_order_prod = {}
+    if order_ids:
+        pi_rows = (await db.execute(
+            select(
+                ProductionPlan.order_id,
+                ProductionPlan.status.label("plan_status"),
+                ProductionPlanItem.id.label("plan_item_id"),
+                ProductionPlanItem.product_id,
+                ProductionPlanItem.status.label("item_status"),
+                ProductionPlanItem.quantity,
+            )
+            .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+            .where(
+                ProductionPlan.order_id.in_(order_ids),
+                ProductionPlan.status != ProductionStatus.CANCELED,
+            )
+        )).all()
+
+        in_progress_ids = [
+            r.plan_item_id for r in pi_rows
+            if r.item_status != ProductionStatus.COMPLETED
+            and r.plan_status != ProductionStatus.COMPLETED
+            and (r.quantity or 0) > 0
+        ]
+        wl_good_map = {}
+        if in_progress_ids:
+            wl_rows = (await db.execute(
+                select(
+                    WorkLogItem.plan_item_id,
+                    func.coalesce(func.sum(WorkLogItem.good_quantity), 0).label("good_sum"),
+                )
+                .where(WorkLogItem.plan_item_id.in_(in_progress_ids))
+                .group_by(WorkLogItem.plan_item_id)
+            )).all()
+            wl_good_map = {r.plan_item_id: float(r.good_sum or 0) for r in wl_rows}
+
+        for r in pi_rows:
+            qty = float(r.quantity or 0)
+            is_done = (
+                r.item_status == ProductionStatus.COMPLETED
+                or r.plan_status == ProductionStatus.COMPLETED
+                or qty <= 0
+            )
+            if is_done:
+                ratio = 1.0
+            else:
+                good = wl_good_map.get(r.plan_item_id, 0.0)
+                ratio = min(1.0, max(0.0, good / qty))
+            entry = {"ratio": ratio, "is_done": is_done}
+            plan_rows_by_order.setdefault(r.order_id, []).append(entry)
+            plan_rows_by_order_prod.setdefault((r.order_id, r.product_id), []).append(entry)
+
+    for order in orders:
+        st_val = getattr(order.status, 'value', str(order.status))
+        is_order_delivered = st_val in ("DELIVERED", "DELIVERY_COMPLETED")
+        is_order_prod_done = st_val == "PRODUCTION_COMPLETED"
+        is_order_cancelled = st_val == "CANCELLED"
+        order.has_production_plan = len(plan_rows_by_order.get(order.id, [])) > 0
+
+        item_progress_list = []
+        for item in order.items:
+            order_qty = float(item.quantity or 0)
+            deliv_qty = float(item.delivered_quantity or 0)
+            is_item_delivered = is_order_delivered or (order_qty > 0 and deliv_qty >= order_qty)
+            p_rows = plan_rows_by_order_prod.get((order.id, item.product_id), [])
+            total_steps = len(p_rows)
+            completed_steps = sum(1 for r in p_rows if r["is_done"])
+            has_item_plan = total_steps > 0
+
+            if is_order_cancelled:
+                item.production_status = "CANCELLED"
+                item.production_progress = 0
+            elif is_item_delivered:
+                item.production_status = "DELIVERY_COMPLETED"
+                item.production_progress = 100
+            elif is_order_prod_done or (has_item_plan and completed_steps == total_steps):
+                item.production_status = "PRODUCTION_COMPLETED"
+                item.production_progress = 100
+            elif has_item_plan:
+                raw_pct = int(round((sum(r["ratio"] for r in p_rows) / total_steps) * 100))
+                item.production_progress = min(99, max(0, raw_pct))
+                item.production_status = "IN_PROGRESS"
+            else:
+                item.production_progress = 0
+                item.production_status = "NO_PLAN"
+
+            item.total_processes = total_steps
+            item.completed_processes = completed_steps
+            item_progress_list.append(item.production_progress)
+
+        if is_order_cancelled:
+            order.production_progress = 0
+        elif is_order_delivered or is_order_prod_done:
+            order.production_progress = 100
+        elif item_progress_list:
+            order.production_progress = int(round(sum(item_progress_list) / len(item_progress_list)))
+        else:
+            order.production_progress = 0
+
     return orders
 
 @router.put("/orders/{order_id}", response_model=schemas.SalesOrder)
@@ -1844,6 +1952,10 @@ async def read_delivery_status(
         for item in order.items:
             if item.product:
                 item.specification = item.product.specification
+        for dh in (order.delivery_histories or []):
+            for dhi in (dh.items or []):
+                if dhi.order_item and dhi.order_item.product:
+                    dhi.order_item.specification = dhi.order_item.product.specification
     return orders
 
 

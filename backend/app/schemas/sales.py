@@ -111,6 +111,10 @@ class SalesOrderItem(SalesOrderItemBase):
     delivered_quantity: float = 0
     status: str
     product: Optional[Product] = None
+    production_progress: Optional[int] = None
+    production_status: Optional[str] = None  # "DELIVERY_COMPLETED" | "PRODUCTION_COMPLETED" | "CANCELLED" | "IN_PROGRESS" | "NO_PLAN"
+    total_processes: Optional[int] = None
+    completed_processes: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -164,6 +168,8 @@ class SalesOrder(SalesOrderBase):
     partner: Optional[Partner] = None
     items: List[SalesOrderItem] = []
     delivery_histories: List["DeliveryHistory"] = []
+    production_progress: Optional[int] = None
+    has_production_plan: Optional[bool] = None
 
     class Config:
         from_attributes = True
