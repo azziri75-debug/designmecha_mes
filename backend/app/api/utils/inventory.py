@@ -133,3 +133,64 @@ async def handle_backflush(
                 )
 
         logger.info(f"Backflush processed for child {item.child_product_id}")
+
+
+async def deduct_bom_component(
+    db: AsyncSession,
+    child_product_id: int,
+    required_qty: int,
+    substitute_product_id: int = None,
+    child_name: str = None,
+    reference: str = None,
+    ref_prefix: str = "Delivery BOM",
+):
+    """
+    단일 BOM 하위 부품의 재고를 차감합니다 (부족 시 등록된 대체재 우선 소진).
+    """
+    if required_qty <= 0:
+        return
+
+    stock_query = select(Stock).where(Stock.product_id == child_product_id)
+    s_res = await db.execute(stock_query)
+    primary_stock = s_res.scalars().first()
+    primary_avail = primary_stock.current_quantity if primary_stock else 0
+
+    if primary_avail >= required_qty:
+        await handle_stock_movement(
+            db=db,
+            product_id=child_product_id,
+            quantity=-required_qty,
+            transaction_type=TransactionType.OUT,
+            reference=f"{ref_prefix} ({reference})" if reference else ref_prefix,
+        )
+    else:
+        consumed_from_primary = max(0, primary_avail)
+        remaining_needed = required_qty - consumed_from_primary
+
+        if consumed_from_primary > 0:
+            await handle_stock_movement(
+                db=db,
+                product_id=child_product_id,
+                quantity=-consumed_from_primary,
+                transaction_type=TransactionType.OUT,
+                reference=f"{ref_prefix}(Primary) ({reference})" if reference else ref_prefix,
+            )
+
+        if remaining_needed > 0 and substitute_product_id:
+            sub_label = child_name or str(child_product_id)
+            await handle_stock_movement(
+                db=db,
+                product_id=substitute_product_id,
+                quantity=-remaining_needed,
+                transaction_type=TransactionType.OUT,
+                reference=f"{ref_prefix}(Sub: {sub_label}) ({reference})" if reference else f"{ref_prefix}(Sub: {sub_label})",
+            )
+        elif remaining_needed > 0:
+            await handle_stock_movement(
+                db=db,
+                product_id=child_product_id,
+                quantity=-remaining_needed,
+                transaction_type=TransactionType.OUT,
+                reference=f"{ref_prefix}(Shortage) ({reference})" if reference else ref_prefix,
+            )
+

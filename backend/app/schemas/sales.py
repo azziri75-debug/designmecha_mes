@@ -200,12 +200,50 @@ class DeliveryHistoryBase(BaseModel):
     invoice_no: Optional[str] = None
     override_partner_id: Optional[int] = None  # 납품처 오버라이드 (수주 거래처와 다를 때)
 
+class DeliveryBomDeductionItem(BaseModel):
+    child_product_id: int
+    quantity: int
+    parent_product_id: Optional[int] = None
+    substitute_product_id: Optional[int] = None
+
+class DeliveryBomPreviewRequest(BaseModel):
+    items: List[DeliveryHistoryItemCreate]
+
+class DeliveryBomComponentPreview(BaseModel):
+    parent_product_id: int
+    parent_product_name: str
+    parent_specification: Optional[str] = None
+    delivery_quantity: int
+    plan_case: str  # "UNCOMPLETED_PLAN" | "NO_PLAN"
+    child_product_id: int
+    child_name: str
+    child_spec: Optional[str] = None
+    unit: str = "EA"
+    unit_required_qty: float
+    total_required_qty: int
+    current_stock: int
+    after_stock: int
+    substitute_product_id: Optional[int] = None
+    substitute_name: Optional[str] = None
+    substitute_spec: Optional[str] = None
+    substitute_stock: Optional[int] = None
+
+class DeliveryBomPreviewResponse(BaseModel):
+    order_id: int
+    has_deductible_bom: bool
+    plan_cases: List[str] = []
+    already_deducted_products: List[str] = []
+    components: List[DeliveryBomComponentPreview] = []
+
 class DeliveryHistoryCreate(DeliveryHistoryBase):
     items: List[DeliveryHistoryItemCreate]
     # 생산계획 없는 수주 납품 시 재고 처리 방식 (하위 호환)
     no_plan_source: Optional[str] = None  # "STOCK" | "PRODUCE" | None
     # 납품 시 현재고 차감 여부 (True: 현재고에서 차감, False: 재고 미차감 - 재연마/UNSM/당회생산 직납 등)
     deduct_stock: Optional[bool] = True
+    # 납품 시 BOM 하위 부품 재고 차감 여부 및 선택 목록
+    deduct_bom: Optional[bool] = False
+    bom_deductions: Optional[List[DeliveryBomDeductionItem]] = None
 
 
 class DeliveryHistoryUpdate(BaseModel):

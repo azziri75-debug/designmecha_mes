@@ -392,7 +392,8 @@ async def on_production_item_completed(
 async def revert_production_item_completed(
     db: AsyncSession, 
     item: ProductionPlanItem, 
-    reference: str = None
+    reference: str = None,
+    skip_bom_revert: bool = False,
 ):
     """
     생산 완료가 취소되어 다시 IN_PROGRESS나 PLANNED로 돌아갈 때, 
@@ -429,12 +430,13 @@ async def revert_production_item_completed(
             db.add(stock_obj)
 
         # BOM 하위 부품 회수 (+) - handle_backflush의 반대 동작 (기본 부품만 일괄 반환)
-        from app.models.product import BOM
-        bom_query = select(BOM).where(BOM.parent_product_id == item.product_id)
-        bom_items = (await db.execute(bom_query)).scalars().all()
-        for b_item in bom_items:
-            required_qty = int(b_item.required_quantity * item.quantity)
-            await handle_stock_movement(db, b_item.child_product_id, required_qty, TransactionType.IN, f"Revert Backflush ({reference or item.plan_id})")
+        if not skip_bom_revert:
+            from app.models.product import BOM
+            bom_query = select(BOM).where(BOM.parent_product_id == item.product_id)
+            bom_items = (await db.execute(bom_query)).scalars().all()
+            for b_item in bom_items:
+                required_qty = int(b_item.required_quantity * item.quantity)
+                await handle_stock_movement(db, b_item.child_product_id, required_qty, TransactionType.IN, f"Revert Backflush ({reference or item.plan_id})")
 
     # 2. 발주/외주 공정일 경우: 자동차감되었던 소비량 원복, 자동생성(APO/AOS) 삭제 및 완료상태 복원
     from app.models.purchasing import (

@@ -1082,6 +1082,173 @@ async def get_next_invoice_number(db: AsyncSession = Depends(deps.get_db)):
         seq = 1
     return {"invoice_no": f"{prefix}{seq:03d}"}
 
+@router.post("/orders/{order_id}/delivery/bom-preview", response_model=schemas.DeliveryBomPreviewResponse)
+async def preview_delivery_bom(
+    order_id: int,
+    preview_in: schemas.DeliveryBomPreviewRequest,
+    db: AsyncSession = Depends(deps.get_db)
+):
+    """
+    납품 등록 전, 수주 품목별 생산계획 완료 여부(미완료/생산계획 없음)를 판별하고
+    아직 백플러시되지 않은 BOM 하위 부품 목록과 현재고를 미리 조회합니다.
+    """
+    from app.models.inventory import Stock
+
+    order_query = (
+        select(SalesOrder)
+        .options(selectinload(SalesOrder.items).selectinload(SalesOrderItem.product))
+        .where(SalesOrder.id == order_id)
+    )
+    db_order = (await db.execute(order_query)).scalars().first()
+    if not db_order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    product_qty_map = {}
+    product_meta = {}
+    for item_in in preview_in.items:
+        if item_in.quantity <= 0:
+            continue
+        order_item = next((oi for oi in db_order.items if oi.id == item_in.order_item_id), None)
+        if not order_item or not order_item.product_id:
+            continue
+        pid = order_item.product_id
+        product_qty_map[pid] = product_qty_map.get(pid, 0) + int(item_in.quantity)
+        if pid not in product_meta and order_item.product:
+            product_meta[pid] = order_item.product
+
+    if not product_qty_map:
+        return schemas.DeliveryBomPreviewResponse(
+            order_id=order_id,
+            has_deductible_bom=False,
+            plan_cases=[],
+            already_deducted_products=[],
+            components=[],
+        )
+
+    # 수주에 연결된 미취소 생산계획 조회
+    plans_res = await db.execute(
+        select(ProductionPlan)
+        .options(selectinload(ProductionPlan.items))
+        .where(
+            ProductionPlan.order_id == order_id,
+            ProductionPlan.status != ProductionStatus.CANCELED,
+        )
+    )
+    order_plans = plans_res.scalars().all()
+
+    plan_case_by_pid = {}
+    for pid in product_qty_map:
+        matching_plans = []
+        for o_plan in order_plans:
+            p_items = [pi for pi in (o_plan.items or []) if pi.product_id == pid]
+            if p_items:
+                matching_plans.append((o_plan, p_items))
+
+        if not matching_plans:
+            plan_case_by_pid[pid] = "NO_PLAN"
+        else:
+            all_completed = True
+            for o_plan, p_items in matching_plans:
+                last_item = max(p_items, key=lambda x: x.sequence or 0)
+                if not (
+                    o_plan.status == ProductionStatus.COMPLETED
+                    or last_item.status == ProductionStatus.COMPLETED
+                ):
+                    all_completed = False
+                    break
+            plan_case_by_pid[pid] = "COMPLETED" if all_completed else "UNCOMPLETED_PLAN"
+
+    # BOM 일괄 조회 (대체재 포함, 소모품 제외)
+    bom_res = await db.execute(
+        select(BOM)
+        .options(selectinload(BOM.child_product), selectinload(BOM.substitute_product))
+        .where(BOM.parent_product_id.in_(list(product_qty_map.keys())))
+    )
+    bom_by_parent = {}
+    child_and_sub_ids = set()
+    for bi in bom_res.scalars().all():
+        child = bi.child_product
+        if not child or child.item_type == "CONSUMABLE":
+            continue
+        bom_by_parent.setdefault(bi.parent_product_id, []).append(bi)
+        child_and_sub_ids.add(child.id)
+        if bi.substitute_product and bi.substitute_product.item_type != "CONSUMABLE":
+            child_and_sub_ids.add(bi.substitute_product.id)
+
+    stock_map = {}
+    if child_and_sub_ids:
+        stock_rows = (
+            await db.execute(
+                select(Stock.product_id, Stock.current_quantity)
+                .where(Stock.product_id.in_(list(child_and_sub_ids)))
+            )
+        ).all()
+        stock_map = {r.product_id: int(r.current_quantity or 0) for r in stock_rows}
+
+    components = []
+    plan_cases_set = set()
+    already_deducted_products = []
+
+    for pid, delivery_qty in product_qty_map.items():
+        boms = bom_by_parent.get(pid, [])
+        if not boms:
+            continue
+
+        parent_prod = product_meta.get(pid)
+        parent_name = parent_prod.name if parent_prod else f"품목 #{pid}"
+        parent_spec = parent_prod.specification if parent_prod else None
+        p_case = plan_case_by_pid.get(pid, "NO_PLAN")
+
+        if p_case == "COMPLETED":
+            if parent_name not in already_deducted_products:
+                already_deducted_products.append(parent_name)
+            continue
+
+        plan_cases_set.add(p_case)
+        for bi in boms:
+            total_req = int((bi.required_quantity or 0) * delivery_qty)
+            if total_req <= 0:
+                continue
+            child = bi.child_product
+            cur_stock = int(stock_map.get(child.id, 0) or 0)
+            sub = (
+                bi.substitute_product
+                if (bi.substitute_product and bi.substitute_product.item_type != "CONSUMABLE")
+                else None
+            )
+            sub_stock = int(stock_map.get(sub.id, 0) or 0) if sub else None
+
+            components.append(
+                schemas.DeliveryBomComponentPreview(
+                    parent_product_id=pid,
+                    parent_product_name=parent_name,
+                    parent_specification=parent_spec,
+                    delivery_quantity=delivery_qty,
+                    plan_case=p_case,
+                    child_product_id=child.id,
+                    child_name=child.name,
+                    child_spec=child.specification,
+                    unit=child.unit or "EA",
+                    unit_required_qty=float(bi.required_quantity or 0),
+                    total_required_qty=total_req,
+                    current_stock=cur_stock,
+                    after_stock=cur_stock - total_req,
+                    substitute_product_id=sub.id if sub else None,
+                    substitute_name=sub.name if sub else None,
+                    substitute_spec=sub.specification if sub else None,
+                    substitute_stock=sub_stock,
+                )
+            )
+
+    return schemas.DeliveryBomPreviewResponse(
+        order_id=order_id,
+        has_deductible_bom=len(components) > 0,
+        plan_cases=sorted(plan_cases_set),
+        already_deducted_products=already_deducted_products,
+        components=components,
+    )
+
+
 @router.post("/orders/{order_id}/delivery", response_model=schemas.DeliveryHistory)
 async def create_delivery(
     order_id: int,
@@ -1264,6 +1431,100 @@ async def create_delivery(
         # Check if this item is fulfilled
         if order_item.delivered_quantity < order_item.quantity:
             all_completed = False
+
+    # ─────────────────────────────────────────────────────────────
+    # [BOM 부품 재고 차감] 미완료 생산계획(Case 2) 또는 생산계획 없음(Case 3) 납품 시
+    # 사용자가 선택한 BOM 하위 부품을 차감합니다. (no_plan_source == "PRODUCE"는 위에서 이미 handle_backflush 처리)
+    # ─────────────────────────────────────────────────────────────
+    if delivery_in.deduct_bom and delivery_in.no_plan_source != "PRODUCE":
+        from app.api.utils.inventory import deduct_bom_component
+
+        if delivery_in.bom_deductions is not None:
+            deduct_child_ids = list({
+                b.child_product_id for b in delivery_in.bom_deductions if (b.quantity or 0) > 0
+            })
+            child_name_map = {}
+            if deduct_child_ids:
+                cn_res = await db.execute(
+                    select(Product.id, Product.name).where(Product.id.in_(deduct_child_ids))
+                )
+                child_name_map = {r.id: r.name for r in cn_res.all()}
+
+            for b_item in delivery_in.bom_deductions:
+                if (b_item.quantity or 0) <= 0:
+                    continue
+                await deduct_bom_component(
+                    db=db,
+                    child_product_id=b_item.child_product_id,
+                    required_qty=int(b_item.quantity),
+                    substitute_product_id=b_item.substitute_product_id,
+                    child_name=child_name_map.get(b_item.child_product_id),
+                    reference=delivery_no,
+                    ref_prefix="Delivery BOM",
+                )
+        else:
+            # API 직접 호출(bom_deductions 미전달) 시: 미완료/무계획 품목의 비소모품 BOM 전체 차감
+            fb_qty_map = {}
+            for item_in in delivery_in.items:
+                order_item = next((oi for oi in db_order.items if oi.id == item_in.order_item_id), None)
+                if not order_item or not order_item.product_id or item_in.quantity <= 0:
+                    continue
+                fb_qty_map[order_item.product_id] = fb_qty_map.get(order_item.product_id, 0) + int(item_in.quantity)
+
+            if fb_qty_map:
+                fb_plans_res = await db.execute(
+                    select(ProductionPlan)
+                    .options(selectinload(ProductionPlan.items))
+                    .where(
+                        ProductionPlan.order_id == order_id,
+                        ProductionPlan.status != ProductionStatus.CANCELED,
+                    )
+                )
+                fb_plans = fb_plans_res.scalars().all()
+                target_pids = []
+                for pid in fb_qty_map:
+                    matched = []
+                    for o_plan in fb_plans:
+                        p_items = [pi for pi in (o_plan.items or []) if pi.product_id == pid]
+                        if p_items:
+                            matched.append((o_plan, p_items))
+                    if not matched:
+                        target_pids.append(pid)
+                    else:
+                        is_all_done = all(
+                            o_plan.status == ProductionStatus.COMPLETED
+                            or max(p_items, key=lambda x: x.sequence or 0).status == ProductionStatus.COMPLETED
+                            for o_plan, p_items in matched
+                        )
+                        if not is_all_done:
+                            target_pids.append(pid)
+
+                if target_pids:
+                    fb_bom_res = await db.execute(
+                        select(BOM)
+                        .options(selectinload(BOM.child_product), selectinload(BOM.substitute_product))
+                        .where(BOM.parent_product_id.in_(target_pids))
+                    )
+                    for bi in fb_bom_res.scalars().all():
+                        if not bi.child_product or bi.child_product.item_type == "CONSUMABLE":
+                            continue
+                        req_qty = int((bi.required_quantity or 0) * fb_qty_map.get(bi.parent_product_id, 0))
+                        if req_qty <= 0:
+                            continue
+                        sub_id = (
+                            bi.substitute_product_id
+                            if (bi.substitute_product and bi.substitute_product.item_type != "CONSUMABLE")
+                            else None
+                        )
+                        await deduct_bom_component(
+                            db=db,
+                            child_product_id=bi.child_product_id,
+                            required_qty=req_qty,
+                            substitute_product_id=sub_id,
+                            child_name=bi.child_product.name,
+                            reference=delivery_no,
+                            ref_prefix="Delivery BOM",
+                        )
 
     # 납품 시점에 사용자가 재고 차감 여부(deduct_stock)를 명시적으로 결정했으므로,
     # 아직 미완료인 생산계획이 자동 완료(complete_production_for_order)될 때 완제품 재고가 임의로 추가 입고되지 않도록 stock_deducted 플래그를 선처리합니다.
@@ -1814,6 +2075,30 @@ async def delete_delivery_history(
                 reference=f"Delete DH ({history.delivery_no})"
             )
 
+    # 1-B) 납품 시 차감했던 BOM 하위 부품 재고 복원 (Delivery BOM 이력 기준)
+    reverted_delivery_bom = False
+    if history.delivery_no:
+        from app.models.inventory import StockTransaction, TransactionType
+        from app.api.utils.inventory import handle_stock_movement
+        bom_tx_res = await db.execute(
+            select(StockTransaction)
+            .options(selectinload(StockTransaction.stock))
+            .where(
+                StockTransaction.reference.like(f"Delivery BOM%({history.delivery_no})"),
+                StockTransaction.quantity < 0,
+            )
+        )
+        for bom_tx in bom_tx_res.scalars().all():
+            if bom_tx.stock and bom_tx.stock.product_id:
+                await handle_stock_movement(
+                    db=db,
+                    product_id=bom_tx.stock.product_id,
+                    quantity=-bom_tx.quantity,
+                    transaction_type=TransactionType.IN,
+                    reference=f"Delete DH BOM ({history.delivery_no})",
+                )
+                reverted_delivery_bom = True
+
     # 2) 납품 이력 삭제
     await db.delete(history)
     await db.flush()
@@ -1869,7 +2154,12 @@ async def delete_delivery_history(
                             should_revert_item = True
 
                     if should_revert_item:
-                        await revert_production_item_completed(db, p_item, reference=f"Delete DH ({history.delivery_no})")
+                        await revert_production_item_completed(
+                            db,
+                            p_item,
+                            reference=f"Delete DH ({history.delivery_no})",
+                            skip_bom_revert=reverted_delivery_bom,
+                        )
                         p_item.status = ProductionStatus.PLANNED
                         db.add(p_item)
                         any_plan_in_progress = True
