@@ -119,6 +119,7 @@ class OutsourcingOrderItemUpdate(BaseModel):
     product_id: Optional[int] = None
     production_plan_item_id: Optional[int] = None
     quantity: Optional[int] = None
+    received_quantity: Optional[int] = None
     unit_price: Optional[float] = None
     note: Optional[str] = None
     status: Optional[OutsourcingStatus] = None
@@ -129,6 +130,7 @@ class OutsourcingOrderItem(OutsourcingOrderItemBase):
     id: int
     outsourcing_order_id: int
     quantity: Optional[int] = None
+    received_quantity: Optional[int] = 0
     status: Optional[OutsourcingStatus] = None
     pricing_type: PricingType = PricingType.UNIT
     total_weight: Optional[float] = None
@@ -189,6 +191,7 @@ class PurchaseOrderItemSimple(BaseModel):
     id: int
     purchase_order_id: int
     quantity: Optional[int] = None
+    received_quantity: Optional[int] = 0
     status: Optional[str] = None 
     purchase_order: Optional[PurchaseOrderSimple] = None
 
@@ -207,6 +210,7 @@ class OutsourcingOrderItemSimple(BaseModel):
     id: int
     outsourcing_order_id: int
     quantity: Optional[int] = None
+    received_quantity: Optional[int] = 0
     status: Optional[str] = None
     outsourcing_order: Optional[OutsourcingOrderSimple] = None
 

@@ -59,9 +59,8 @@ async def _sync_material_requirement_status(db: AsyncSession, req_id: Optional[i
     rows = (await db.execute(stmt)).all()
     linked_ordered = sum(int(pi.quantity or 0) for pi, _ in rows)
     linked_completed = sum(
-        int(pi.quantity or 0)
+        int(pi.quantity or 0) if (st == PurchaseStatus.COMPLETED or str(st) == 'COMPLETED') else int(pi.received_quantity or 0)
         for pi, st in rows
-        if st == PurchaseStatus.COMPLETED or str(st) == 'COMPLETED'
     )
 
     stock_val = (await db.execute(
@@ -107,9 +106,8 @@ async def _sync_consumable_wait_status(db: AsyncSession, wait_id: Optional[int])
     rows = (await db.execute(stmt)).all()
     total_ordered = sum(int(pi.quantity or 0) for pi, _ in rows)
     completed_qty = sum(
-        int(pi.quantity or 0)
+        int(pi.quantity or 0) if (st == PurchaseStatus.COMPLETED or str(st) == 'COMPLETED') else int(pi.received_quantity or 0)
         for pi, st in rows
-        if st == PurchaseStatus.COMPLETED or str(st) == 'COMPLETED'
     )
     target_qty = int(wait_req.quantity or 0)
     if target_qty > 0 and completed_qty >= target_qty:
@@ -156,9 +154,8 @@ async def _sync_plan_item_from_purchases(db: AsyncSession, plan_item_id: Optiona
 
     plan_item.cost = sum(float(pi.unit_price or 0) * int(pi.quantity or 0) for pi, _ in rows)
     completed_qty = sum(
-        int(pi.quantity or 0)
+        int(pi.quantity or 0) if (st == PurchaseStatus.COMPLETED or str(st) == 'COMPLETED') else int(pi.received_quantity or 0)
         for pi, st in rows
-        if st == PurchaseStatus.COMPLETED or str(st) == 'COMPLETED'
     )
     all_completed = all(
         st == PurchaseStatus.COMPLETED or str(st) == 'COMPLETED'
@@ -167,10 +164,11 @@ async def _sync_plan_item_from_purchases(db: AsyncSession, plan_item_id: Optiona
     any_progressed = any(
         st in (PurchaseStatus.ORDERED, PurchaseStatus.PARTIAL, PurchaseStatus.COMPLETED)
         or str(st) in ('ORDERED', 'PARTIAL', 'COMPLETED')
-        for _, st in rows
+        or int(pi.received_quantity or 0) > 0
+        for pi, st in rows
     )
     target_qty = int(plan_item.quantity or 0)
-    is_fully_completed = (target_qty > 0 and completed_qty >= target_qty and all_completed)
+    is_fully_completed = (target_qty > 0 and completed_qty >= target_qty)
 
     if not is_fully_completed:
         if plan_item.status == ProductionStatus.COMPLETED:
@@ -224,8 +222,9 @@ async def _sync_plan_item_from_outsourcing(db: AsyncSession, plan_item_id: Optio
     plan_item.cost = sum(float(oi.unit_price or 0) * int(oi.quantity or 0) for oi, _ in rows)
     completed_qty = sum(
         int(oi.quantity or 0)
+        if (st == OutsourcingStatus.COMPLETED or str(st) == 'COMPLETED' or oi.status == OutsourcingStatus.COMPLETED)
+        else int(oi.received_quantity or 0)
         for oi, st in rows
-        if st == OutsourcingStatus.COMPLETED or str(st) == 'COMPLETED'
     )
     all_completed = all(
         st in (OutsourcingStatus.COMPLETED, OutsourcingStatus.QUOTATION, OutsourcingStatus.QUOTATION_COMPLETE)
@@ -233,12 +232,13 @@ async def _sync_plan_item_from_outsourcing(db: AsyncSession, plan_item_id: Optio
         for _, st in rows
     )
     any_progressed = any(
-        st in (OutsourcingStatus.ORDERED, OutsourcingStatus.COMPLETED)
-        or str(st) in ('ORDERED', 'COMPLETED')
-        for _, st in rows
+        st in (OutsourcingStatus.ORDERED, OutsourcingStatus.PARTIAL, OutsourcingStatus.COMPLETED)
+        or str(st) in ('ORDERED', 'PARTIAL', 'COMPLETED')
+        or int(oi.received_quantity or 0) > 0
+        for oi, st in rows
     )
     target_qty = int(plan_item.quantity or 0)
-    is_fully_completed = (target_qty > 0 and completed_qty >= target_qty and all_completed)
+    is_fully_completed = (target_qty > 0 and completed_qty >= target_qty)
 
     if not is_fully_completed:
         if plan_item.status == ProductionStatus.COMPLETED:
@@ -1444,8 +1444,7 @@ async def complete_purchase_order(
     db: AsyncSession = Depends(deps.get_db),
     current_user: Any = Depends(deps.get_current_user)
 ):
-    """구매 발주서 완료 처리 (입고 반영)"""
-    from fastapi import Body
+    """구매 발주서 입고 처리 (전체 또는 품목별 부분 입고 반영)"""
     query = select(PurchaseOrder).options(selectinload(PurchaseOrder.items)).where(PurchaseOrder.id == order_id)
     res = await db.execute(query)
     order = res.scalars().first()
@@ -1454,6 +1453,8 @@ async def complete_purchase_order(
         raise HTTPException(status_code=404, detail="발주서를 찾을 수 없습니다.")
     if order.status == PurchaseStatus.COMPLETED:
         raise HTTPException(status_code=400, detail="이미 완료(입고)된 발주건입니다.")
+    if order.status == PurchaseStatus.CANCELED:
+        raise HTTPException(status_code=400, detail="취소된 발주건입니다.")
 
     # actual_delivery_date: body로 전달되면 해당 날짜, 없으면 당일
     body = body or {}
@@ -1466,8 +1467,33 @@ async def complete_purchase_order(
             actual_date = now_kst().date()
     else:
         actual_date = now_kst().date()
-        
-    order.status = PurchaseStatus.COMPLETED
+
+    raw_items = body.get("items")
+    receive_map = None
+    if raw_items is not None:
+        receive_map = {}
+        for entry in raw_items:
+            if not isinstance(entry, dict) or entry.get("item_id") is None:
+                continue
+            item_id = int(entry["item_id"])
+            rec_qty = int(entry.get("receive_quantity", 0) or 0)
+            if rec_qty < 0:
+                raise HTTPException(status_code=400, detail="입고 수량은 0 이상이어야 합니다.")
+            receive_map[item_id] = rec_qty
+
+        total_req = 0
+        for item in order.items:
+            remaining = max(0, int(item.quantity or 0) - int(item.received_quantity or 0))
+            req_qty = receive_map.get(item.id, 0)
+            if req_qty > remaining:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"입고 수량({req_qty})이 잔여 수량({remaining})을 초과할 수 없습니다."
+                )
+            total_req += req_qty
+        if total_req <= 0:
+            raise HTTPException(status_code=400, detail="입고 수량을 1개 이상 입력해주세요.")
+
     order.actual_delivery_date = actual_date
     
     from app.models.production import ProductionPlanItem, ProductionStatus
@@ -1476,12 +1502,16 @@ async def complete_purchase_order(
 
     completed_plan_ids = set()
     for item in order.items:
-        qty = item.quantity - item.received_quantity
-        if qty > 0:
-            item.received_quantity += qty
+        remaining = max(0, int(item.quantity or 0) - int(item.received_quantity or 0))
+        qty = receive_map.get(item.id, 0) if receive_map is not None else remaining
+        if qty <= 0:
+            continue
+
+        item.received_quantity = int(item.received_quantity or 0) + qty
+        db.add(item)
 
         if item.product_id:
-            # [Fix] 발주 완료 시 제품 마스터의 최근 단가 필드 자동 갱신
+            # [Fix] 발주 입고 시 제품 마스터의 최근 단가 필드 자동 갱신
             product = await db.get(Product, item.product_id)
             if product:
                 product.recent_price = item.unit_price
@@ -1498,7 +1528,7 @@ async def complete_purchase_order(
                         db.add(plan_item)
                         await on_production_item_completed(db, plan_item, reference=f"PO: {order.order_no}", completion_date=actual_date)
                     completed_plan_ids.add(plan_item.plan_id)
-        elif qty > 0 and item.product_id:
+        elif item.product_id:
             product = await db.get(Product, item.product_id)
             if not product or product.item_type != 'CONSUMABLE':
                 await handle_stock_movement(
@@ -1516,10 +1546,23 @@ async def complete_purchase_order(
             await db.flush()
             await _sync_material_requirement_status(db, item.material_requirement_id)
 
+    all_received = bool(order.items) and all(
+        int(i.received_quantity or 0) >= int(i.quantity or 0) for i in order.items
+    )
+    any_received = any(int(i.received_quantity or 0) > 0 for i in order.items)
+    if all_received:
+        order.status = PurchaseStatus.COMPLETED
+    elif any_received:
+        order.status = PurchaseStatus.PARTIAL
+
     await db.commit()
     for pid in completed_plan_ids:
         await check_and_complete_production_plan(db, pid)
-    return {"message": "발주 완료 및 정상 입고 처리되었습니다.", "order_no": order.order_no}
+    return {
+        "message": "발주 완료 및 정상 입고 처리되었습니다." if all_received else "부분 입고 처리되었습니다.",
+        "order_no": order.order_no,
+        "status": order.status.value,
+    }
 
 @router.post("/outsourcing/orders/{order_id}/complete")
 async def complete_outsourcing_order(
@@ -1528,7 +1571,7 @@ async def complete_outsourcing_order(
     db: AsyncSession = Depends(deps.get_db),
     current_user: Any = Depends(deps.get_current_user)
 ):
-    """외주 발주서 완료 처리 (입고 반영)"""
+    """외주 발주서 입고 처리 (전체 또는 품목별 부분 입고 반영)"""
     from app.models.purchasing import OutsourcingOrder, OutsourcingStatus, OutsourcingOrderItem
     from app.models.inventory import TransactionType
     from app.api.utils.inventory import handle_stock_movement
@@ -1544,6 +1587,8 @@ async def complete_outsourcing_order(
         raise HTTPException(status_code=404, detail="외주 발주서를 찾을 수 없습니다.")
     if order.status == OutsourcingStatus.COMPLETED:
         raise HTTPException(status_code=400, detail="이미 완료된 외주건입니다.")
+    if order.status == OutsourcingStatus.CANCELED:
+        raise HTTPException(status_code=400, detail="취소된 외주건입니다.")
 
     # actual_delivery_date: body로 전달되면 해당 날짜, 없으면 당일
     body = body or {}
@@ -1556,14 +1601,49 @@ async def complete_outsourcing_order(
             actual_date = now_kst().date()
     else:
         actual_date = now_kst().date()
-        
-    order.status = OutsourcingStatus.COMPLETED
+
+    raw_items = body.get("items")
+    receive_map = None
+    if raw_items is not None:
+        receive_map = {}
+        for entry in raw_items:
+            if not isinstance(entry, dict) or entry.get("item_id") is None:
+                continue
+            item_id = int(entry["item_id"])
+            rec_qty = int(entry.get("receive_quantity", 0) or 0)
+            if rec_qty < 0:
+                raise HTTPException(status_code=400, detail="입고 수량은 0 이상이어야 합니다.")
+            receive_map[item_id] = rec_qty
+
+        total_req = 0
+        for item in order.items:
+            remaining = max(0, int(item.quantity or 0) - int(item.received_quantity or 0))
+            req_qty = receive_map.get(item.id, 0)
+            if req_qty > remaining:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"입고 수량({req_qty})이 잔여 수량({remaining})을 초과할 수 없습니다."
+                )
+            total_req += req_qty
+        if total_req <= 0:
+            raise HTTPException(status_code=400, detail="입고 수량을 1개 이상 입력해주세요.")
+
     order.actual_delivery_date = actual_date
     
     completed_plan_ids = set()
     for item in order.items:
-        item.status = OutsourcingStatus.COMPLETED
+        remaining = max(0, int(item.quantity or 0) - int(item.received_quantity or 0))
+        qty = receive_map.get(item.id, 0) if receive_map is not None else remaining
+        if qty <= 0:
+            continue
+
+        item.received_quantity = int(item.received_quantity or 0) + qty
+        if item.received_quantity >= int(item.quantity or 0):
+            item.status = OutsourcingStatus.COMPLETED
+        elif item.received_quantity > 0:
+            item.status = OutsourcingStatus.PARTIAL
         db.add(item)
+
         # 1. Update related production plan item if exists (완제품 입고는 마지막 공정일 때만 on_production_item_completed에서 수행)
         if item.production_plan_item_id:
             plan_item = await db.get(ProductionPlanItem, item.production_plan_item_id)
@@ -1581,15 +1661,28 @@ async def complete_outsourcing_order(
             await handle_stock_movement(
                 db=db,
                 product_id=item.product_id,
-                quantity=item.quantity,
+                quantity=qty,
                 transaction_type=TransactionType.IN,
                 reference=f"OS: {order.order_no}"
             )
 
+    all_received = bool(order.items) and all(
+        int(i.received_quantity or 0) >= int(i.quantity or 0) for i in order.items
+    )
+    any_received = any(int(i.received_quantity or 0) > 0 for i in order.items)
+    if all_received:
+        order.status = OutsourcingStatus.COMPLETED
+    elif any_received:
+        order.status = OutsourcingStatus.PARTIAL
+
     await db.commit()
     for pid in completed_plan_ids:
         await check_and_complete_production_plan(db, pid)
-    return {"message": "외주 완료 및 정상 입고 처리되었습니다.", "order_no": order.order_no}
+    return {
+        "message": "외주 완료 및 정상 입고 처리되었습니다." if all_received else "외주 부분 입고 처리되었습니다.",
+        "order_no": order.order_no,
+        "status": order.status.value,
+    }
 
 
 @router.post("/outsourcing/orders/{order_id}/quotation-complete")
@@ -1890,6 +1983,7 @@ async def update_purchase_order(
         if old_status != PurchaseStatus.COMPLETED:
             db_order.actual_delivery_date = now_kst().date()
         for item in db_order.items:
+            remaining_qty = max(0, int(item.quantity or 0) - int(item.received_quantity or 0))
             item.received_quantity = item.quantity
             product = await db.get(Product, item.product_id) if item.product_id else None
             if product:
@@ -1907,11 +2001,11 @@ async def update_purchase_order(
                             db.add(plan_item)
                             await on_production_item_completed(db, plan_item, reference=db_order.order_no, completion_date=db_order.actual_delivery_date)
                         completed_po_plan_ids.add(plan_item.plan_id)
-            elif old_status != PurchaseStatus.COMPLETED and product and product.item_type != 'CONSUMABLE':
+            elif old_status != PurchaseStatus.COMPLETED and remaining_qty > 0 and product and product.item_type != 'CONSUMABLE':
                 await handle_stock_movement(
                     db=db,
                     product_id=item.product_id,
-                    quantity=item.quantity,
+                    quantity=remaining_qty,
                     transaction_type=TransactionType.IN,
                     reference=db_order.order_no
                 )
@@ -2236,6 +2330,8 @@ async def update_outsourcing_order(
         if old_status != OutsourcingStatus.COMPLETED:
             db_order.actual_delivery_date = now_kst().date()
         for item in db_order.items:
+            remaining_qty = max(0, int(item.quantity or 0) - int(item.received_quantity or 0))
+            item.received_quantity = item.quantity
             item.status = OutsourcingStatus.COMPLETED
             db.add(item)
             if item.production_plan_item_id:
@@ -2249,11 +2345,11 @@ async def update_outsourcing_order(
                             db.add(plan_item)
                             await on_production_item_completed(db, plan_item, reference=db_order.order_no, completion_date=db_order.actual_delivery_date)
                         completed_os_plan_ids.add(plan_item.plan_id)
-            elif old_status != OutsourcingStatus.COMPLETED and item.product_id:
+            elif old_status != OutsourcingStatus.COMPLETED and remaining_qty > 0 and item.product_id:
                 await handle_stock_movement(
                     db=db,
                     product_id=item.product_id,
-                    quantity=item.quantity,
+                    quantity=remaining_qty,
                     transaction_type=TransactionType.IN,
                     reference=db_order.order_no
                 )

@@ -702,6 +702,8 @@ async def read_orders(
             and (r.quantity or 0) > 0
         ]
         wl_good_map = {}
+        po_rec_map = {}
+        os_rec_map = {}
         if in_progress_ids:
             wl_rows = (await db.execute(
                 select(
@@ -713,6 +715,34 @@ async def read_orders(
             )).all()
             wl_good_map = {r.plan_item_id: float(r.good_sum or 0) for r in wl_rows}
 
+            po_rec_rows = (await db.execute(
+                select(
+                    PurchaseOrderItem.production_plan_item_id,
+                    func.coalesce(func.sum(PurchaseOrderItem.received_quantity), 0).label("rec_sum"),
+                )
+                .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
+                .where(
+                    PurchaseOrderItem.production_plan_item_id.in_(in_progress_ids),
+                    PurchaseOrder.status != PurchaseStatus.CANCELED,
+                )
+                .group_by(PurchaseOrderItem.production_plan_item_id)
+            )).all()
+            po_rec_map = {r.production_plan_item_id: float(r.rec_sum or 0) for r in po_rec_rows}
+
+            os_rec_rows = (await db.execute(
+                select(
+                    OutsourcingOrderItem.production_plan_item_id,
+                    func.coalesce(func.sum(OutsourcingOrderItem.received_quantity), 0).label("rec_sum"),
+                )
+                .join(OutsourcingOrder, OutsourcingOrderItem.outsourcing_order_id == OutsourcingOrder.id)
+                .where(
+                    OutsourcingOrderItem.production_plan_item_id.in_(in_progress_ids),
+                    OutsourcingOrder.status != OutsourcingStatus.CANCELED,
+                )
+                .group_by(OutsourcingOrderItem.production_plan_item_id)
+            )).all()
+            os_rec_map = {r.production_plan_item_id: float(r.rec_sum or 0) for r in os_rec_rows}
+
         for r in pi_rows:
             qty = float(r.quantity or 0)
             is_done = (
@@ -723,7 +753,11 @@ async def read_orders(
             if is_done:
                 ratio = 1.0
             else:
-                good = wl_good_map.get(r.plan_item_id, 0.0)
+                good = max(
+                    wl_good_map.get(r.plan_item_id, 0.0),
+                    po_rec_map.get(r.plan_item_id, 0.0),
+                    os_rec_map.get(r.plan_item_id, 0.0),
+                )
                 ratio = min(1.0, max(0.0, good / qty))
             entry = {"ratio": ratio, "is_done": is_done}
             plan_rows_by_order.setdefault(r.order_id, []).append(entry)

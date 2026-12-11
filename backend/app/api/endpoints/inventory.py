@@ -782,32 +782,43 @@ async def recalculate_inventory(
                             db.add(sp_item)
 
     if mode != "wip_only":
-        # 3. 부품/원자재 구매발주 입고분 합산 (생산계획 공정 자체 발주분 제외)
+        # 3. 부품/원자재 구매발주 입고분 합산 (생산계획 공정 자체 발주분 제외, 부분입고 포함)
         po_items_res = await db.execute(
-            select(PurchaseOrderItem)
+            select(PurchaseOrderItem, PurchaseOrder.status)
             .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
             .where(
-                PurchaseOrder.status == PurchaseStatus.COMPLETED,
+                PurchaseOrder.status.in_([PurchaseStatus.COMPLETED, PurchaseStatus.PARTIAL]),
                 PurchaseOrderItem.production_plan_item_id.is_(None)
             )
         )
-        for poi in po_items_res.scalars().all():
+        for poi, po_st in po_items_res.all():
             if poi.product_id in stock_map:
-                rec_qty = poi.received_quantity if (poi.received_quantity is not None and poi.received_quantity > 0) else (poi.quantity or 0)
+                if poi.received_quantity is not None and poi.received_quantity > 0:
+                    rec_qty = poi.received_quantity
+                elif po_st == PurchaseStatus.COMPLETED:
+                    rec_qty = poi.quantity or 0
+                else:
+                    rec_qty = 0
                 stock_map[poi.product_id]["current"] += rec_qty
 
-        # 4. 단독 외주발주 입고분 합산 (생산계획 공정 외주분 제외)
+        # 4. 단독 외주발주 입고분 합산 (생산계획 공정 외주분 제외, 부분입고 포함)
         os_items_res = await db.execute(
-            select(OutsourcingOrderItem)
+            select(OutsourcingOrderItem, OutsourcingOrder.status)
             .join(OutsourcingOrder, OutsourcingOrderItem.outsourcing_order_id == OutsourcingOrder.id)
             .where(
-                OutsourcingOrder.status == OutsourcingStatus.COMPLETED,
+                OutsourcingOrder.status.in_([OutsourcingStatus.COMPLETED, OutsourcingStatus.PARTIAL]),
                 OutsourcingOrderItem.production_plan_item_id.is_(None)
             )
         )
-        for osi in os_items_res.scalars().all():
+        for osi, os_st in os_items_res.all():
             if osi.product_id in stock_map:
-                stock_map[osi.product_id]["current"] += (osi.quantity or 0)
+                if osi.received_quantity is not None and osi.received_quantity > 0:
+                    rec_qty = osi.received_quantity
+                elif os_st == OutsourcingStatus.COMPLETED:
+                    rec_qty = osi.quantity or 0
+                else:
+                    rec_qty = 0
+                stock_map[osi.product_id]["current"] += rec_qty
 
         # 5. 납품 완료 출고분 차감
         del_query = select(DeliveryHistoryItem).options(selectinload(DeliveryHistoryItem.order_item))

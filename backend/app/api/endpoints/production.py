@@ -1003,21 +1003,49 @@ async def create_production_plan(
 def calculate_completed_quantity(item: ProductionPlanItem) -> int:
     """
     Calculate completed quantity based on course type and status.
-    For Purchase/Outsourcing, COMPLETED status means 100% progress.
+    For Purchase/Outsourcing, COMPLETED status means 100% progress;
+    when partially received, sum received_quantity from linked PO/OO items.
     Otherwise, sum from work logs.
     """
-    if item.course_type in ["PURCHASE", "OUTSOURCING"] and item.status == ProductionStatus.COMPLETED:
-        return item.quantity
-    
-    # Check if work_log_items is loaded to avoid MissingGreenlet in async
     from sqlalchemy.orm import attributes
     state = attributes.instance_state(item)
+
+    if item.course_type == "PURCHASE":
+        if item.status == ProductionStatus.COMPLETED:
+            return item.quantity
+        if "purchase_items" not in state.unloaded:
+            try:
+                rec = sum(
+                    int(pi.received_quantity or 0)
+                    for pi in (item.purchase_items or [])
+                    if not (pi.purchase_order and pi.purchase_order.status == PurchaseStatus.CANCELED)
+                )
+                return min(item.quantity or 0, rec)
+            except Exception:
+                return 0
+        return 0
+
+    if item.course_type == "OUTSOURCING":
+        if item.status == ProductionStatus.COMPLETED:
+            return item.quantity
+        if "outsourcing_items" not in state.unloaded:
+            try:
+                rec = sum(
+                    int(oi.received_quantity or 0)
+                    for oi in (item.outsourcing_items or [])
+                    if not (oi.outsourcing_order and oi.outsourcing_order.status == OutsourcingStatus.CANCELED)
+                )
+                return min(item.quantity or 0, rec)
+            except Exception:
+                return 0
+        return 0
+
     if "work_log_items" in state.unloaded:
         return 0
-        
+
     try:
         return sum(wl.good_quantity for wl in item.work_log_items)
-    except:
+    except Exception:
         return 0
 
 @router.put("/plans/{plan_id}", response_model=schemas.ProductionPlan)

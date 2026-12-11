@@ -41,7 +41,7 @@ const PLAN_COLS = [
     { key: 'end_date', label: '생산완료일', width: 110 },
     { key: 'amount', label: '금액', width: 100 },
     { key: 'note', label: '비고', width: 150 },
-    { key: 'status', label: '상태', width: 100 },
+    { key: 'status', label: '상태 / 진행현황', width: 135 },
     { key: 'defect', label: '불량', width: 50 },
     { key: 'processCount', label: '공정수', width: 70 },
     { key: 'cost', label: '총 공정 비용', width: 110 },
@@ -761,6 +761,44 @@ const UnplannedStockProductionRow = ({ stockProduction, onCreatePlan }) => {
     );
 };
 
+const calcGroupProgress = (items = [], planStatus = '') => {
+    if (!items || items.length === 0) {
+        return { pct: planStatus === 'COMPLETED' ? 100 : 0, doneCount: 0, totalCount: 0, allDone: planStatus === 'COMPLETED' };
+    }
+    let ratioSum = 0;
+    let doneCount = 0;
+    items.forEach((it) => {
+        const qty = Number(it.quantity || 0);
+        const isDone = planStatus === 'COMPLETED' || it.status === 'COMPLETED' || qty <= 0;
+        if (isDone) {
+            ratioSum += 1;
+            doneCount += 1;
+        } else {
+            const comp = Number(it.completed_quantity || 0);
+            ratioSum += Math.min(1, Math.max(0, comp / qty));
+        }
+    });
+    const allDone = doneCount === items.length;
+    const pct = allDone ? 100 : Math.min(99, Math.max(0, Math.round((ratioSum / items.length) * 100)));
+    return { pct, doneCount, totalCount: items.length, allDone };
+};
+
+const calcPlanProgress = (plan) => {
+    if (!plan) return 0;
+    if (plan.status === 'COMPLETED') return 100;
+    if (plan.status === 'CANCELED') return 0;
+    const items = plan.items || [];
+    if (items.length === 0) return 0;
+    const byProd = items.reduce((acc, it) => {
+        const pid = it.product_id || 'unknown';
+        (acc[pid] = acc[pid] || []).push(it);
+        return acc;
+    }, {});
+    const groupPcts = Object.values(byProd).map((grp) => calcGroupProgress(grp, plan.status).pct);
+    if (groupPcts.length === 0) return 0;
+    return Math.round(groupPcts.reduce((s, p) => s + p, 0) / groupPcts.length);
+};
+
 const ProductionPlansTable = ({ plans, defects, loading, onEdit, onDelete, onComplete, onConfirm, onPrint, onOpenFiles, onOpenProcessFiles, onShowDefects, onRefresh, readonly }) => {
 
     const [managedCols, setManagedCols] = useState(PLAN_COLS);
@@ -852,7 +890,56 @@ const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, 
                 </td>
                 <td className="px-4 py-4 whitespace-nowrap text-right">{formatCurrency(order?.total_amount || 0, (() => { const cur = order?.items?.find(it => it.currency && it.currency !== 'KRW')?.currency; return cur || order?.items?.[0]?.currency || 'KRW'; })())}</td>
                 <td className="px-4 py-4 truncate max-w-[150px]">{order?.note || sp?.note || '-'}</td>
-                <td className="px-4 py-4 text-center"><Chip label={plan.status} size="small" color={plan.status === 'COMPLETED' ? "success" : plan.status === 'CONFIRMED' ? "secondary" : "primary"} /></td>
+                <td className="px-4 py-3">
+                    {plan.status === 'COMPLETED' ? (
+                        <span className="px-2 py-0.5 rounded text-xs font-medium bg-green-900/50 text-green-400 border border-green-700">
+                            생산완료
+                        </span>
+                    ) : plan.status === 'CANCELED' ? (
+                        <span className="px-2 py-0.5 rounded text-xs font-medium bg-gray-800 text-gray-400 border border-gray-700">
+                            취소
+                        </span>
+                    ) : (() => {
+                        const pct = calcPlanProgress(plan);
+                        const statusLabel = {
+                            PLANNED: '계획',
+                            CONFIRMED: '확정',
+                            IN_PROGRESS: '진행중',
+                            PENDING: '대기',
+                        }[plan.status] || plan.status;
+                        return (
+                            <div className="w-full min-w-[96px] space-y-1">
+                                <div className="flex items-center justify-between gap-1 text-[11px]">
+                                    <span className={cn(
+                                        "font-medium truncate",
+                                        plan.status === 'IN_PROGRESS'
+                                            ? "text-cyan-300"
+                                            : plan.status === 'CONFIRMED'
+                                                ? "text-purple-300"
+                                                : "text-blue-300"
+                                    )}>
+                                        {statusLabel}
+                                    </span>
+                                    <span className={cn(
+                                        "font-bold font-mono",
+                                        pct > 0 ? "text-cyan-300" : "text-gray-400"
+                                    )}>
+                                        {pct}%
+                                    </span>
+                                </div>
+                                <div className="w-full h-1.5 bg-gray-700 rounded-full overflow-hidden">
+                                    <div
+                                        className={cn(
+                                            "h-full rounded-full transition-all",
+                                            pct >= 100 ? "bg-emerald-500" : "bg-blue-500"
+                                        )}
+                                        style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                                    />
+                                </div>
+                            </div>
+                        );
+                    })()}
+                </td>
                 <td className="px-4 py-4 text-center">{defects?.length > 0 && <IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); onShowDefects(defects); }}><AlertCircle className="w-5 h-5" /></IconButton>}</td>
                 <td className="px-4 py-4 text-center">{plan.items?.length || 0}</td>
                 <td className="px-4 py-4 text-right font-bold text-emerald-400">{formatCurrency(plan.items?.reduce((sum, item) => sum + (item.cost || 0), 0) || 0, 'KRW')}</td>
@@ -880,12 +967,36 @@ const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, 
                     <td colSpan={PLAN_COLS.length} className="p-0 border-none">
                         <Collapse in={open} timeout="auto" unmountOnExit>
                             <div className="p-4 mx-4 my-2">
-                                {Object.entries(groupedItems).map(([productId, group]) => (
+                                {Object.entries(groupedItems).map(([productId, group]) => {
+                                    const gProg = calcGroupProgress(group.items, plan.status);
+                                    return (
                                     <div key={productId} className="mb-4 p-4 bg-gray-900 rounded-lg border border-gray-700">
-                                        <div className="mb-3 flex flex-wrap gap-4 items-center font-bold text-xs text-blue-400">
-                                            <span>품명: {group.product_name}</span>
-                                            {group.product_spec && <span className="text-gray-400 font-normal">규격: {group.product_spec}</span>}
-                                            <span>수량: {group.items[0]?.quantity}</span>
+                                        <div className="mb-3 flex flex-wrap gap-4 items-center justify-between font-bold text-xs text-blue-400">
+                                            <div className="flex flex-wrap gap-4 items-center">
+                                                <span>품명: {group.product_name}</span>
+                                                {group.product_spec && <span className="text-gray-400 font-normal">규격: {group.product_spec}</span>}
+                                                <span>수량: {group.items[0]?.quantity}</span>
+                                            </div>
+                                            {gProg.allDone || plan.status === 'COMPLETED' ? (
+                                                <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-blue-900/50 text-blue-300 border border-blue-700">
+                                                    생산완료 ({gProg.doneCount}/{gProg.totalCount} 공정)
+                                                </span>
+                                            ) : (
+                                                <div className="flex items-center gap-2 min-w-[180px]">
+                                                    <div className="w-24 h-1.5 bg-gray-700 rounded-full overflow-hidden">
+                                                        <div
+                                                            className="h-full bg-blue-500 rounded-full transition-all"
+                                                            style={{ width: `${Math.min(100, Math.max(0, gProg.pct))}%` }}
+                                                        />
+                                                    </div>
+                                                    <span className={cn("font-mono font-bold", gProg.pct > 0 ? "text-cyan-300" : "text-gray-400")}>
+                                                        {gProg.pct}%
+                                                    </span>
+                                                    <span className="text-[11px] text-gray-400 font-normal">
+                                                        ({gProg.doneCount}/{gProg.totalCount} 공정)
+                                                    </span>
+                                                </div>
+                                            )}
                                         </div>
                                         <table className="w-full text-xs text-left text-gray-300 bg-gray-950 border border-gray-800 overflow-hidden rounded-md">
                                             <thead className="bg-gray-800/80 text-gray-400 font-semibold text-[11px] uppercase tracking-wider border-b border-gray-700">
@@ -910,7 +1021,8 @@ const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, 
                                             </tbody>
                                         </table>
                                     </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         </Collapse>
                     </td>

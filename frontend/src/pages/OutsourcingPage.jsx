@@ -23,6 +23,7 @@ import PurchaseSheetModal from '../components/PurchaseSheetModal';
 import FileViewerModal from '../components/FileViewerModal';
 import OrderModal from '../components/OrderModal';
 import StockProductionModal from '../components/StockProductionModal';
+import OrderReceiveModal from '../components/OrderReceiveModal';
 
 
 
@@ -49,7 +50,7 @@ const ORDER_COLS = [
     { key: 'count', label: '품목 수', width: 100 },
     { key: 'delivery', label: '납기일자', width: 120 },
     { key: 'actual_delivery', label: '실제납품일', width: 120 },
-    { key: 'status', label: '상태', width: 100 },
+    { key: 'status', label: '상태', width: 115 },
     { key: 'actions', label: '관리', width: 250, noResize: true },
 ];
 
@@ -85,8 +86,9 @@ const OutsourcingPage = () => {
     const [sourceStockModalOpen, setSourceStockModalOpen] = useState(false);
     const [selectedSourceStock, setSelectedSourceStock] = useState(null);
 
-    // 입고납품일 선택 다이얼로그
-    const [deliveryDateDialog, setDeliveryDateDialog] = useState(null);
+    // 품목별 입고 처리 다이얼로그
+    const [receiveOrder, setReceiveOrder] = useState(null);
+    const [receiveSubmitting, setReceiveSubmitting] = useState(false);
 
     // Filter states
     const [searchQuery, setSearchQuery] = useState('');
@@ -323,22 +325,26 @@ const OutsourcingPage = () => {
         }
     };
 
-    const handleCompleteOrder = (orderId) => {
-        const today = new Date().toISOString().split('T')[0];
-        setDeliveryDateDialog({ orderId, date: today });
+    const handleCompleteOrder = (order) => {
+        setReceiveOrder(order);
     };
 
-    const handleCompleteConfirm = async () => {
-        if (!deliveryDateDialog) return;
-        const { orderId, date } = deliveryDateDialog;
+    const handleCompleteConfirm = async ({ actual_delivery_date, items }) => {
+        if (!receiveOrder) return;
+        setReceiveSubmitting(true);
         try {
-            await api.post(`/purchasing/outsourcing/orders/${orderId}/complete`, { actual_delivery_date: date });
-            alert('입고 처리되었습니다.');
-            setDeliveryDateDialog(null);
+            const res = await api.post(`/purchasing/outsourcing/orders/${receiveOrder.id}/complete`, {
+                actual_delivery_date,
+                items,
+            });
+            alert(res.data?.message || '입고 처리되었습니다.');
+            setReceiveOrder(null);
             handleSuccess();
         } catch (error) {
             console.error('Complete failed', error);
             alert('처리 실패: ' + (error.response?.data?.detail || error.message));
+        } finally {
+            setReceiveSubmitting(false);
         }
     };
 
@@ -760,40 +766,14 @@ const OutsourcingPage = () => {
                 stockProduction={selectedSourceStock}
                 readonly={true}
             />
-            {/* 입고납품일 선택 다이얼로그 */}
-            {deliveryDateDialog && (
-                <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center">
-                    <div className="bg-gray-900 border border-gray-700 rounded-2xl p-8 w-full max-w-sm shadow-2xl">
-                        <h3 className="text-lg font-black text-white mb-6">📦 입고납품일 선택</h3>
-                        <div className="space-y-4">
-                            <div>
-                                <label className="text-xs text-gray-400 font-bold block mb-1">실제 입고일</label>
-                                <input
-                                    type="date"
-                                    value={deliveryDateDialog.date}
-                                    onChange={e => setDeliveryDateDialog(p => ({ ...p, date: e.target.value }))}
-                                    className="w-full bg-gray-800 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500"
-                                />
-                            </div>
-                            <p className="text-xs text-gray-500">입고일을 확인 후 등록하면 재고가 자동 반영됩니다.</p>
-                        </div>
-                        <div className="flex gap-3 mt-6 justify-end">
-                            <button
-                                onClick={() => setDeliveryDateDialog(null)}
-                                className="px-4 py-2 rounded-lg text-sm text-gray-400 border border-gray-600 hover:bg-gray-800"
-                            >
-                                취소
-                            </button>
-                            <button
-                                onClick={handleCompleteConfirm}
-                                className="px-5 py-2 rounded-lg text-sm font-bold bg-green-600 hover:bg-green-500 text-white"
-                            >
-                                입고 확인
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            {/* 품목별 부분/전체 입고 처리 모달 */}
+            <OrderReceiveModal
+                order={receiveOrder}
+                orderType="outsourcing"
+                onClose={() => !receiveSubmitting && setReceiveOrder(null)}
+                onSubmit={handleCompleteConfirm}
+                submitting={receiveSubmitting}
+            />
                 </div>
             </Card>
         </div>
@@ -807,6 +787,8 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                 return <Chip label="발주 대기" size="small" color="warning" sx={{ height: 20, fontSize: '0.7rem' }} />;
             case 'ORDERED':
                 return <Chip label="발주 완료" size="small" color="primary" sx={{ height: 20, fontSize: '0.7rem' }} />;
+            case 'PARTIAL':
+                return <Chip label="부분 입고" size="small" color="warning" sx={{ height: 20, fontSize: '0.7rem' }} />;
             case 'QUOTATION':
                 return <Chip label="견적의뢰 중" size="small" sx={{ height: 20, fontSize: '0.7rem', bgcolor: '#e1bee7', color: '#4a148c', fontWeight: 'bold' }} />;
             case 'QUOTATION_COMPLETE':
@@ -873,7 +855,19 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                         : <span className="text-gray-500">-</span>}
                 </td>
                 <td className="px-4 py-4">
-                    {getStatusChip(order.status)}
+                    <div className="flex flex-col items-start gap-1">
+                        {getStatusChip(order.status)}
+                        {order.status === 'PARTIAL' && (() => {
+                            const items = order.items || [];
+                            const totalQty = items.reduce((s, it) => s + Number(it.quantity || 0), 0);
+                            const recQty = items.reduce((s, it) => s + Number(it.received_quantity || 0), 0);
+                            return totalQty > 0 ? (
+                                <span className="text-[10px] font-mono text-amber-300">
+                                    {recQty.toLocaleString()} / {totalQty.toLocaleString()}
+                                </span>
+                            ) : null;
+                        })()}
+                    </div>
                 </td>
                 <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
                     <div className="flex gap-1 justify-center">
@@ -911,9 +905,9 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                                 </IconButton>
                             </Tooltip>
                         )}
-                        {!readonly && order.status !== 'COMPLETED' && order.status !== 'QUOTATION' && order.status !== 'QUOTATION_COMPLETE' && (
-                            <Tooltip title="외주 완료(입고)">
-                                <IconButton size="small" color="success" onClick={() => onComplete(order.id)}>
+                        {!readonly && order.status !== 'COMPLETED' && order.status !== 'QUOTATION' && order.status !== 'QUOTATION_COMPLETE' && order.status !== 'CANCELED' && (
+                            <Tooltip title="외주 입고 처리 (전체/부분)">
+                                <IconButton size="small" color="success" onClick={() => onComplete(order)}>
                                     <CheckCircleIcon fontSize="small" />
                                 </IconButton>
                             </Tooltip>
@@ -975,23 +969,45 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                                     <tr>
                                         <th className="px-3 py-2">공정명/품목</th>
                                         <th className="px-3 py-2">규격</th>
-                                        <th className="px-3 py-2 text-right">수량</th>
+                                        <th className="px-3 py-2 text-right">발주수량</th>
+                                        <th className="px-3 py-2 text-right text-emerald-400">기입고</th>
+                                        <th className="px-3 py-2 text-right text-amber-400">잔여수량</th>
+                                        <th className="px-3 py-2 text-center">입고상태</th>
                                         <th className="px-3 py-2 text-right">단가</th>
                                         <th className="px-3 py-2 text-right">금액</th>
                                         <th className="px-3 py-2">비고</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-800">
-                                    {(order.items || []).map((item) => (
+                                    {(order.items || []).map((item) => {
+                                        const qty = Number(item.quantity || 0);
+                                        const rec = (order.status === 'COMPLETED' || item.status === 'COMPLETED') && !(item.received_quantity > 0)
+                                            ? qty
+                                            : Number(item.received_quantity || 0);
+                                        const rem = Math.max(0, qty - rec);
+                                        const unit = item.product?.unit || 'EA';
+                                        return (
                                         <tr key={item.id} className="hover:bg-gray-800/30 border-b border-gray-800">
                                             <td className="px-3 py-2 font-bold">{item.product?.name}</td>
                                             <td className="px-3 py-2">{item.product?.specification}</td>
-                                            <td className="px-3 py-2 text-right">{item.quantity} {item.product?.unit}</td>
+                                            <td className="px-3 py-2 text-right font-mono">{qty.toLocaleString()} {unit}</td>
+                                            <td className="px-3 py-2 text-right font-mono text-emerald-400">{rec.toLocaleString()} {unit}</td>
+                                            <td className="px-3 py-2 text-right font-mono font-bold text-amber-400">{rem.toLocaleString()} {unit}</td>
+                                            <td className="px-3 py-2 text-center">
+                                                {qty > 0 && rec >= qty ? (
+                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">입고완료</span>
+                                                ) : rec > 0 ? (
+                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">부분입고</span>
+                                                ) : (
+                                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-gray-800 text-gray-400 border border-gray-700">미입고</span>
+                                                )}
+                                            </td>
                                             <td className="px-3 py-2 text-right">{(item.unit_price || 0).toLocaleString()}</td>
-                                            <td className="px-3 py-2 text-right font-bold text-blue-900">{((item.quantity || 0) * (item.unit_price || 0)).toLocaleString()}</td>
+                                            <td className="px-3 py-2 text-right font-bold text-blue-400">{(qty * (item.unit_price || 0)).toLocaleString()}</td>
                                             <td className="px-3 py-2 truncate max-w-[200px]" title={item.note}>{item.note}</td>
                                         </tr>
-                                    ))}
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>

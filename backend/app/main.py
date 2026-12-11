@@ -114,7 +114,7 @@ async def debug_migrate_enum():
         async with engine.connect() as conn:
             conn_raw = await conn.get_raw_connection()
             asyncpg_conn = conn_raw.driver_connection
-            for val in ['QUOTATION', 'QUOTATION_COMPLETE']:
+            for val in ['PARTIAL', 'QUOTATION', 'QUOTATION_COMPLETE']:
                 try:
                     await asyncpg_conn.execute(f"ALTER TYPE outsourcingstatus ADD VALUE '{val}';")
                     results.append(f"Successfully added {val}")
@@ -316,7 +316,7 @@ async def startup_event():
                     async with engine.connect() as raw_conn:
                         conn_raw = await raw_conn.get_raw_connection()
                         asyncpg_conn = conn_raw.driver_connection
-                        for val in ['QUOTATION', 'QUOTATION_COMPLETE']:
+                        for val in ['PARTIAL', 'QUOTATION', 'QUOTATION_COMPLETE']:
                             try:
                                 await asyncpg_conn.execute(f"ALTER TYPE outsourcingstatus ADD VALUE '{val}';")
                                 print(f"[AUTO-MIGRATION] Added ENUM value '{val}' to outsourcingstatus.")
@@ -419,6 +419,10 @@ async def startup_event():
                     if "total_weight" not in ooi_cols_list:
                         await db.execute(text("ALTER TABLE outsourcing_order_items ADD COLUMN total_weight FLOAT"))
                         print("Startup: Added total_weight to outsourcing_order_items (SQLite)")
+                    if "received_quantity" not in ooi_cols_list:
+                        await db.execute(text("ALTER TABLE outsourcing_order_items ADD COLUMN received_quantity INTEGER DEFAULT 0"))
+                        await db.execute(text("UPDATE outsourcing_order_items SET received_quantity = quantity WHERE status = 'COMPLETED' AND (received_quantity IS NULL OR received_quantity = 0)"))
+                        print("Startup: Added received_quantity to outsourcing_order_items (SQLite)")
 
                     # ── estimates 수출견적 컬럼 (SQLite) ──
                     est_cols = await db.execute(text("PRAGMA table_info('estimates')"))
@@ -536,6 +540,11 @@ async def startup_event():
                     if not r.scalar():
                         await db.execute(text("ALTER TABLE outsourcing_order_items ADD COLUMN total_weight DOUBLE PRECISION"))
                         print("Startup: Added total_weight to outsourcing_order_items (Postgres)")
+                    r = await db.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='outsourcing_order_items' AND column_name='received_quantity'"))
+                    if not r.scalar():
+                        await db.execute(text("ALTER TABLE outsourcing_order_items ADD COLUMN received_quantity INTEGER DEFAULT 0"))
+                        await db.execute(text("UPDATE outsourcing_order_items SET received_quantity = quantity WHERE status = 'COMPLETED' AND (received_quantity IS NULL OR received_quantity = 0)"))
+                        print("Startup: Added received_quantity to outsourcing_order_items (Postgres)")
 
                     # ── estimates 수출견적 컬럼 (Postgres) ──
                     for col, col_def in [

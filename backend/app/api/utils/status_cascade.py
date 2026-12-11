@@ -229,7 +229,10 @@ async def on_production_item_completed(
                     os_item_update_stmt = (
                         update(OutsourcingOrderItem)
                         .where(OutsourcingOrderItem.outsourcing_order_id == os_order.id)
-                        .values(status=OutsourcingStatus.COMPLETED)
+                        .values(
+                            status=OutsourcingStatus.COMPLETED,
+                            received_quantity=OutsourcingOrderItem.quantity,
+                        )
                     )
                     await db.execute(os_item_update_stmt)
 
@@ -290,6 +293,7 @@ async def on_production_item_completed(
                     outsourcing_order_id=new_os.id,
                     product_id=item.product_id,
                     quantity=item.quantity,
+                    received_quantity=item.quantity,
                     production_plan_item_id=item.id,
                     status=OutsourcingStatus.COMPLETED
                 )

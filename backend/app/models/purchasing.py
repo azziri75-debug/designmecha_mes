@@ -15,6 +15,7 @@ class PurchaseStatus(str, enum.Enum):
 class OutsourcingStatus(str, enum.Enum):
     PENDING             = "PENDING"              # 발주 대기
     ORDERED             = "ORDERED"              # 발주 완료
+    PARTIAL             = "PARTIAL"              # 부분 입고
     COMPLETED           = "COMPLETED"            # 작업 완료 (입고)
     CANCELED            = "CANCELED"             # 취소됨
     QUOTATION           = "QUOTATION"            # 견적의뢰 중
@@ -99,6 +100,7 @@ class PurchaseOrderItem(Base):
     purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=False)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
     quantity = Column(Integer, default=0)
+    received_quantity = Column(Integer, default=0) # 입고 수량
     unit_price = Column(Float, default=0.0)
     currency = Column(String(3), default='KRW') # 통화 (KRW/USD)
     received_quantity = Column(Integer, default=0) # 입고 수량
@@ -176,6 +178,7 @@ class OutsourcingOrderItem(Base):
     # Redundant if linked to plan item, but good for manual orders.
     
     quantity = Column(Integer, default=0)
+    received_quantity = Column(Integer, default=0) # 입고 수량
     unit_price = Column(Float, default=0.0)
     note = Column(String, nullable=True)
     status = Column(SqlEnum(OutsourcingStatus), default=OutsourcingStatus.PENDING)
