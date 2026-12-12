@@ -339,6 +339,7 @@ async def read_production_plans(
     limit: int = 5000,
     worker_id: Optional[int] = None,
     status: Optional[str] = None,
+    status_group: Optional[str] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     partner_id: Optional[int] = None,
@@ -362,10 +363,26 @@ async def read_production_plans(
     
     if status:
         stmt = stmt.where(ProductionPlan.status == status)
+    elif status_group == "IN_PROGRESS":
+        stmt = stmt.where(
+            cast(ProductionPlan.status, String).notin_([
+                ProductionStatus.COMPLETED.value,
+                ProductionStatus.CANCELED.value,
+            ])
+        )
+    elif status_group == "COMPLETED":
+        stmt = stmt.where(cast(ProductionPlan.status, String) == ProductionStatus.COMPLETED.value)
+
+    is_completed_filter = (status == ProductionStatus.COMPLETED.value) or (status_group == "COMPLETED")
+    date_col = (
+        func.coalesce(ProductionPlan.actual_completion_date, ProductionPlan.plan_date)
+        if is_completed_filter
+        else ProductionPlan.plan_date
+    )
     if start_date:
-        stmt = stmt.where(ProductionPlan.plan_date >= start_date)
+        stmt = stmt.where(date_col >= start_date)
     if end_date:
-        stmt = stmt.where(ProductionPlan.plan_date <= end_date)
+        stmt = stmt.where(date_col <= end_date)
     if partner_id:
         stmt = stmt.where(or_(
             SalesOrder.partner_id == partner_id,
@@ -402,45 +419,25 @@ async def read_production_plans(
         stmt
         .options(
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
-                selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                selectinload(Product.bom_items).selectinload(BOM.child_product).options(
-                    noload(Product.standard_processes),
-                    noload(Product.bom_items),
-                    noload(Product.price_history)
-                )
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history)
             ),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.equipment),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.worker),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
+            selectinload(ProductionPlan.items).options(noload(ProductionPlanItem.plan)),
             selectinload(ProductionPlan.order).options(
-                selectinload(SalesOrder.partner),
-                selectinload(SalesOrder.items).selectinload(SalesOrderItem.product).options(
-                    noload(Product.standard_processes),
-                    noload(Product.bom_items),
-                    noload(Product.price_history)
-                )
+                selectinload(SalesOrder.partner)
             ),
             selectinload(ProductionPlan.stock_production).options(
                 selectinload(StockProduction.product),
-                selectinload(StockProduction.partner),
-                selectinload(StockProduction.order).selectinload(StockProductionOrder.partner)
+                selectinload(StockProduction.partner)
             ),
             selectinload(ProductionPlan.stock_production_order).options(
                 selectinload(StockProductionOrder.partner)
             ),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.plan).options(
-                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                selectinload(ProductionPlan.stock_production).options(
-                    selectinload(StockProduction.product),
-                    selectinload(StockProduction.partner),
-                    selectinload(StockProduction.order).selectinload(StockProductionOrder.partner)
-                ),
-                selectinload(ProductionPlan.stock_production_order).options(
-                    selectinload(StockProductionOrder.partner)
-                )
-            ),
-
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.work_log_items).options(
                 selectinload(WorkLogItem.work_log).selectinload(WorkLog.worker),
                 selectinload(WorkLogItem.worker)

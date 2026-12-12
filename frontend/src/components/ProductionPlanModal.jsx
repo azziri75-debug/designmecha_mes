@@ -197,12 +197,28 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                 });
                 setStockUseQtys(initialStockUse);
                 
-                // Fetch stocks for the existing products
-                const productIds = [...new Set(plan.items.map(i => i.product_id))];
-                api.get('/inventory/stocks', { params: { product_ids: productIds.join(',') } })
-                    .then(res => {
-                        buildStockMaps(res.data, initialStockUse, Boolean(plan?.order_id || plan?.order));
-                    }).catch(() => { });
+                // Fetch stocks & fresh product details (standard_processes) for the existing products
+                const productIds = [...new Set(plan.items.map(i => i.product_id).filter(Boolean))];
+                if (productIds.length > 0) {
+                    api.get('/inventory/stocks', { params: { product_ids: productIds.join(',') } })
+                        .then(res => {
+                            buildStockMaps(res.data, initialStockUse, Boolean(plan?.order_id || plan?.order));
+                        }).catch(() => { });
+
+                    Promise.all(productIds.map(async (pid) => {
+                        try {
+                            const res = await api.get(`/product/products/${pid}`);
+                            return [pid, res.data];
+                        } catch {
+                            return null;
+                        }
+                    })).then(entries => {
+                        const productMap = Object.fromEntries(entries.filter(Boolean));
+                        if (Object.keys(productMap).length > 0) {
+                            setItems(prev => prev.map(it => productMap[it.product_id] ? { ...it, product: productMap[it.product_id] } : it));
+                        }
+                    });
+                }
             } else if (order || stockProduction) {
                 // Create Mode
                 setPlanDate(new Date().toISOString().split('T')[0]);

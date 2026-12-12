@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Select from 'react-select';
 import { Box, Typography, Button, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip, Tabs, Tab, IconButton, Collapse, CircularProgress } from '@mui/material';
 import { KeyboardArrowDown, KeyboardArrowUp, Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, CheckCircle as CheckIcon, Print as PrintIcon, Description as DescIcon } from '@mui/icons-material';
@@ -14,6 +14,13 @@ import StockProductionModal from '../components/StockProductionModal';
 import ResizableTable from '../components/ResizableTable';
 import { formatCurrency } from '../utils/currency';
 import { getProductNameStr } from '../lib/productionUtils';
+
+const getThreeMonthsAgoStr = () => {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 3);
+    const offset = d.getTimezoneOffset() * 60000;
+    return new Date(d.getTime() - offset).toISOString().split('T')[0];
+};
 
 const Card = ({ children, className }) => (
     <div className={cn("bg-gray-800 rounded-xl border border-gray-700", className)}>
@@ -50,14 +57,17 @@ const PLAN_COLS = [
 ];
 
 const ProductionPage = () => {
+    const defaultCompletedStartDate = useMemo(() => getThreeMonthsAgoStr(), []);
     const [tabIndex, setTabIndex] = useState(0);
     const [orders, setOrders] = useState([]);
     const [stockProductions, setStockProductions] = useState([]);
-    const [plans, setPlans] = useState([]);
+    const [inProgressPlanList, setInProgressPlanList] = useState([]);
+    const [completedPlanList, setCompletedPlanList] = useState([]);
     const [allPlannedIds, setAllPlannedIds] = useState(null);
     const [loadingOrders, setLoadingOrders] = useState(true);
     const [loadingStocks, setLoadingStocks] = useState(true);
-    const [loadingPlans, setLoadingPlans] = useState(true);
+    const [loadingInProgress, setLoadingInProgress] = useState(false);
+    const [loadingCompleted, setLoadingCompleted] = useState(false);
 
     // Modal State
     const [modalOpen, setModalOpen] = useState(false);
@@ -70,10 +80,14 @@ const ProductionPage = () => {
     const [filterPartner, setFilterPartner] = useState('all');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
+    const [completedStartDate, setCompletedStartDate] = useState(defaultCompletedStartDate);
+    const [completedEndDate, setCompletedEndDate] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
     const [selectedMajorGroupId, setSelectedMajorGroupId] = useState('');
     const [groups, setGroups] = useState([]);
     const [defects, setDefects] = useState([]);
+    const defectsLoadedRef = useRef(false);
 
     // Defect Modal
     const [defectModalOpen, setDefectModalOpen] = useState(false);
@@ -95,11 +109,25 @@ const ProductionPage = () => {
     const [viewStockOpen, setViewStockOpen] = useState(false);
     const [itemToView, setItemToView] = useState(null);
 
-    const fetchOrders = async () => {
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearchQuery(searchQuery);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
+
+    const fetchOrders = useCallback(async () => {
+        if (filterPartner === 'internal') {
+            setOrders([]);
+            setLoadingOrders(false);
+            return;
+        }
         setLoadingOrders(true);
         try {
-            const params = {};
+            const params = { unplanned_only: true };
             if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
+            if (filterPartner !== 'all') params.partner_id = filterPartner;
+            if (debouncedSearchQuery) params.product_name = debouncedSearchQuery;
             const response = await api.get('/sales/orders/', { params });
             setOrders(response.data);
         } catch (error) {
@@ -107,31 +135,47 @@ const ProductionPage = () => {
         } finally {
             setLoadingOrders(false);
         }
-    };
+    }, [selectedMajorGroupId, filterPartner, debouncedSearchQuery]);
 
-    const fetchPlans = async () => {
-        setLoadingPlans(true);
-        try {
-            const params = {};
-            if (startDate) params.start_date = startDate;
-            if (endDate) params.end_date = endDate;
-            if (filterPartner !== 'all' && filterPartner !== 'internal') {
-                params.partner_id = filterPartner;
-            }
-            if (searchQuery) params.product_name = searchQuery;
-            if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
-
-            const response = await api.get('/production/plans/', { params });
-            setPlans(response.data);
-            fetchAllPlannedIds();
-        } catch (error) {
-            console.error("Failed to fetch plans", error);
-        } finally {
-            setLoadingPlans(false);
+    const buildPlanParams = useCallback((statusGroup, sDate, eDate) => {
+        const params = { status_group: statusGroup };
+        if (sDate) params.start_date = sDate;
+        if (eDate) params.end_date = eDate;
+        if (filterPartner !== 'all' && filterPartner !== 'internal') {
+            params.partner_id = filterPartner;
         }
-    };
+        if (debouncedSearchQuery) params.product_name = debouncedSearchQuery;
+        if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
+        return params;
+    }, [filterPartner, debouncedSearchQuery, selectedMajorGroupId]);
 
-    const fetchAllPlannedIds = async () => {
+    const fetchInProgressPlans = useCallback(async () => {
+        setLoadingInProgress(true);
+        try {
+            const params = buildPlanParams('IN_PROGRESS', startDate, endDate);
+            const response = await api.get('/production/plans/', { params });
+            setInProgressPlanList(response.data);
+        } catch (error) {
+            console.error("Failed to fetch in-progress plans", error);
+        } finally {
+            setLoadingInProgress(false);
+        }
+    }, [buildPlanParams, startDate, endDate]);
+
+    const fetchCompletedPlans = useCallback(async () => {
+        setLoadingCompleted(true);
+        try {
+            const params = buildPlanParams('COMPLETED', completedStartDate, completedEndDate);
+            const response = await api.get('/production/plans/', { params });
+            setCompletedPlanList(response.data);
+        } catch (error) {
+            console.error("Failed to fetch completed plans", error);
+        } finally {
+            setLoadingCompleted(false);
+        }
+    }, [buildPlanParams, completedStartDate, completedEndDate]);
+
+    const fetchAllPlannedIds = useCallback(async () => {
         try {
             const response = await api.get('/production/plans/planned-ids');
             setAllPlannedIds({
@@ -143,17 +187,19 @@ const ProductionPage = () => {
             // [수정] 실패 시 null 유지 대신 빈 객체로 fallback → 무한 스피너 방지
             setAllPlannedIds({ orders: [], stocks: [] });
         }
-    };
+    }, []);
 
-
-
-
-
-    const fetchStockProductions = async () => {
+    const fetchStockProductions = useCallback(async () => {
+        if (filterPartner !== 'all' && filterPartner !== 'internal') {
+            setStockProductions([]);
+            setLoadingStocks(false);
+            return;
+        }
         setLoadingStocks(true);
         try {
             const params = { status: 'PENDING' };
             if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
+            if (debouncedSearchQuery) params.product_name = debouncedSearchQuery;
             const response = await api.get('/inventory/production-orders', { params });
             setStockProductions(response.data);
         } catch (error) {
@@ -161,17 +207,19 @@ const ProductionPage = () => {
         } finally {
             setLoadingStocks(false);
         }
-    };
+    }, [selectedMajorGroupId, filterPartner, debouncedSearchQuery]);
 
-
-    const fetchDefects = async () => {
+    const fetchDefects = useCallback(async (force = false) => {
+        if (!force && defectsLoadedRef.current) return;
+        defectsLoadedRef.current = true;
         try {
             const response = await api.get('/quality/defects/');
             setDefects(response.data);
         } catch (error) {
+            defectsLoadedRef.current = false;
             console.error("Failed to fetch defects", error);
         }
-    };
+    }, []);
 
     const fetchGroups = async () => {
         try {
@@ -191,26 +239,49 @@ const ProductionPage = () => {
         }
     };
 
+    const refreshCurrentTab = useCallback((targetTab = tabIndex) => {
+        if (targetTab === 0) {
+            fetchOrders();
+            fetchStockProductions();
+            fetchAllPlannedIds();
+        } else if (targetTab === 1) {
+            fetchInProgressPlans();
+            fetchDefects(true);
+        } else if (targetTab === 2) {
+            fetchCompletedPlans();
+            fetchDefects(true);
+        }
+    }, [tabIndex, fetchOrders, fetchStockProductions, fetchAllPlannedIds, fetchInProgressPlans, fetchCompletedPlans, fetchDefects]);
+
     useEffect(() => {
         fetchPartners();
-        fetchDefects();
         fetchGroups();
     }, []);
 
     useEffect(() => {
-        fetchPlans();
-        fetchOrders();
-        fetchStockProductions();
-    }, [startDate, endDate, filterPartner, searchQuery, selectedMajorGroupId]);
-
-    // SSE: 작업일지 등록 또는 생산계획 변경 시 생산현황 자동 갱신
-    useSSE((eventType) => {
-        if (eventType === 'production_updated') {
-            fetchPlans();
+        if (tabIndex === 0) {
             fetchOrders();
             fetchStockProductions();
+            fetchAllPlannedIds();
+        } else if (tabIndex === 1) {
+            fetchInProgressPlans();
+            fetchDefects();
+        } else if (tabIndex === 2) {
+            fetchCompletedPlans();
+            fetchDefects();
+        }
+    }, [tabIndex, fetchOrders, fetchStockProductions, fetchAllPlannedIds, fetchInProgressPlans, fetchCompletedPlans, fetchDefects]);
+
+    // SSE: 작업일지 등록 또는 생산계획 변경 시 현재 활성 탭 자동 갱신
+    useSSE((eventType) => {
+        if (eventType === 'production_updated') {
+            refreshCurrentTab();
         }
     });
+
+    const findPlanById = (planId) => (
+        inProgressPlanList.find(p => p.id === planId) || completedPlanList.find(p => p.id === planId)
+    );
 
     const handleCreateClick = (order, stockProd = null) => {
         setSelectedOrder(order);
@@ -227,7 +298,7 @@ const ProductionPage = () => {
     };
 
     const handleDeletePlan = async (planId) => {
-        const plan = plans.find(p => p.id === planId);
+        const plan = findPlanById(planId);
         if (plan && plan.status === 'COMPLETED') {
             if (!window.confirm("생산 완료된 내역입니다. 삭제 시 완제품 재고가 차감되고 연계 발주가 '대기'로 복원됩니다. 계속하시겠습니까?")) return;
         } else {
@@ -243,9 +314,7 @@ const ProductionPage = () => {
         try {
             await api.delete(`/production/plans/${planId}?delete_related_orders=${deleteRelated}`);
             alert("삭제되었습니다.");
-            fetchPlans();
-            fetchOrders();
-            fetchAllPlannedIds();
+            refreshCurrentTab();
         } catch (error) {
             console.error("Delete failed", error);
             alert("삭제 실패: " + (error.response?.data?.detail || error.message));
@@ -257,7 +326,7 @@ const ProductionPage = () => {
         try {
             await api.patch(`/production/plans/${planId}/status?status=CONFIRMED`);
             alert("계획이 확정되었습니다. 자재구매관리에서 MRP 리스트를 확인해 주세요.");
-            fetchPlans();
+            refreshCurrentTab(1);
         } catch (error) {
             console.error("Confirm failed", error);
             alert("확정 처리 실패");
@@ -265,7 +334,7 @@ const ProductionPage = () => {
     };
 
     const handleCompletePlan = async (planId) => {
-        const plan = plans.find(p => p.id === planId);
+        const plan = findPlanById(planId);
         if (!plan) return;
 
         let hasIncompleteDependencies = false;
@@ -300,7 +369,7 @@ const ProductionPage = () => {
         try {
             await api.patch(`/production/plans/${planId}/status?status=COMPLETED`);
             alert("완료 처리되었습니다.");
-            fetchPlans();
+            refreshCurrentTab();
         } catch (error) {
             console.error("Complete failed", error);
             alert("완료 처리 실패");
@@ -317,7 +386,7 @@ const ProductionPage = () => {
             setViewingFiles(newFiles);
             if (newFiles.length === 0) setShowFileModal(false);
             alert("첨부파일이 삭제되었습니다.");
-            fetchPlans();
+            refreshCurrentTab();
         } catch (e) {
             console.error("Delete attachment failed", e);
             alert("첨부파일 삭제 실패");
@@ -331,18 +400,18 @@ const ProductionPage = () => {
     };
 
     const handleSuccess = () => {
-        fetchOrders();
-        fetchStockProductions();
-        fetchPlans();
-        fetchAllPlannedIds();
-        if (tabIndex === 0) setTabIndex(1);
+        if (tabIndex === 0) {
+            setTabIndex(1);
+        } else {
+            refreshCurrentTab();
+        }
     };
 
     const handleTabChange = (event, newValue) => {
         setTabIndex(newValue);
     };
 
-    const filterData = (p) => {
+    const filterData = (p, sDate, eDate, useCompletionDate = false) => {
         if (filterPartner !== 'all') {
             if (filterPartner === 'internal') {
                 if (p.order_id) return false;
@@ -353,8 +422,9 @@ const ProductionPage = () => {
                 if (orderPartnerId !== parseInt(filterPartner) && stockPartnerId !== parseInt(filterPartner)) return false;
             }
         }
-        if (startDate && p.plan_date < startDate) return false;
-        if (endDate && p.plan_date > endDate) return false;
+        const compareDate = useCompletionDate ? (p.actual_completion_date || p.plan_date) : p.plan_date;
+        if (sDate && compareDate && compareDate < sDate) return false;
+        if (eDate && compareDate && compareDate > eDate) return false;
         if (searchQuery) {
             const q = searchQuery.toLowerCase();
             const orderNo = (p.order?.order_no || '').toLowerCase();
@@ -389,13 +459,28 @@ const ProductionPage = () => {
         return (b.id || 0) - (a.id || 0);
     };
 
-    const inProgressPlans = plans
-        .filter(p => p.status !== 'COMPLETED' && p.status !== 'CANCELED' && filterData(p))
-        .sort(sortByOrderNoDesc);
+    const inProgressPlans = useMemo(() => (
+        inProgressPlanList
+            .filter(p => p.status !== 'COMPLETED' && p.status !== 'CANCELED' && filterData(p, startDate, endDate, false))
+            .sort(sortByOrderNoDesc)
+    ), [inProgressPlanList, filterPartner, startDate, endDate, searchQuery]);
 
-    const completedPlans = plans
-        .filter(p => p.status === 'COMPLETED' && filterData(p))
-        .sort(sortByOrderNoDesc);
+    const completedPlans = useMemo(() => (
+        completedPlanList
+            .filter(p => p.status === 'COMPLETED' && filterData(p, completedStartDate, completedEndDate, true))
+            .sort(sortByOrderNoDesc)
+    ), [completedPlanList, filterPartner, completedStartDate, completedEndDate, searchQuery]);
+
+    const activeStartDate = tabIndex === 2 ? completedStartDate : startDate;
+    const activeEndDate = tabIndex === 2 ? completedEndDate : endDate;
+    const handleStartDateChange = (val) => {
+        if (tabIndex === 2) setCompletedStartDate(val);
+        else setStartDate(val);
+    };
+    const handleEndDateChange = (val) => {
+        if (tabIndex === 2) setCompletedEndDate(val);
+        else setEndDate(val);
+    };
 
     return (
         <div className="space-y-6">
@@ -426,11 +511,11 @@ const ProductionPage = () => {
             <Card className="p-4 flex flex-wrap gap-4 items-end mb-4 print-safe-area">
                 <div className="space-y-1">
                     <label className="text-xs text-gray-400">시작일</label>
-                    <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm h-[38px]" />
+                    <input type="date" value={activeStartDate} onChange={(e) => handleStartDateChange(e.target.value)} className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm h-[38px]" />
                 </div>
                 <div className="space-y-1">
                     <label className="text-xs text-gray-400">종료일</label>
-                    <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm h-[38px]" />
+                    <input type="date" value={activeEndDate} onChange={(e) => handleEndDateChange(e.target.value)} className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm h-[38px]" />
                 </div>
                 
                 <div className="flex-1 min-w-[150px] space-y-1">
@@ -483,11 +568,26 @@ const ProductionPage = () => {
                 </div>
 
                 <button
-                    onClick={() => { setStartDate(''); setEndDate(''); setFilterPartner('all'); setSearchQuery(''); setSelectedMajorGroupId(''); }}
+                    onClick={() => {
+                        setFilterPartner('all');
+                        setSearchQuery('');
+                        setDebouncedSearchQuery('');
+                        setSelectedMajorGroupId('');
+                        if (tabIndex === 2) {
+                            setCompletedStartDate('');
+                            setCompletedEndDate('');
+                        } else {
+                            setStartDate('');
+                            setEndDate('');
+                        }
+                    }}
                     className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded text-sm h-[38px] transition-colors font-medium border border-gray-600"
                 >
                     초기화
                 </button>
+                {tabIndex === 2 && completedStartDate === defaultCompletedStartDate && !completedEndDate && (
+                    <span className="text-xs text-gray-400 self-center">최근 3개월 기본 조회 · 전체 기간은 초기화</span>
+                )}
             </Card>
 
             <Card className="p-0 overflow-hidden min-h-[500px]">
@@ -507,7 +607,7 @@ const ProductionPage = () => {
                         <ProductionPlansTable
                             plans={inProgressPlans}
                             defects={defects}
-                            loading={loadingPlans}
+                            loading={loadingInProgress}
                             onEdit={handleEditClick}
                             onDelete={handleDeletePlan}
                             onComplete={handleCompletePlan}
@@ -529,14 +629,14 @@ const ProductionPage = () => {
                                 setSelectedDefects(d);
                                 setDefectModalOpen(true);
                             }}
-                            onRefresh={fetchPlans}
+                            onRefresh={fetchInProgressPlans}
                         />
                     )}
                     {tabIndex === 2 && (
                         <ProductionPlansTable
                             plans={completedPlans}
                             defects={defects}
-                            loading={loadingPlans}
+                            loading={loadingCompleted}
                             onEdit={handleEditClick}
                             onDelete={handleDeletePlan}
                             onPrint={handlePrintClick}
@@ -556,7 +656,7 @@ const ProductionPage = () => {
                                 setSelectedDefects(d);
                                 setDefectModalOpen(true);
                             }}
-                            onRefresh={fetchPlans}
+                            onRefresh={fetchCompletedPlans}
                             readonly={true}
                         />
                     )}
@@ -564,7 +664,7 @@ const ProductionPage = () => {
             </Card>
 
             <ProductionPlanModal isOpen={modalOpen} onClose={() => setModalOpen(false)} onSuccess={handleSuccess} order={selectedOrder} stockProduction={selectedStockProduction} plan={selectedPlan} />
-            <ProductionSheetModal isOpen={sheetModalOpen} onClose={() => setSheetModalOpen(false)} plan={sheetPlan} sheetType={sheetType} onSave={fetchPlans} />
+            <ProductionSheetModal isOpen={sheetModalOpen} onClose={() => setSheetModalOpen(false)} plan={sheetPlan} sheetType={sheetType} onSave={() => refreshCurrentTab()} />
             <FileViewerModal isOpen={showFileModal} onClose={() => setShowFileModal(false)} files={viewingFiles} title={viewingFileTitle} onDeleteFile={onDeleteFile} />
             <DefectInfoModal isOpen={defectModalOpen} onClose={() => setDefectModalOpen(false)} defects={selectedDefects} />
         </div>
@@ -803,13 +903,15 @@ const ProductionPlansTable = ({ plans, defects, loading, onEdit, onDelete, onCom
 
     const [managedCols, setManagedCols] = useState(PLAN_COLS);
 
-    const sortedPlans = [...plans].sort((a, b) => {
-        const noA = a.order?.order_no || a.stock_production_order?.order_no || a.stock_production?.order?.order_no || a.stock_production?.production_no || a.stock_production?.batch_no || '';
-        const noB = b.order?.order_no || b.stock_production_order?.order_no || b.stock_production?.order?.order_no || b.stock_production?.production_no || b.stock_production?.batch_no || '';
-        const cmp = noB.localeCompare(noA, undefined, { numeric: true, sensitivity: 'base' });
-        if (cmp !== 0) return cmp;
-        return (b.id || 0) - (a.id || 0);
-    });
+    const defectsByPlanMap = useMemo(() => {
+        const map = new Map();
+        (defects || []).forEach(d => {
+            if (!d.plan_id) return;
+            if (!map.has(d.plan_id)) map.set(d.plan_id, []);
+            map.get(d.plan_id).push(d);
+        });
+        return map;
+    }, [defects]);
 
     return (
         <ResizableTable columns={managedCols} className="w-full text-left text-sm" theadClassName="bg-gray-800/80 text-gray-400 font-semibold text-xs uppercase tracking-wider border-b border-gray-700" thClassName="px-4 py-3" onResizeEnd={({ leftKey, newLeft, rightKey, newRight }) => {
@@ -817,11 +919,11 @@ const ProductionPlansTable = ({ plans, defects, loading, onEdit, onDelete, onCom
         }}>
             {loading ? (
                 <tr><td colSpan={PLAN_COLS.length} className="px-4 py-12 text-center text-gray-400 animate-pulse">데이터 로딩 중...</td></tr>
-            ) : sortedPlans.length === 0 ? (
+            ) : plans.length === 0 ? (
                 <tr><td colSpan={PLAN_COLS.length} className="px-4 py-12 text-center text-gray-500">데이터가 없습니다.</td></tr>
             ) : (
-                sortedPlans.map(plan => (
-                    <Row key={plan.id} plan={plan} defects={defects?.filter(d => d.plan_id === plan.id)} onEdit={onEdit} onDelete={onDelete} onComplete={onComplete} onConfirm={onConfirm} onPrint={onPrint} onOpenFiles={onOpenFiles} onOpenProcessFiles={onOpenProcessFiles} onShowDefects={onShowDefects} onRefresh={onRefresh} readonly={readonly} />
+                plans.map(plan => (
+                    <Row key={plan.id} plan={plan} defects={defectsByPlanMap.get(plan.id) || []} onEdit={onEdit} onDelete={onDelete} onComplete={onComplete} onConfirm={onConfirm} onPrint={onPrint} onOpenFiles={onOpenFiles} onOpenProcessFiles={onOpenProcessFiles} onShowDefects={onShowDefects} onRefresh={onRefresh} readonly={readonly} />
                 ))
             )}
         </ResizableTable>

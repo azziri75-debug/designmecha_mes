@@ -267,7 +267,7 @@ async def _auto_heal_pending_plan_items(db: AsyncSession):
     from app.models.sales import OrderStatus
     healed = False
 
-    # 1) 이미 납품완료(DELIVERY_COMPLETED/DELIVERED)된 수주의 생산계획 및 하위 공정은 모두 COMPLETED로 복원
+    # 1) 이미 납품완료(DELIVERY_COMPLETED/DELIVERED)된 수주 중 계획 또는 하위 공정이 미완료로 남은 건만 조회/복원
     delivered_plans_stmt = (
         select(ProductionPlan)
         .join(SalesOrder, ProductionPlan.order_id == SalesOrder.id)
@@ -280,6 +280,14 @@ async def _auto_heal_pending_plan_items(db: AsyncSession):
                 "DELIVERY_COMPLETED",
                 "DELIVERED",
             ]),
+            or_(
+                cast(ProductionPlan.status, String) != ProductionStatus.COMPLETED.value,
+                ProductionPlan.id.in_(
+                    select(ProductionPlanItem.plan_id).where(
+                        cast(ProductionPlanItem.status, String) != ProductionStatus.COMPLETED.value
+                    )
+                ),
+            ),
         )
     )
     delivered_plans = (await db.execute(delivered_plans_stmt)).scalars().all()
@@ -301,28 +309,27 @@ async def _auto_heal_pending_plan_items(db: AsyncSession):
                 db.add(it)
                 healed = True
 
-    # 2) 수주가 CONFIRMED/PENDING으로 복원되었고 하위 공정이 미완료인데 계획 헤더만 COMPLETED인 건 보정
+    # 2) 수주가 CONFIRMED/PENDING으로 복원되었고 하위 공정이 미완료인데 계획 헤더만 COMPLETED인 건만 조회/보정
     mismatch_plans_stmt = (
         select(ProductionPlan)
+        .join(SalesOrder, ProductionPlan.order_id == SalesOrder.id)
         .options(selectinload(ProductionPlan.items), selectinload(ProductionPlan.order))
-        .where(cast(ProductionPlan.status, String) == ProductionStatus.COMPLETED.value)
+        .where(
+            cast(ProductionPlan.status, String) == ProductionStatus.COMPLETED.value,
+            cast(SalesOrder.status, String).in_(["PENDING", "CONFIRMED"]),
+            ProductionPlan.id.in_(
+                select(ProductionPlanItem.plan_id).where(
+                    cast(ProductionPlanItem.status, String) != ProductionStatus.COMPLETED.value
+                )
+            ),
+        )
     )
     completed_plans = (await db.execute(mismatch_plans_stmt)).scalars().all()
     for c_plan in completed_plans:
-        has_incomplete_item = any(
-            it.status != ProductionStatus.COMPLETED and getattr(it.status, 'value', str(it.status)) != "COMPLETED"
-            for it in (c_plan.items or [])
-        )
-        order_reverted = (
-            c_plan.order is not None
-            and getattr(c_plan.order.status, 'value', str(c_plan.order.status)) in ("PENDING", "CONFIRMED")
-            and has_incomplete_item
-        )
-        if order_reverted:
-            c_plan.status = ProductionStatus.IN_PROGRESS
-            c_plan.actual_completion_date = None
-            db.add(c_plan)
-            healed = True
+        c_plan.status = ProductionStatus.IN_PROGRESS
+        c_plan.actual_completion_date = None
+        db.add(c_plan)
+        healed = True
 
     if healed:
         await db.flush()

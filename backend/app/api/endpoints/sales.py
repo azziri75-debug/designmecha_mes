@@ -563,21 +563,45 @@ async def read_orders(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     product_name: Optional[str] = None,
+    unplanned_only: bool = False,
     db: AsyncSession = Depends(deps.get_db)
 ):
     """
     Retrieve sales orders with advanced filtering.
     """
-    query = select(SalesOrder).options(
-        selectinload(SalesOrder.items).selectinload(SalesOrderItem.product).selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-        selectinload(SalesOrder.items).selectinload(SalesOrderItem.product).selectinload(Product.bom_items).selectinload(BOM.child_product).options(
-            noload(Product.standard_processes),
-            noload(Product.bom_items),
-            noload(Product.price_history)
-        ),
-        selectinload(SalesOrder.partner),
-        selectinload(SalesOrder.delivery_histories).selectinload(DeliveryHistory.items)
-    )
+    if unplanned_only:
+        query = select(SalesOrder).options(
+            selectinload(SalesOrder.items).selectinload(SalesOrderItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+            selectinload(SalesOrder.partner),
+            noload(SalesOrder.delivery_histories),
+        ).where(
+            SalesOrder.status.in_([
+                OrderStatus.PENDING,
+                OrderStatus.CONFIRMED,
+                OrderStatus.PARTIALLY_DELIVERED,
+            ]),
+            ~SalesOrder.id.in_(
+                select(ProductionPlan.order_id).where(
+                    ProductionPlan.order_id.is_not(None),
+                    ProductionPlan.status != ProductionStatus.CANCELED,
+                )
+            ),
+        )
+    else:
+        query = select(SalesOrder).options(
+            selectinload(SalesOrder.items).selectinload(SalesOrderItem.product).selectinload(Product.standard_processes).selectinload(ProductProcess.process),
+            selectinload(SalesOrder.items).selectinload(SalesOrderItem.product).selectinload(Product.bom_items).selectinload(BOM.child_product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history)
+            ),
+            selectinload(SalesOrder.partner),
+            selectinload(SalesOrder.delivery_histories).selectinload(DeliveryHistory.items)
+        )
 
     if partner_id:
         query = query.where(SalesOrder.partner_id == partner_id)
@@ -623,6 +647,16 @@ async def read_orders(
     
     result = await db.execute(query)
     orders = result.scalars().all()
+
+    if unplanned_only:
+        for order in orders:
+            order.has_production_plan = False
+            order.production_progress = None
+            for item in order.items:
+                if item.product:
+                    item.specification = item.product.specification
+        return orders
+
     changed_delivery_dates = False
 
     # Restore missing actual_delivery_date on DELIVERED / DELIVERY_COMPLETED orders,
