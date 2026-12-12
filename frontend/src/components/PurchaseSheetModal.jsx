@@ -107,16 +107,20 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
         try {
             if (order.sheet_metadata) {
                 const sm = safeParseJSON(order.sheet_metadata, {});
-                if (sm.colWidths) savedColWidths = sm.colWidths;
+                if (
+                    Array.isArray(sm.colWidths) &&
+                    sm.colWidths.length === 6 &&
+                    sm.colWidths.every((n) => Number(n) > 0)
+                ) {
+                    savedColWidths = sm.colWidths;
+                }
             }
         } catch (e) { }
 
         const isImportOrder = !!(order.is_import);
         const defaultWidths = isImportOrder
             ? [40, 200, 180, 50, 80, 100]
-            : (activeTab === 'purchase_order' || activeTab === 'import_po'
-                ? [40, 200, 120, 60, 80, 100]
-                : [40, 200, 120, 60, 180]);
+            : [40, 200, 120, 60, 80, 100];
 
         setMetadata(prev => ({
             ...prev,

@@ -110,7 +110,13 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
         let savedColWidths;
             if (estimate.sheet_metadata) {
                 const sm = safeParseJSON(estimate.sheet_metadata, {});
-                if (sm.colWidths) savedColWidths = sm.colWidths;
+                if (
+                    Array.isArray(sm.colWidths) &&
+                    sm.colWidths.length === 7 &&
+                    sm.colWidths.every((n) => Number(n) > 0)
+                ) {
+                    savedColWidths = sm.colWidths;
+                }
             }
 
         const defaultWidths = [30, 220, 100, 40, 70, 70, 60];

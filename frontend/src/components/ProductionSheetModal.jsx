@@ -187,7 +187,13 @@ const ProductionSheetModal = ({ isOpen, onClose, plan, onSave }) => {
         try {
             if (plan.sheet_metadata) {
                 const sm = safeParseJSON(plan.sheet_metadata, {});
-                if (sm.colWidths) savedColWidths = sm.colWidths;
+                if (
+                    Array.isArray(sm.colWidths) &&
+                    sm.colWidths.length === 9 &&
+                    sm.colWidths.every((n) => Number(n) > 0)
+                ) {
+                    savedColWidths = sm.colWidths;
+                }
             }
         } catch (e) { }
 

@@ -154,21 +154,30 @@ export const StampOverlay = ({ url, className }) => {
 /**
  * Resizable Table for Modals
  */
+const normalizeWidths = (rawWidths, colCount) => {
+    if (!colCount) return [];
+    const arr = Array.isArray(rawWidths) ? rawWidths : [];
+    return Array.from({ length: colCount }, (_, idx) => {
+        const v = Number(arr[idx]);
+        return Number.isFinite(v) && v > 0 ? v : 100;
+    });
+};
+
 export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, onSearchProduct, colWidths: initialWidths, className, isReadOnly = false }) => {
-    const [widths, setWidths] = useState(initialWidths || columns.map(() => 120));
+    const colCount = columns?.length || 0;
+    const [widths, setWidths] = useState(() => normalizeWidths(initialWidths, colCount));
     const resizing = useRef(null);
     const widthsRef = useRef(widths);
 
     useEffect(() => {
-        if (initialWidths) {
-            setWidths(initialWidths);
-            widthsRef.current = initialWidths;
-        }
-    }, [initialWidths]);
+        const normalized = normalizeWidths(initialWidths, colCount);
+        setWidths(normalized);
+        widthsRef.current = normalized;
+    }, [initialWidths, colCount]);
 
     const startResizing = (idx, e) => {
         e.preventDefault();
-        const currentWidths = widthsRef.current;
+        const currentWidths = normalizeWidths(widthsRef.current, colCount);
         resizing.current = {
             idx,
             startX: e.pageX,
@@ -229,7 +238,8 @@ export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, on
         document.removeEventListener('mouseup', handleMouseUp);
     };
 
-    const totalWidth = (widths || []).reduce((sum, w) => sum + (Number(w) || 0), 0);
+    const effectiveWidths = normalizeWidths(widths, colCount);
+    const totalWidth = effectiveWidths.reduce((sum, w) => sum + w, 0);
 
     return (
         <div className="w-full max-w-full overflow-hidden border-t-2 border-b-2 border-black">
@@ -239,8 +249,8 @@ export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, on
                     <col
                         key={idx}
                         style={{
-                            width: totalWidth > 0 && widths?.[idx]
-                                ? `${((Number(widths[idx]) || 0) / totalWidth) * 100}%`
+                            width: totalWidth > 0
+                                ? `${(effectiveWidths[idx] / totalWidth) * 100}%`
                                 : undefined
                         }}
                     />
@@ -252,6 +262,11 @@ export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, on
                         <th
                             key={idx}
                             className="border-r border-black last:border-0 relative p-1 text-xs break-words"
+                            style={{
+                                width: totalWidth > 0
+                                    ? `${(effectiveWidths[idx] / totalWidth) * 100}%`
+                                    : undefined
+                            }}
                         >
                             <div className="flex flex-col items-center justify-center leading-tight">
                                 <span>{col.label}</span>

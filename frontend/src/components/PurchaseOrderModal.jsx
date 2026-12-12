@@ -816,7 +816,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
         <Dialog open={isOpen} onClose={onClose} maxWidth="lg" fullWidth>
             <DialogTitle>{order ? "발주서 수정" : "발주서 등록"}</DialogTitle>
             <DialogContent sx={{ p: 0, bgcolor: '#f8f9fa', overflow: 'auto' }}>
-                <Box ref={printRef} className="a4-paper-root" sx={{ p: '15mm', bgcolor: 'white', minHeight: '297mm', display: 'flex', flexDirection: 'column' }}>
+                <Box ref={printRef} sx={{ width: '100%', maxWidth: '100%', p: 2.5, bgcolor: 'white', display: 'flex', flexDirection: 'column' }}>
                     {/* Header Section: Partner & Order Info */}
                 <Paper variant="outlined" sx={{ p: 2, mb: 2, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'center' }}>
                     <Autocomplete
