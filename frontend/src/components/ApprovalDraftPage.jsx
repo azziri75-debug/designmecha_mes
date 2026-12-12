@@ -13,6 +13,7 @@ import { formatNumber, safeParseJSON } from '../lib/utils';
 import { format } from 'date-fns';
 import { printAsImage, generateA4PDF } from '../lib/printUtils';
 import { useAuth } from '../contexts/AuthContext';
+import { normalizeTimeHHMM, validateEarlyLeaveTimes, validateOvertimeTimes } from '../lib/approvalTimeUtils';
 
 // Import New Components
 import ApprovalLineSelector from './ApprovalLineSelector';
@@ -59,7 +60,18 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
     const [isSaving, setIsSaving] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [adminEditMode, setAdminEditMode] = useState(false); // ADMIN 전용 수정 모드
+    const [workStartTime, setWorkStartTime] = useState('08:30');
+    const [workEndTime, setWorkEndTime] = useState('17:30');
     const printRef = useRef();
+
+    useEffect(() => {
+        api.get('/basics/company').then(res => {
+            const wst = normalizeTimeHHMM(res.data?.work_start_time);
+            const wet = normalizeTimeHHMM(res.data?.work_end_time);
+            if (wst) setWorkStartTime(wst);
+            if (wet) setWorkEndTime(wet);
+        }).catch(() => {});
+    }, []);
 
     useEffect(() => {
         if (docIdFromUrl) {
@@ -231,6 +243,30 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
         }
 
         if (!finalTitle) { alert('제목을 입력해주세요.'); return; }
+
+        if (docType === 'EARLY_LEAVE') {
+            const check = validateEarlyLeaveTimes({
+                leaveType: formContent?.leave_type || formContent?.type || '조퇴',
+                leaveTime: formContent?.leave_time || formContent?.time,
+                returnTime: formContent?.return_time || formContent?.end_time,
+                workStartTime,
+                workEndTime,
+            });
+            if (!check.valid) {
+                alert(check.message);
+                return;
+            }
+        } else if (docType === 'OVERTIME') {
+            const check = validateOvertimeTimes({
+                startTime: formContent?.start_time || formContent?.time,
+                endTime: formContent?.end_time,
+            });
+            if (!check.valid) {
+                alert(check.message);
+                return;
+            }
+        }
+
         setIsSaving(true);
         try {
             const payload = {
@@ -264,7 +300,7 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
             else navigate('/approval');
         } catch (err) {
             console.error(err);
-            alert('저장에 실패했습니다.');
+            alert(err.response?.data?.detail || '저장에 실패했습니다.');
         } finally {
             setIsSaving(false);
         }

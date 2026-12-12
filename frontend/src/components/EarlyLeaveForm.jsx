@@ -2,20 +2,48 @@ import React, { useEffect, useState } from 'react';
 import { Box, Typography, Table, TableBody, TableRow, TableCell, RadioGroup, FormControlLabel, Radio, Select, MenuItem, FormControl } from '@mui/material';
 import ApprovalGrid from './ApprovalGrid';
 import api from '../lib/api';
+import { normalizeTimeHHMM, generateHalfHourOptions, timeToMinutes } from '../lib/approvalTimeUtils';
+
+const selectStyle = {
+    border: 'none',
+    borderBottom: '1px solid #ccc',
+    outline: 'none',
+    backgroundColor: 'transparent',
+    fontSize: '14px',
+    padding: '2px 4px',
+    cursor: 'pointer'
+};
 
 const EarlyLeaveForm = ({ data = {}, onChange, isReadOnly, currentUser, documentData }) => {
     const today = new Date();
     const formattedDate = `${today.getFullYear()}년 ${today.getMonth() + 1}월 ${today.getDate()}일`;
+    const [workStartTime, setWorkStartTime] = useState('08:30');
     const [workEndTime, setWorkEndTime] = useState('17:30');
 
     useEffect(() => {
         api.get('/basics/company').then(res => {
-            const wet = res.data?.work_end_time;
-            if (wet) setWorkEndTime(wet.substring(0, 5)); // 'HH:MM:SS' → 'HH:MM'
+            const wst = normalizeTimeHHMM(res.data?.work_start_time);
+            const wet = normalizeTimeHHMM(res.data?.work_end_time);
+            if (wst) setWorkStartTime(wst);
+            if (wet) setWorkEndTime(wet);
         }).catch(() => {});
     }, []);
 
     const isOuting = data.leave_type === '외출';
+    const currentLeaveTime = normalizeTimeHHMM(data.leave_time || data.time || '');
+    const currentReturnTime = normalizeTimeHHMM(data.return_time || data.end_time || '');
+    const startTimeOptions = generateHalfHourOptions({
+        startTime: workStartTime,
+        endTime: workEndTime,
+        includeStart: true,
+        includeEnd: false
+    });
+    const returnTimeOptions = generateHalfHourOptions({
+        startTime: (currentLeaveTime && startTimeOptions.includes(currentLeaveTime)) ? currentLeaveTime : workStartTime,
+        endTime: workEndTime,
+        includeStart: false,
+        includeEnd: true
+    });
 
     useEffect(() => {
         let updates = {};
@@ -37,7 +65,11 @@ const EarlyLeaveForm = ({ data = {}, onChange, isReadOnly, currentUser, document
         const startTime = data.leave_time || data.time;
         const endTime = data.return_time || data.end_time;
         
-        if (startTime && (data.leave_type === '외출' ? endTime : true)) {
+        if (data.leave_type === '외출' && !endTime) {
+            if (data.hours) {
+                updates.hours = 0;
+            }
+        } else if (startTime && (data.leave_type === '외출' ? endTime : true)) {
             const start = new Date(`2000-01-01T${startTime}`);
             const end = endTime ? new Date(`2000-01-01T${endTime}`) : null;
             
@@ -90,9 +122,28 @@ const EarlyLeaveForm = ({ data = {}, onChange, isReadOnly, currentUser, document
         if (isReadOnly || typeof onChange !== 'function') return;
         const newData = { ...data, [field]: value };
         if (field === 'leave_type' && value === '조퇴') {
-            newData.return_time = null;
+            newData.return_time = '';
+            newData.end_time = '';
         }
         onChange(newData);
+    };
+
+    const handleLeaveTimeChange = (newVal) => {
+        if (isReadOnly || typeof onChange !== 'function') return;
+        if (!isOuting) {
+            onChange({ ...data, leave_time: newVal, return_time: '', end_time: '' });
+            return;
+        }
+        const nextUpdates = { ...data, leave_time: newVal };
+        const newMin = timeToMinutes(newVal);
+        const retMin = timeToMinutes(currentReturnTime);
+        const weMin = timeToMinutes(workEndTime);
+        if (!currentReturnTime || newMin === null || retMin === null || retMin <= newMin || (weMin !== null && retMin > weMin)) {
+            nextUpdates.return_time = '';
+            nextUpdates.end_time = '';
+            nextUpdates.hours = 0;
+        }
+        onChange(nextUpdates);
     };
 
     return (
@@ -181,16 +232,16 @@ const EarlyLeaveForm = ({ data = {}, onChange, isReadOnly, currentUser, document
                                                 {data.leave_time || data.time || '-'}
                                             </Typography>
                                         ) : (
-                                            <input 
-                                                type="time" 
-                                                value={data.leave_time || data.time || ''} 
-                                                onChange={(e) => {
-                                                    if (isReadOnly || typeof onChange !== 'function') return;
-                                                    onChange({ ...data, leave_time: e.target.value, return_time: '' });
-                                                }}
-                                                readOnly={isReadOnly}
-                                                style={{ border: 'none', borderBottom: '1px solid #ccc', outline: 'none' }}
-                                            />
+                                            <select
+                                                value={startTimeOptions.includes(currentLeaveTime) ? currentLeaveTime : ''}
+                                                onChange={(e) => handleLeaveTimeChange(e.target.value)}
+                                                style={selectStyle}
+                                            >
+                                                <option value="">선택</option>
+                                                {startTimeOptions.map(t => (
+                                                    <option key={t} value={t}>{t}</option>
+                                                ))}
+                                            </select>
                                         )}
                                     </>
                                 ) : (
@@ -201,13 +252,16 @@ const EarlyLeaveForm = ({ data = {}, onChange, isReadOnly, currentUser, document
                                                 {data.leave_time || data.time || '-'}
                                             </Typography>
                                         ) : (
-                                            <input 
-                                                type="time" 
-                                                value={data.leave_time || data.time || ''} 
-                                                onChange={(e) => handleChange('leave_time', e.target.value)}
-                                                readOnly={isReadOnly}
-                                                style={{ border: 'none', borderBottom: '1px solid #ccc', outline: 'none' }}
-                                            />
+                                            <select
+                                                value={startTimeOptions.includes(currentLeaveTime) ? currentLeaveTime : ''}
+                                                onChange={(e) => handleLeaveTimeChange(e.target.value)}
+                                                style={selectStyle}
+                                            >
+                                                <option value="">선택</option>
+                                                {startTimeOptions.map(t => (
+                                                    <option key={t} value={t}>{t}</option>
+                                                ))}
+                                            </select>
                                         )}
                                         <Typography>~</Typography>
                                         {isReadOnly ? (
@@ -215,13 +269,16 @@ const EarlyLeaveForm = ({ data = {}, onChange, isReadOnly, currentUser, document
                                                 {data.return_time || data.end_time || '-'}
                                             </Typography>
                                         ) : (
-                                            <input 
-                                                type="time" 
-                                                value={data.return_time || data.end_time || ''} 
+                                            <select
+                                                value={returnTimeOptions.includes(currentReturnTime) ? currentReturnTime : ''}
                                                 onChange={(e) => handleChange('return_time', e.target.value)}
-                                                readOnly={isReadOnly}
-                                                style={{ border: 'none', borderBottom: '1px solid #ccc', outline: 'none' }}
-                                            />
+                                                style={selectStyle}
+                                            >
+                                                <option value="">선택</option>
+                                                {returnTimeOptions.map(t => (
+                                                    <option key={t} value={t}>{t}</option>
+                                                ))}
+                                            </select>
                                         )}
                                     </>
                                 )}
@@ -229,6 +286,11 @@ const EarlyLeaveForm = ({ data = {}, onChange, isReadOnly, currentUser, document
                                     총: {getDisplayHours()} 시간
                                 </Typography>
                             </Box>
+                            {!isReadOnly && (
+                                <Typography className="no-print" sx={{ fontSize: '11px', color: '#64748b', mt: 0.5 }}>
+                                    근무시간({workStartTime}~{workEndTime}) 내 30분 단위 선택
+                                </Typography>
+                            )}
                         </td>
                     </TableRow>
                     <TableRow>

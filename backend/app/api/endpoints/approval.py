@@ -55,6 +55,95 @@ def get_staff_rank(role: str) -> int:
         return 0
     return ROLE_RANKING.get(role.strip(), 0)
 
+
+def _parse_hhmm_to_minutes(time_str: Optional[str]) -> Optional[int]:
+    """'HH:MM' 또는 'HH:MM:SS' 문자열을 분(0~1439) 단위로 변환"""
+    if time_str is None:
+        return None
+    s = str(time_str).strip()
+    if not s:
+        return None
+    parts = s.split(":")
+    if len(parts) not in (2, 3):
+        return None
+    try:
+        h = int(parts[0])
+        m = int(parts[1])
+        sec = int(parts[2]) if len(parts) == 3 else 0
+    except ValueError:
+        return None
+    if not (0 <= h <= 23 and 0 <= m <= 59 and 0 <= sec <= 59):
+        return None
+    return h * 60 + m
+
+
+def _normalize_company_time(val, default: str) -> str:
+    """Company 근무시간 필드(str 또는 datetime.time)를 'HH:MM'으로 정규화"""
+    if isinstance(val, time):
+        return val.strftime("%H:%M")
+    mins = _parse_hhmm_to_minutes(val) if isinstance(val, str) else None
+    if mins is not None:
+        h, m = divmod(mins, 60)
+        return f"{h:02d}:{m:02d}"
+    return default
+
+
+async def _validate_attendance_time_rules(db: AsyncSession, doc_type: str, content: dict) -> None:
+    """조퇴/외출 및 야근/특근 기안 시 30분 단위 및 근무시간 범위 검증"""
+    if doc_type not in ("EARLY_LEAVE", "OVERTIME"):
+        return
+
+    content = content or {}
+    if doc_type == "EARLY_LEAVE":
+        comp_res = await db.execute(select(Company))
+        comp = comp_res.scalars().first()
+        ws_str = _normalize_company_time(comp.work_start_time if comp else None, "08:30")
+        we_str = _normalize_company_time(comp.work_end_time if comp else None, "17:30")
+        ws_min = _parse_hhmm_to_minutes(ws_str)
+        we_min = _parse_hhmm_to_minutes(we_str)
+
+        e_type_raw = str(content.get("leave_type") or content.get("type") or "조퇴")
+        e_type = "외출" if "외출" in e_type_raw else "조퇴"
+
+        t1 = content.get("leave_time") or content.get("time")
+        m1 = _parse_hhmm_to_minutes(t1)
+        if m1 is None:
+            raise HTTPException(status_code=400, detail=f"{e_type} 시간을 올바른 형식(HH:MM)으로 선택해주세요.")
+        if m1 % 30 != 0:
+            raise HTTPException(status_code=400, detail="시간은 30분 단위로만 선택할 수 있습니다.")
+        if ws_min is not None and we_min is not None and (m1 < ws_min or m1 >= we_min):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{e_type} 시간은 근무시간({ws_str}~{we_str}) 내 30분 단위로 선택해주세요."
+            )
+
+        if e_type == "외출":
+            t2 = content.get("return_time") or content.get("end_time")
+            m2 = _parse_hhmm_to_minutes(t2)
+            if m2 is None:
+                raise HTTPException(status_code=400, detail="외출 종료(복귀) 시간을 선택해주세요.")
+            if m2 % 30 != 0:
+                raise HTTPException(status_code=400, detail="시간은 30분 단위로만 선택할 수 있습니다.")
+            if ws_min is not None and we_min is not None and (m2 <= ws_min or m2 > we_min):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"외출 종료 시간은 근무시간({ws_str}~{we_str}) 내 30분 단위로 선택해주세요."
+                )
+            if m2 <= m1:
+                raise HTTPException(status_code=400, detail="외출 종료 시간은 시작 시간보다 이후여야 합니다.")
+
+    elif doc_type == "OVERTIME":
+        s_t = content.get("start_time") or content.get("time")
+        e_t = content.get("end_time")
+        m_start = _parse_hhmm_to_minutes(s_t)
+        m_end = _parse_hhmm_to_minutes(e_t)
+        if m_start is None or m_end is None:
+            raise HTTPException(status_code=400, detail="야근/특근 시작 시간과 종료 시간을 선택해주세요.")
+        if m_start % 30 != 0 or m_end % 30 != 0:
+            raise HTTPException(status_code=400, detail="시간은 30분 단위로만 선택할 수 있습니다.")
+        if m_start == m_end:
+            raise HTTPException(status_code=400, detail="시작 시간과 종료 시간은 같을 수 없습니다.")
+
 @router.get("/team-schedule")
 async def get_team_schedule(
     year: int = Query(...),
@@ -383,6 +472,8 @@ async def create_document(
             doc_in.doc_type = "CONSUMABLES_PURCHASE"
         elif doc_in.doc_type == "VACATION":
             doc_in.doc_type = "LEAVE_REQUEST"
+
+        await _validate_attendance_time_rules(db, doc_in.doc_type, doc_in.content or {})
 
         # 2. Duplicate Check for Attendance
         from datetime import datetime, timedelta
@@ -1524,7 +1615,9 @@ async def update_document(
         
         if not await is_editable(doc, current_user):
             raise HTTPException(status_code=400, detail="결재가 이미 진행되어 수정할 수 없습니다.")
-    
+
+        await _validate_attendance_time_rules(db, doc.doc_type, doc_in.content or {})
+
         doc.title = doc_in.title
         doc.content = doc_in.content
         doc.attachment_file = doc_in.attachment_file

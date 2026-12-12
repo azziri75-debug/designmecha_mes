@@ -1,20 +1,36 @@
 import React, { useEffect } from 'react';
 import { Box, Typography, Table, TableBody, TableRow, TableCell, RadioGroup, FormControlLabel, Radio } from '@mui/material';
 import ApprovalGrid from './ApprovalGrid';
+import { normalizeTimeHHMM, generateHalfHourOptions } from '../lib/approvalTimeUtils';
+
+const selectStyle = {
+    border: 'none',
+    borderBottom: '1px solid #ccc',
+    outline: 'none',
+    backgroundColor: 'transparent',
+    fontSize: '14px',
+    padding: '2px 4px',
+    cursor: 'pointer'
+};
 
 const OvertimeWorkForm = ({ data = {}, onChange, isReadOnly, currentUser, documentData }) => {
     const today = new Date();
     const formattedDate = `${today.getFullYear()}년 ${today.getMonth() + 1}월 ${today.getDate()}일`;
+    const timeOptions = generateHalfHourOptions();
+    const currentStartTime = normalizeTimeHHMM(data.start_time || data.time || (isReadOnly ? '' : '18:00'));
+    const currentEndTime = normalizeTimeHHMM(data.end_time || '');
 
     useEffect(() => {
+        if (isReadOnly || typeof onChange !== 'function') return;
         let updates = {};
         // 1. 초기값 및 레거시 데이터 호환성
         if (!data.staff_no && currentUser?.staff_no) updates.staff_no = currentUser.staff_no;
         if (!data.dept && currentUser?.department) updates.dept = currentUser.department;
         if (!data.role && currentUser?.role) updates.role = currentUser.role;
         if (!data.start_time && data.time) updates.start_time = data.time;
+        else if (!data.start_time && !data.time) updates.start_time = '18:00';
 
-        const startTime = data.start_time || data.time;
+        const startTime = updates.start_time || data.start_time || data.time;
         const endTime = data.end_time; // 종료 시간은 end_time으로 동일했다고 가정
         
         if (startTime && endTime) {
@@ -32,7 +48,7 @@ const OvertimeWorkForm = ({ data = {}, onChange, isReadOnly, currentUser, docume
         if (Object.keys(updates).length > 0) {
             onChange({ ...data, ...updates });
         }
-    }, [data.start_time, data.time, data.end_time, currentUser]);
+    }, [data.start_time, data.time, data.end_time, currentUser, isReadOnly]);
 
     // [NEW] Display logic for read-only mode when hours might be missing
     const getDisplayHours = () => {
@@ -116,33 +132,62 @@ const OvertimeWorkForm = ({ data = {}, onChange, isReadOnly, currentUser, docume
                     <TableRow sx={{ height: '60px' }}>
                         <Box component="td" sx={{ bgcolor: '#f5f5f5', textAlign: 'center', fontWeight: 'bold' }}>근무일시</Box>
                         <td colSpan={4}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                <input 
-                                    type="date" 
-                                    value={data.date || new Date().toISOString().split('T')[0]} 
-                                    onChange={(e) => handleChange('date', e.target.value)}
-                                    readOnly={isReadOnly}
-                                    style={{ border: 'none', borderBottom: '1px solid #ccc', outline: 'none' }}
-                                />
-                                <input 
-                                    type="time" 
-                                    value={data.start_time || data.time || '18:00'} 
-                                    onChange={(e) => handleChange('start_time', e.target.value)}
-                                    readOnly={isReadOnly}
-                                    style={{ border: 'none', borderBottom: '1px solid #ccc', outline: 'none' }}
-                                />
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                {isReadOnly ? (
+                                    <Typography sx={{ fontSize: '14px', py: 0.5, borderBottom: '1px solid #eee' }}>
+                                        {data.date || '-'}
+                                    </Typography>
+                                ) : (
+                                    <input 
+                                        type="date" 
+                                        value={data.date || new Date().toISOString().split('T')[0]} 
+                                        onChange={(e) => handleChange('date', e.target.value)}
+                                        readOnly={isReadOnly}
+                                        style={{ border: 'none', borderBottom: '1px solid #ccc', outline: 'none' }}
+                                    />
+                                )}
+                                {isReadOnly ? (
+                                    <Typography sx={{ fontSize: '14px', py: 0.5 }}>
+                                        {data.start_time || data.time || '-'}
+                                    </Typography>
+                                ) : (
+                                    <select
+                                        value={timeOptions.includes(currentStartTime) ? currentStartTime : ''}
+                                        onChange={(e) => handleChange('start_time', e.target.value)}
+                                        style={selectStyle}
+                                    >
+                                        <option value="">선택</option>
+                                        {timeOptions.map(t => (
+                                            <option key={t} value={t}>{t}</option>
+                                        ))}
+                                    </select>
+                                )}
                                 <Typography>~</Typography>
-                                <input 
-                                    type="time" 
-                                    value={data.end_time || ''} 
-                                    onChange={(e) => handleChange('end_time', e.target.value)}
-                                    readOnly={isReadOnly}
-                                    style={{ border: 'none', borderBottom: '1px solid #ccc', outline: 'none' }}
-                                />
+                                {isReadOnly ? (
+                                    <Typography sx={{ fontSize: '14px', py: 0.5 }}>
+                                        {data.end_time || '-'}
+                                    </Typography>
+                                ) : (
+                                    <select
+                                        value={timeOptions.includes(currentEndTime) ? currentEndTime : ''}
+                                        onChange={(e) => handleChange('end_time', e.target.value)}
+                                        style={selectStyle}
+                                    >
+                                        <option value="">선택</option>
+                                        {timeOptions.map(t => (
+                                            <option key={t} value={t}>{t}</option>
+                                        ))}
+                                    </select>
+                                )}
                                 <Typography sx={{ ml: 2, fontWeight: 'bold', fontSize: '14px', color: '#1976d2' }}>
                                     총: {getDisplayHours()} 시간
                                 </Typography>
                             </Box>
+                            {!isReadOnly && (
+                                <Typography className="no-print" sx={{ fontSize: '11px', color: '#64748b', mt: 0.5 }}>
+                                    30분 단위 선택
+                                </Typography>
+                            )}
                         </td>
                     </TableRow>
                     <TableRow>

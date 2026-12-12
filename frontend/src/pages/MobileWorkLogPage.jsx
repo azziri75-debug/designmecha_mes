@@ -44,6 +44,13 @@ import {
 } from '@mui/material';
 import { getProductNameStr } from '../lib/productionUtils';
 import {
+    normalizeTimeHHMM,
+    generateHalfHourOptions,
+    timeToMinutes,
+    validateEarlyLeaveTimes,
+    validateOvertimeTimes,
+} from '../lib/approvalTimeUtils';
+import {
     Assignment as AssignmentIcon,
     BarChart as BarChartIcon,
     PhotoCamera as PhotoCameraIcon,
@@ -156,6 +163,7 @@ const MobileWorkLogPage = () => {
     const [attendUserId, setAttendUserId] = useState(null);
     const [attendanceSummary, setAttendanceSummary] = useState(null);
     const [attendanceLoading, setAttendanceLoading] = useState(false);
+    const [workStartTime, setWorkStartTime] = useState('08:30'); // 회사 출근 시간
     const [workEndTime, setWorkEndTime] = useState('17:30'); // 회사 퇴근 시간
     const [attendanceError, setAttendanceError] = useState(null);
 
@@ -301,11 +309,13 @@ const MobileWorkLogPage = () => {
         }
     }, [user, tab, attendYear, attendUserId]);
 
-    // 회사 퇴근 시간 로드
+    // 회사 출/퇴근 시간 로드
     useEffect(() => {
         api.get('/basics/company').then(res => {
-            const wet = res.data?.work_end_time;
-            if (wet) setWorkEndTime(wet.substring(0, 5)); // 'HH:MM:SS' → 'HH:MM'
+            const wst = normalizeTimeHHMM(res.data?.work_start_time);
+            const wet = normalizeTimeHHMM(res.data?.work_end_time);
+            if (wst) setWorkStartTime(wst);
+            if (wet) setWorkEndTime(wet);
         }).catch(() => {});
     }, []);
 
@@ -640,6 +650,7 @@ const MobileWorkLogPage = () => {
         if (selectedDocType === 'EARLY_LEAVE') {
             if (!docFormData.date) errs.push("일자");
             if (!docFormData.leave_time) errs.push("나가는 시간");
+            if (docFormData.leave_type === '외출' && !docFormData.return_time) errs.push("종료(복귀) 시간");
             if (!docFormData.leave_reason) errs.push("조퇴 사유");
         } else if (selectedDocType === 'LEAVE_REQUEST') {
             if (!docFormData.start_date) errs.push("시작일");
@@ -661,6 +672,29 @@ const MobileWorkLogPage = () => {
         if (errs.length > 0) {
             alert(`다음 필수 항목을 입력해주세요: ${errs.join(', ')}`);
             return;
+        }
+
+        if (selectedDocType === 'EARLY_LEAVE') {
+            const check = validateEarlyLeaveTimes({
+                leaveType: docFormData.leave_type || '조퇴',
+                leaveTime: docFormData.leave_time || docFormData.time,
+                returnTime: docFormData.return_time || docFormData.end_time,
+                workStartTime,
+                workEndTime,
+            });
+            if (!check.valid) {
+                alert(check.message);
+                return;
+            }
+        } else if (selectedDocType === 'OVERTIME') {
+            const check = validateOvertimeTimes({
+                startTime: docFormData.start_time || docFormData.time,
+                endTime: docFormData.end_time,
+            });
+            if (!check.valid) {
+                alert(check.message);
+                return;
+            }
         }
 
         setLoading(true);
@@ -2324,7 +2358,25 @@ const MobileWorkLogPage = () => {
                                 <TextField label="사유" multiline rows={4} fullWidth size="small" value={docFormData.vacation_reason || ''} onChange={e => setDocFormData({ ...docFormData, vacation_reason: e.target.value })} />
                             </Stack>
                         )}
-                        {selectedDocType === 'EARLY_LEAVE' && (
+                        {selectedDocType === 'EARLY_LEAVE' && (() => {
+                            const startOptions = generateHalfHourOptions({
+                                startTime: workStartTime,
+                                endTime: workEndTime,
+                                includeStart: true,
+                                includeEnd: false,
+                            });
+                            const currentLeave = normalizeTimeHHMM(docFormData.leave_time || docFormData.time || '');
+                            const validLeave = startOptions.includes(currentLeave) ? currentLeave : '';
+                            const returnOptions = generateHalfHourOptions({
+                                startTime: validLeave || workStartTime,
+                                endTime: workEndTime,
+                                includeStart: false,
+                                includeEnd: true,
+                            });
+                            const currentReturn = normalizeTimeHHMM(docFormData.return_time || docFormData.end_time || '');
+                            const validReturn = returnOptions.includes(currentReturn) ? currentReturn : '';
+
+                            return (
                             <Stack spacing={2}>
                                 <TextField label="일자" type="date" fullWidth size="small" value={docFormData.date || ''} InputLabelProps={{ shrink: true }} onChange={e => setDocFormData({ ...docFormData, date: e.target.value })} />
                                 <Box>
@@ -2332,16 +2384,64 @@ const MobileWorkLogPage = () => {
                                     <RadioGroup 
                                         row
                                         value={docFormData.leave_type || '조퇴'} 
-                                        onChange={e => setDocFormData({ ...docFormData, leave_type: e.target.value })}
+                                        onChange={e => {
+                                            const nextType = e.target.value;
+                                            setDocFormData({
+                                                ...docFormData,
+                                                leave_type: nextType,
+                                                ...(nextType === '조퇴' ? { return_time: '' } : {}),
+                                            });
+                                        }}
                                     >
                                         <FormControlLabel value="조퇴" control={<Radio size="small" />} label={<Typography sx={{ fontSize: '13px' }}>조퇴</Typography>} />
                                         <FormControlLabel value="외출" control={<Radio size="small" />} label={<Typography sx={{ fontSize: '13px' }}>외출</Typography>} />
                                     </RadioGroup>
                                 </Box>
-                                <TextField label={docFormData.leave_type === '외출' ? '시작 시간' : '나가는 시간'} type="time" fullWidth size="small" value={docFormData.leave_time || ''} InputLabelProps={{ shrink: true }} onChange={e => setDocFormData({ ...docFormData, leave_time: e.target.value })} />
+                                <TextField
+                                    select
+                                    label={docFormData.leave_type === '외출' ? '시작 시간' : '나가는 시간'}
+                                    fullWidth
+                                    size="small"
+                                    value={validLeave}
+                                    InputLabelProps={{ shrink: true }}
+                                    onChange={e => {
+                                        const newLeave = e.target.value;
+                                        const next = { ...docFormData, leave_time: newLeave };
+                                        if (docFormData.leave_type === '외출') {
+                                            const newMin = timeToMinutes(newLeave);
+                                            const retMin = timeToMinutes(currentReturn);
+                                            const weMin = timeToMinutes(workEndTime);
+                                            if (!currentReturn || newMin === null || retMin === null || retMin <= newMin || (weMin !== null && retMin > weMin)) {
+                                                next.return_time = '';
+                                            }
+                                        }
+                                        setDocFormData(next);
+                                    }}
+                                >
+                                    <MenuItem value="">선택</MenuItem>
+                                    {startOptions.map(t => (
+                                        <MenuItem key={t} value={t}>{t}</MenuItem>
+                                    ))}
+                                </TextField>
                                 {docFormData.leave_type === '외출' && (
-                                    <TextField label="종료(복귀) 시간" type="time" fullWidth size="small" value={docFormData.return_time || ''} InputLabelProps={{ shrink: true }} onChange={e => setDocFormData({ ...docFormData, return_time: e.target.value })} />
+                                    <TextField
+                                        select
+                                        label="종료(복귀) 시간"
+                                        fullWidth
+                                        size="small"
+                                        value={validReturn}
+                                        InputLabelProps={{ shrink: true }}
+                                        onChange={e => setDocFormData({ ...docFormData, return_time: e.target.value })}
+                                    >
+                                        <MenuItem value="">선택</MenuItem>
+                                        {returnOptions.map(t => (
+                                            <MenuItem key={t} value={t}>{t}</MenuItem>
+                                        ))}
+                                    </TextField>
                                 )}
+                                <Typography variant="caption" color="text.secondary">
+                                    근무시간({workStartTime}~{workEndTime}) 내 30분 단위 선택
+                                </Typography>
                                 {(() => {
                                     const startTime = docFormData.leave_time;
                                     const endTime = docFormData.return_time;
@@ -2380,7 +2480,8 @@ const MobileWorkLogPage = () => {
                                 })()}
                                 <TextField label="사유" multiline rows={4} fullWidth size="small" value={docFormData.leave_reason || ''} onChange={e => setDocFormData({ ...docFormData, leave_reason: e.target.value })} />
                             </Stack>
-                        )}
+                            );
+                        })()}
                         {selectedDocType === 'CONSUMABLES_PURCHASE' && (
                             <Stack spacing={2}>
                                 {(() => {
@@ -2586,16 +2687,47 @@ const MobileWorkLogPage = () => {
                                 })()}
                             </Stack>
                         )}
-                        {selectedDocType === 'OVERTIME' && (
+                        {selectedDocType === 'OVERTIME' && (() => {
+                            const overtimeOptions = generateHalfHourOptions();
+                            const startVal = normalizeTimeHHMM(docFormData.start_time || '');
+                            const endVal = normalizeTimeHHMM(docFormData.end_time || '');
+                            return (
                             <Stack spacing={2}>
                                 <TextField label="근무일" type="date" fullWidth size="small" value={docFormData.date || ''} InputLabelProps={{ shrink: true }} onChange={e => setDocFormData({ ...docFormData, date: e.target.value })} />
                                 <Stack direction="row" spacing={1}>
-                                    <TextField label="시작" type="time" fullWidth size="small" value={docFormData.start_time || ''} InputLabelProps={{ shrink: true }} onChange={e => setDocFormData({ ...docFormData, start_time: e.target.value })} />
-                                    <TextField label="종료" type="time" fullWidth size="small" value={docFormData.end_time || ''} InputLabelProps={{ shrink: true }} onChange={e => setDocFormData({ ...docFormData, end_time: e.target.value })} />
+                                    <TextField
+                                        select
+                                        label="시작"
+                                        fullWidth
+                                        size="small"
+                                        value={overtimeOptions.includes(startVal) ? startVal : ''}
+                                        InputLabelProps={{ shrink: true }}
+                                        onChange={e => setDocFormData({ ...docFormData, start_time: e.target.value })}
+                                    >
+                                        <MenuItem value="">선택</MenuItem>
+                                        {overtimeOptions.map(t => (
+                                            <MenuItem key={t} value={t}>{t}</MenuItem>
+                                        ))}
+                                    </TextField>
+                                    <TextField
+                                        select
+                                        label="종료"
+                                        fullWidth
+                                        size="small"
+                                        value={overtimeOptions.includes(endVal) ? endVal : ''}
+                                        InputLabelProps={{ shrink: true }}
+                                        onChange={e => setDocFormData({ ...docFormData, end_time: e.target.value })}
+                                    >
+                                        <MenuItem value="">선택</MenuItem>
+                                        {overtimeOptions.map(t => (
+                                            <MenuItem key={t} value={t}>{t}</MenuItem>
+                                        ))}
+                                    </TextField>
                                 </Stack>
                                 <TextField label="업무 내용" multiline rows={4} fullWidth size="small" value={docFormData.reason || ''} onChange={e => setDocFormData({ ...docFormData, reason: e.target.value })} />
                             </Stack>
-                        )}
+                            );
+                        })()}
                     </Paper>
                 </Box>
             </Dialog >
