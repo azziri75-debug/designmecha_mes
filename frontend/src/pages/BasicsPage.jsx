@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import api from '../lib/api';
-import { Plus, Search, Building2, User, MoreHorizontal, X, UserPlus, Phone, Mail, Pencil, Trash, Smartphone, Upload, FileText, MapPin, Factory, Eye, EyeOff } from 'lucide-react';
+import { Plus, Search, Building2, User, MoreHorizontal, X, UserPlus, Phone, Mail, Pencil, Trash, Smartphone, Upload, FileText, MapPin, Factory, Eye, EyeOff, FileSpreadsheet } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { cn, getImageUrl, safeParseJSON } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -635,6 +636,181 @@ const BasicsPageContent = () => {
         }
     };
 
+    const handleExportExcel = () => {
+        const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const setColWidths = (ws, widths) => {
+            ws['!cols'] = widths.map((wch) => ({ wch }));
+        };
+
+        if (activeTab === 'partners') {
+            if (!filteredPartners.length) {
+                alert('출력할 거래처 데이터가 없습니다.');
+                return;
+            }
+            const partnerHeader = ['거래처명', '유형', '사업자번호', '대표자', '전화번호', '팩스번호', '이메일', '주소', '비고'];
+            const partnerRows = filteredPartners.map((p) => [
+                p.name || '',
+                (Array.isArray(p.partner_type) ? p.partner_type : []).map(getPartnerTypeLabel).join(', '),
+                p.registration_number || '',
+                p.representative || '',
+                p.phone || '',
+                p.fax || '',
+                p.email || '',
+                p.address || '',
+                p.description || '',
+            ]);
+            const wsPartners = XLSX.utils.aoa_to_sheet([partnerHeader, ...partnerRows]);
+            setColWidths(wsPartners, [24, 18, 16, 12, 18, 18, 24, 34, 24]);
+
+            const contactHeader = ['거래처명', '담당자명', '부서/직책', '전화번호(사무실)', '휴대전화', '이메일'];
+            const contactRows = [];
+            filteredPartners.forEach((p) => {
+                (p.contacts || []).forEach((c) => {
+                    contactRows.push([
+                        p.name || '',
+                        c.name || '',
+                        c.position || '',
+                        c.phone || '',
+                        c.mobile || '',
+                        c.email || '',
+                    ]);
+                });
+            });
+            const wsContacts = XLSX.utils.aoa_to_sheet([contactHeader, ...contactRows]);
+            setColWidths(wsContacts, [24, 14, 16, 18, 18, 24]);
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, wsPartners, '거래처목록');
+            XLSX.utils.book_append_sheet(wb, wsContacts, '담당자목록');
+            XLSX.writeFile(wb, `거래처목록_${dateStr}.xlsx`);
+            return;
+        }
+
+        if (activeTab === 'staff') {
+            if (!filteredStaff.length) {
+                alert('출력할 사원 데이터가 없습니다.');
+                return;
+            }
+            const header = ['사원번호', '이름', '구분', '부서', '직책', '주업무', '전화번호', '내선번호', '이메일', '입사일', '상태'];
+            const rows = filteredStaff.map((m) => [
+                m.staff_no || '',
+                m.name || '',
+                m.user_type === 'ADMIN' ? '관리자' : '사용자',
+                m.department || '',
+                m.role || '',
+                m.main_duty || '',
+                m.phone || '',
+                m.extension || '',
+                m.email || '',
+                m.join_date || '',
+                m.is_active ? '재직중' : '퇴사',
+            ]);
+            const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+            setColWidths(ws, [14, 14, 10, 14, 12, 22, 18, 10, 24, 12, 10]);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, '사원목록');
+            XLSX.writeFile(wb, `사원목록_${dateStr}.xlsx`);
+            return;
+        }
+
+        if (activeTab === 'equipments') {
+            if (!filteredEquipments.length) {
+                alert('출력할 장비 데이터가 없습니다.');
+                return;
+            }
+            const eqHeader = ['장비명', '코드', '규격/사양', '상태', '구매일', '위치', '비고'];
+            const eqRows = filteredEquipments.map((eq) => [
+                eq.name || '',
+                eq.code || '',
+                eq.spec || eq.specification || '',
+                eq.status || '',
+                eq.purchase_date || '',
+                eq.location || '',
+                eq.description || '',
+            ]);
+            const wsEq = XLSX.utils.aoa_to_sheet([eqHeader, ...eqRows]);
+            setColWidths(wsEq, [22, 14, 24, 12, 12, 18, 24]);
+
+            const histHeader = ['장비명', '장비코드', '일자', '구분', '내역', '비용/금액', '작업자'];
+            const histRows = [];
+            filteredEquipments.forEach((eq) => {
+                (eq.history || []).forEach((h) => {
+                    const typeLabel = h.history_type === 'BREAKDOWN'
+                        ? '고장'
+                        : h.history_type === 'REPAIR'
+                            ? '수리'
+                            : h.history_type === 'MAINTENANCE'
+                                ? '정기점검'
+                                : (h.history_type || '');
+                    histRows.push([
+                        eq.name || '',
+                        eq.code || '',
+                        h.history_date || '',
+                        typeLabel,
+                        h.description || '',
+                        Number(h.cost || 0),
+                        h.worker_name || '',
+                    ]);
+                });
+            });
+            const wsHist = XLSX.utils.aoa_to_sheet([histHeader, ...histRows]);
+            setColWidths(wsHist, [22, 14, 12, 12, 32, 14, 14]);
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, wsEq, '장비목록');
+            XLSX.utils.book_append_sheet(wb, wsHist, '고장수리이력');
+            XLSX.writeFile(wb, `장비목록_${dateStr}.xlsx`);
+            return;
+        }
+
+        if (activeTab === 'instruments') {
+            if (!filteredInstruments.length) {
+                alert('출력할 측정기 데이터가 없습니다.');
+                return;
+            }
+            const instHeader = ['측정기명', '코드', '규격/사양', '일련번호', '교정주기(개월)', '다음 교정일', '상태'];
+            const instRows = filteredInstruments.map((inst) => [
+                inst.name || '',
+                inst.code || '',
+                inst.spec || inst.specification || '',
+                inst.serial_number || '',
+                inst.calibration_cycle_months ?? '',
+                inst.next_calibration_date || '',
+                inst.is_active ? '사용중' : '폐기/미사용',
+            ]);
+            const wsInst = XLSX.utils.aoa_to_sheet([instHeader, ...instRows]);
+            setColWidths(wsInst, [22, 14, 24, 18, 14, 14, 12]);
+
+            const histHeader = ['측정기명', '코드', '일자', '구분', '내역', '비용/금액', '기관/담당자'];
+            const histRows = [];
+            filteredInstruments.forEach((inst) => {
+                (inst.history || []).forEach((h) => {
+                    const typeLabel = h.history_type === 'CALIBRATION'
+                        ? '교정'
+                        : h.history_type === 'REPAIR'
+                            ? '수리'
+                            : '기타';
+                    histRows.push([
+                        inst.name || '',
+                        inst.code || '',
+                        h.history_date || '',
+                        typeLabel,
+                        h.description || '',
+                        Number(h.cost || 0),
+                        h.worker_name || '',
+                    ]);
+                });
+            });
+            const wsHist = XLSX.utils.aoa_to_sheet([histHeader, ...histRows]);
+            setColWidths(wsHist, [22, 14, 12, 12, 32, 14, 16]);
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, wsInst, '측정기목록');
+            XLSX.utils.book_append_sheet(wb, wsHist, '교정수리이력');
+            XLSX.writeFile(wb, `측정기목록_${dateStr}.xlsx`);
+        }
+    };
+
     return (
         <div className="space-y-6 relative">
             <div className="flex items-center justify-between">
@@ -728,26 +904,38 @@ const BasicsPageContent = () => {
                         회계자료
                     </button>
                 </div>
-                {(!isSystemAdmin && (activeTab === 'company' || activeTab === 'staff')) ? (
-                    <button
-                        type="button"
-                        disabled
-                        className="flex items-center gap-2 bg-gray-700 text-gray-400 px-4 py-2 rounded-lg text-sm font-medium cursor-not-allowed opacity-50"
-                        title="시스템 관리자만 등록할 수 있습니다."
-                    >
-                        <Plus className="w-4 h-4" />
-                        <span>권한 없음</span>
-                    </button>
-                ) : (activeTab === 'departments' || activeTab === 'company' || activeTab === 'common_duties' || activeTab === 'accounting') ? null : (
-                    <button
-                        type="button"
-                        onClick={openCreateModal}
-                        className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-blue-900/20"
-                    >
-                        <Plus className="w-4 h-4" />
-                        <span>신규 등록</span>
-                    </button>
-                )}
+                <div className="flex items-center gap-2">
+                    {['partners', 'staff', 'equipments', 'instruments'].includes(activeTab) && (
+                        <button
+                            type="button"
+                            onClick={handleExportExcel}
+                            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-emerald-900/20"
+                        >
+                            <FileSpreadsheet className="w-4 h-4" />
+                            <span>엑셀 다운로드</span>
+                        </button>
+                    )}
+                    {(!isSystemAdmin && (activeTab === 'company' || activeTab === 'staff')) ? (
+                        <button
+                            type="button"
+                            disabled
+                            className="flex items-center gap-2 bg-gray-700 text-gray-400 px-4 py-2 rounded-lg text-sm font-medium cursor-not-allowed opacity-50"
+                            title="시스템 관리자만 등록할 수 있습니다."
+                        >
+                            <Plus className="w-4 h-4" />
+                            <span>권한 없음</span>
+                        </button>
+                    ) : (activeTab === 'departments' || activeTab === 'company' || activeTab === 'common_duties' || activeTab === 'accounting') ? null : (
+                        <button
+                            type="button"
+                            onClick={openCreateModal}
+                            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-blue-900/20"
+                        >
+                            <Plus className="w-4 h-4" />
+                            <span>신규 등록</span>
+                        </button>
+                    )}
+                </div>
             </div>
             {activeTab === 'departments' ? (
                 <Card>

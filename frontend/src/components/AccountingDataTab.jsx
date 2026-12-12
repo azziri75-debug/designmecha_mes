@@ -1,6 +1,21 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import api from '../lib/api';
-import { Save, RotateCcw, Calendar, Calculator, CheckCircle2, Layers, Columns3 } from 'lucide-react';
+import { Save, RotateCcw, Calendar, Calculator, CheckCircle2, Layers, Columns3, FileSpreadsheet } from 'lucide-react';
+import * as XLSX from 'xlsx';
+
+const sanitizeSheetName = (rawName, usedNames) => {
+    const cleaned = String(rawName || 'Sheet').replace(/[\\/?*[\]:]/g, '_').trim() || 'Sheet';
+    let base = cleaned.slice(0, 31);
+    let candidate = base;
+    let counter = 2;
+    while (usedNames.has(candidate)) {
+        const suffix = `_${counter}`;
+        candidate = `${base.slice(0, 31 - suffix.length)}${suffix}`;
+        counter += 1;
+    }
+    usedNames.add(candidate);
+    return candidate;
+};
 
 const EXPENSE_FIELDS_FALLBACK = [
     { key: 'salary', label: '급여및수당' },
@@ -391,6 +406,124 @@ const AccountingDataTab = () => {
 
     const activeDivision = divisions.find(d => d.key === selectedDivisionKey);
 
+    const handleExportExcel = () => {
+        if (!divisions.length) {
+            alert('출력할 회계자료가 없습니다.');
+            return;
+        }
+        const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const wb = XLSX.utils.book_new();
+        const usedSheetNames = new Set();
+
+        const buildCrossDivisionAoa = (title, monthList) => {
+            const byDiv = {};
+            divisions.forEach(d => {
+                const vals = createEmptyValues(expenseFields);
+                monthList.forEach(m => {
+                    const c = recordMatrix[d.key]?.[m];
+                    if (!c) return;
+                    vals.sales_amount += Number(c.sales_amount || 0);
+                    expenseFields.forEach(f => { vals[f.key] += Number(c[f.key] || 0); });
+                });
+                const pur = expenseFields.reduce((acc, f) => acc + vals[f.key], 0);
+                byDiv[d.key] = { ...vals, purchase_total: pur, profit: vals.sales_amount - pur };
+            });
+
+            let totalSales = 0;
+            let totalPurchase = 0;
+            divisions.forEach(d => {
+                totalSales += byDiv[d.key].sales_amount;
+                totalPurchase += byDiv[d.key].purchase_total;
+            });
+            const totalProfit = totalSales - totalPurchase;
+
+            const header = ['구분', '항목', ...divisions.map(d => d.name), '합계', '원가율'];
+            const salesRow = ['매출(A)', '', ...divisions.map(d => Math.round(byDiv[d.key].sales_amount)), Math.round(totalSales), ''];
+            const expenseRows = expenseFields.map((f, idx) => {
+                const rowSum = divisions.reduce((s, d) => s + byDiv[d.key][f.key], 0);
+                return [
+                    idx === 0 ? '매입(B)' : '',
+                    f.label,
+                    ...divisions.map(d => Math.round(byDiv[d.key][f.key])),
+                    Math.round(rowSum),
+                    fmtRate(rowSum, totalSales),
+                ];
+            });
+            const purchaseRow = ['매입(B)', '계', ...divisions.map(d => Math.round(byDiv[d.key].purchase_total)), Math.round(totalPurchase), fmtRate(totalPurchase, totalSales)];
+            const profitRow = ['손익(A-B)', '', ...divisions.map(d => Math.round(byDiv[d.key].profit)), Math.round(totalProfit), fmtRate(totalProfit, totalSales)];
+
+            const ws = XLSX.utils.aoa_to_sheet([[title], [], header, salesRow, ...expenseRows, purchaseRow, profitRow]);
+            ws['!cols'] = [{ wch: 12 }, { wch: 16 }, ...divisions.map(() => ({ wch: 16 })), { wch: 16 }, { wch: 10 }];
+            return ws;
+        };
+
+        const buildDivisionMonthlyAoa = (title, targetDivs) => {
+            const byMonth = {};
+            MONTHS.forEach(m => {
+                const vals = createEmptyValues(expenseFields);
+                targetDivs.forEach(d => {
+                    const c = recordMatrix[d.key]?.[m];
+                    if (!c) return;
+                    vals.sales_amount += Number(c.sales_amount || 0);
+                    expenseFields.forEach(f => { vals[f.key] += Number(c[f.key] || 0); });
+                });
+                const pur = expenseFields.reduce((acc, f) => acc + vals[f.key], 0);
+                byMonth[m] = { ...vals, purchase_total: pur, profit: vals.sales_amount - pur };
+            });
+
+            const annualSales = MONTHS.reduce((s, m) => s + byMonth[m].sales_amount, 0);
+            const annualPur = MONTHS.reduce((s, m) => s + byMonth[m].purchase_total, 0);
+            const annualProfit = annualSales - annualPur;
+
+            const header = ['구분', '항목', ...MONTHS.map(m => `${m}월`), '연간합계', '원가율'];
+            const salesRow = ['매출(A)', '', ...MONTHS.map(m => Math.round(byMonth[m].sales_amount)), Math.round(annualSales), ''];
+            const expenseRows = expenseFields.map((f, idx) => {
+                const rowSum = MONTHS.reduce((s, m) => s + byMonth[m][f.key], 0);
+                return [
+                    idx === 0 ? '매입(B)' : '',
+                    f.label,
+                    ...MONTHS.map(m => Math.round(byMonth[m][f.key])),
+                    Math.round(rowSum),
+                    fmtRate(rowSum, annualSales),
+                ];
+            });
+            const purchaseRow = ['매입(B)', '계', ...MONTHS.map(m => Math.round(byMonth[m].purchase_total)), Math.round(annualPur), fmtRate(annualPur, annualSales)];
+            const profitRow = ['손익(A-B)', '', ...MONTHS.map(m => Math.round(byMonth[m].profit)), Math.round(annualProfit), fmtRate(annualProfit, annualSales)];
+
+            const ws = XLSX.utils.aoa_to_sheet([[title], [], header, salesRow, ...expenseRows, purchaseRow, profitRow]);
+            ws['!cols'] = [{ wch: 12 }, { wch: 16 }, ...MONTHS.map(() => ({ wch: 14 })), { wch: 16 }, { wch: 10 }];
+            return ws;
+        };
+
+        if (viewMode === 'month' && selectedMonth !== 'ALL') {
+            XLSX.utils.book_append_sheet(
+                wb,
+                buildCrossDivisionAoa(`${year}년 ${selectedMonth}월 사업부별 회계자료`, [selectedMonth]),
+                sanitizeSheetName(`${year}년_${selectedMonth}월`, usedSheetNames)
+            );
+        }
+
+        XLSX.utils.book_append_sheet(
+            wb,
+            buildCrossDivisionAoa(`${year}년 연간 사업부별 회계자료 요약`, MONTHS),
+            sanitizeSheetName('연간_사업부별_요약', usedSheetNames)
+        );
+        XLSX.utils.book_append_sheet(
+            wb,
+            buildDivisionMonthlyAoa(`${year}년 전체 합계 월별 회계자료`, divisions),
+            sanitizeSheetName('전체합계_월별', usedSheetNames)
+        );
+        divisions.forEach(div => {
+            XLSX.utils.book_append_sheet(
+                wb,
+                buildDivisionMonthlyAoa(`${year}년 [${div.name}] 월별 회계자료`, [div]),
+                sanitizeSheetName(`${div.name}_월별`, usedSheetNames)
+            );
+        });
+
+        XLSX.writeFile(wb, `회계자료_${year}년_${dateStr}.xlsx`);
+    };
+
     return (
         <div className="space-y-4">
             {/* 상단 컨트롤 바 */}
@@ -441,11 +574,20 @@ const AccountingDataTab = () => {
                         </div>
                     </div>
 
-                    {/* 저장 / 초기화 버튼 */}
+                    {/* 저장 / 초기화 / 엑셀 버튼 */}
                     <div className="flex items-center gap-2">
                         {dirty && (
                             <span className="text-xs text-amber-400 font-medium">미저장 변경사항 있음</span>
                         )}
+                        <button
+                            type="button"
+                            onClick={handleExportExcel}
+                            disabled={loading}
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-lg shadow-lg shadow-emerald-900/20 transition-colors"
+                        >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            엑셀 다운로드
+                        </button>
                         {viewMode === 'division' && selectedDivisionKey !== 'ALL' && activeDivision && (
                             <>
                                 <button

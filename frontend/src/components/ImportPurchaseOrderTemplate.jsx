@@ -304,7 +304,7 @@ const ImportPurchaseOrderTemplate = ({
                         const totalPct = (cw[5] / cwTotal) * 100;
                         return (
                             <div className="flex border-2 border-black border-t-0 font-bold text-[12px] h-10 items-center bg-gray-50">
-                                <div style={{ width: `${leftPct}%`, fontSize: '12px' }} className="border-r border-black text-center uppercase tracking-widest text-gray-600 flex items-center justify-center gap-2 shrink-0">
+                                <div style={{ width: `${leftPct}%`, fontSize: '12px' }} className="h-full border-r border-black text-center uppercase tracking-widest text-black flex items-center justify-center gap-2 shrink-0">
                                     TOTAL AMOUNT
                                     {!isReadOnly && onAddItem && (
                                         <button
@@ -316,7 +316,7 @@ const ImportPurchaseOrderTemplate = ({
                                 </div>
                                 <div style={{ width: `${qtyPct}%` }} className="border-r border-black h-full shrink-0" />
                                 <div style={{ width: `${pricePct}%` }} className="border-r border-black h-full shrink-0" />
-                                <div style={{ width: `${totalPct}%`, fontSize: '12px' }} className="text-right px-2 text-black shrink-0 truncate">
+                                <div style={{ width: `${totalPct}%`, fontSize: '12px' }} className="h-full flex items-center justify-end px-2 text-black shrink-0 truncate">
                                     {isRFQ ? '' : `${fmt(totalAmount)} $`}
                                 </div>
                             </div>

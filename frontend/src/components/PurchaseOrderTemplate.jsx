@@ -360,8 +360,8 @@ const PurchaseOrderTemplate = ({
                     const pricePct = (cw[4] / cwTotal) * 100;
                     const totalPct = (cw[5] / cwTotal) * 100;
                     return (
-                        <div className="flex border-2 border-black border-t-0 font-bold text-[10px] h-10 items-center bg-gray-50">
-                            <div style={{ width: `${leftPct}%` }} className="border-r border-black text-center uppercase tracking-widest text-gray-500 flex items-center justify-center gap-2 shrink-0">
+                        <div className="flex border-2 border-black border-t-0 font-bold text-xs h-10 items-center bg-gray-50" style={{ fontSize: '12px' }}>
+                            <div style={{ width: `${leftPct}%` }} className="h-full border-r border-black text-center uppercase tracking-widest text-black flex items-center justify-center gap-2 shrink-0">
                                 합계 (VAT 별도)
                                 {!isReadOnly && onAddItem && (
                                     <button 
@@ -373,11 +373,11 @@ const PurchaseOrderTemplate = ({
                                     </button>
                                 )}
                             </div>
-                            <div style={{ width: `${qtyPct}%` }} className="border-r border-black text-center text-gray-700 shrink-0 px-1 truncate">
+                            <div style={{ width: `${qtyPct}%` }} className="h-full border-r border-black flex items-center justify-center text-black shrink-0 px-1 truncate">
                                 {fmt(totalQty)}
                             </div>
-                            <div style={{ width: `${pricePct}%` }} className="border-r border-black h-full shrink-0"></div>
-                            <div style={{ width: `${totalPct}%` }} className="text-right px-2 text-black shrink-0 truncate">{fmt(totalAmount)} 원</div>
+                            <div style={{ width: `${pricePct}%` }} className="h-full border-r border-black shrink-0"></div>
+                            <div style={{ width: `${totalPct}%` }} className="h-full flex items-center justify-end px-2 text-black shrink-0 truncate">{fmt(totalAmount)} 원</div>
                         </div>
                     );
                 })()}
