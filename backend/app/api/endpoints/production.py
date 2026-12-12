@@ -338,7 +338,7 @@ def _serialize_partner_lite(partner: Optional[Partner]) -> Optional[dict]:
     return {
         "id": partner.id,
         "name": partner.name,
-        "partner_type": partner.partner_type or ["CUSTOMER"],
+        "partner_type": partner.partner_type if isinstance(partner.partner_type, list) else ["CUSTOMER"],
         "registration_number": partner.registration_number,
         "representative": partner.representative,
         "address": partner.address,
@@ -415,7 +415,7 @@ def _serialize_order_lite(order: Optional[SalesOrder]) -> Optional[dict]:
         "actual_delivery_date": order.actual_delivery_date,
         "delivery_method": order.delivery_method,
         "transaction_date": order.transaction_date,
-        "total_amount": order.total_amount,
+        "total_amount": order.total_amount if order.total_amount is not None else 0.0,
         "note": order.note,
         "status": order.status,
         "attachment_file": order.attachment_file,
@@ -492,7 +492,7 @@ def _serialize_plan_item_lite(
         "process_name": item.process_name,
         "sequence": item.sequence,
         "course_type": item.course_type or "INTERNAL",
-        "quantity": item.quantity or 1,
+        "quantity": item.quantity if item.quantity is not None else 1,
         "gross_quantity": item.gross_quantity or 0,
         "stock_use_quantity": item.stock_use_quantity or 0,
         "stock_deducted": bool(item.stock_deducted),
@@ -516,6 +516,98 @@ def _serialize_plan_item_lite(
         "outsourcing_items": [],
         "work_log_items": [],
         "completed_quantity": completed_qty,
+    }
+
+
+def _serialize_equipment_lite(eq: Optional[Equipment]) -> Optional[dict]:
+    if not eq:
+        return None
+    return {
+        "id": eq.id,
+        "name": eq.name,
+        "code": eq.code,
+        "spec": eq.spec,
+        "process_id": eq.process_id,
+        "status": eq.status or "IDLE",
+        "purchase_date": eq.purchase_date,
+        "location": eq.location,
+        "is_active": eq.is_active if eq.is_active is not None else True,
+    }
+
+
+def _serialize_purchase_item_simple(pi: PurchaseOrderItem) -> dict:
+    po = pi.purchase_order
+    return {
+        "id": pi.id,
+        "purchase_order_id": pi.purchase_order_id,
+        "quantity": pi.quantity,
+        "received_quantity": pi.received_quantity or 0,
+        "status": getattr(pi, "status", None),
+        "purchase_order": {
+            "id": po.id,
+            "order_no": po.order_no,
+            "status": po.status,
+        } if po else None,
+    }
+
+
+def _serialize_outsourcing_item_simple(oi: OutsourcingOrderItem) -> dict:
+    oo = oi.outsourcing_order
+    st = oi.status.value if hasattr(oi.status, "value") else oi.status
+    return {
+        "id": oi.id,
+        "outsourcing_order_id": oi.outsourcing_order_id,
+        "quantity": oi.quantity,
+        "received_quantity": oi.received_quantity or 0,
+        "status": st,
+        "outsourcing_order": {
+            "id": oo.id,
+            "order_no": oo.order_no,
+            "status": oo.status,
+        } if oo else None,
+    }
+
+
+def _serialize_work_log_item_simple(wl: WorkLogItem) -> dict:
+    return {
+        "id": wl.id,
+        "work_log_id": wl.work_log_id,
+        "plan_item_id": wl.plan_item_id,
+        "worker_id": wl.worker_id,
+        "start_time": wl.start_time,
+        "end_time": wl.end_time,
+        "good_quantity": wl.good_quantity or 0,
+        "bad_quantity": wl.bad_quantity or 0,
+        "unit_price": wl.unit_price or 0.0,
+        "note": wl.note,
+        "attachment_file": wl.attachment_file,
+        "work_log": {
+            "id": wl.work_log.id,
+            "work_date": wl.work_log.work_date,
+            "attachment_file": wl.work_log.attachment_file,
+        } if wl.work_log else None,
+        "worker": _serialize_staff_lite(wl.worker),
+    }
+
+
+def _serialize_plan_item_full(item: ProductionPlanItem) -> dict:
+    d = _serialize_plan_item_lite(
+        item,
+        completed_qty=calculate_completed_quantity(item),
+        include_plan=False,
+    )
+    d["equipment"] = _serialize_equipment_lite(item.equipment)
+    d["worker"] = _serialize_staff_lite(item.worker)
+    d["purchase_items"] = [_serialize_purchase_item_simple(pi) for pi in (item.purchase_items or [])]
+    d["outsourcing_items"] = [_serialize_outsourcing_item_simple(oi) for oi in (item.outsourcing_items or [])]
+    d["work_log_items"] = [_serialize_work_log_item_simple(wl) for wl in (item.work_log_items or [])]
+    return d
+
+
+def _serialize_plan_full(plan: ProductionPlan) -> dict:
+    return {
+        **_serialize_plan_simple_lite(plan),
+        "items": [_serialize_plan_item_full(it) for it in (plan.items or [])],
     }
 
 
@@ -673,19 +765,22 @@ async def read_production_plans(
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.worker),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-            selectinload(ProductionPlan.items).options(noload(ProductionPlanItem.plan)),
             selectinload(ProductionPlan.order).options(
-                selectinload(SalesOrder.partner)
+                selectinload(SalesOrder.partner).options(noload(Partner.contacts))
             ),
             selectinload(ProductionPlan.stock_production).options(
-                selectinload(StockProduction.product),
-                selectinload(StockProduction.partner)
+                selectinload(StockProduction.product).options(
+                    noload(Product.standard_processes),
+                    noload(Product.bom_items),
+                    noload(Product.price_history)
+                ),
+                selectinload(StockProduction.partner).options(noload(Partner.contacts))
             ),
             selectinload(ProductionPlan.stock_production_order).options(
-                selectinload(StockProductionOrder.partner)
+                selectinload(StockProductionOrder.partner).options(noload(Partner.contacts))
             ),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.work_log_items).options(
-                selectinload(WorkLogItem.work_log).selectinload(WorkLog.worker),
+                selectinload(WorkLogItem.work_log),
                 selectinload(WorkLogItem.worker)
             )
         ]
@@ -726,12 +821,7 @@ async def read_production_plans(
             })
         return serialized_plans
     else:
-        # Calculate completed_quantity for each item
-        for plan in plans:
-            for item in plan.items:
-                item.completed_quantity = calculate_completed_quantity(item)
-            
-    return plans
+        return [_serialize_plan_full(plan) for plan in plans]
 
 
 @router.get("/plans/{plan_id}", response_model=schemas.ProductionPlan)
@@ -752,19 +842,22 @@ async def read_production_plan(
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.worker),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-            selectinload(ProductionPlan.items).options(noload(ProductionPlanItem.plan)),
             selectinload(ProductionPlan.order).options(
-                selectinload(SalesOrder.partner)
+                selectinload(SalesOrder.partner).options(noload(Partner.contacts))
             ),
             selectinload(ProductionPlan.stock_production).options(
-                selectinload(StockProduction.product),
-                selectinload(StockProduction.partner)
+                selectinload(StockProduction.product).options(
+                    noload(Product.standard_processes),
+                    noload(Product.bom_items),
+                    noload(Product.price_history)
+                ),
+                selectinload(StockProduction.partner).options(noload(Partner.contacts))
             ),
             selectinload(ProductionPlan.stock_production_order).options(
-                selectinload(StockProductionOrder.partner)
+                selectinload(StockProductionOrder.partner).options(noload(Partner.contacts))
             ),
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.work_log_items).options(
-                selectinload(WorkLogItem.work_log).selectinload(WorkLog.worker),
+                selectinload(WorkLogItem.work_log),
                 selectinload(WorkLogItem.worker)
             )
         )
@@ -773,9 +866,7 @@ async def read_production_plan(
     plan = result.scalars().first()
     if not plan:
         raise HTTPException(status_code=404, detail="Production plan not found")
-    for item in plan.items:
-        item.completed_quantity = calculate_completed_quantity(item)
-    return plan
+    return _serialize_plan_full(plan)
 
 @router.post("/plans", response_model=schemas.ProductionPlan)
 async def create_production_plan(
