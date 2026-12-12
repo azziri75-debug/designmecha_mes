@@ -212,16 +212,15 @@ const ImportPurchaseOrderTemplate = ({
                 <div className="flex flex-row justify-between mb-3 text-xs">
                     {/* Left: Vendor info */}
                     <div style={{ flex: 1, fontSize: '11px', lineHeight: '1.8' }}>
-                        <div style={{ display: 'flex', alignItems: 'baseline', whiteSpace: 'nowrap', gap: '4px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', gap: '4px' }}>
                             <strong>PO No. :</strong>
-                            <span style={{ textDecoration: 'underline', display: 'inline-block' }}>
-                                <EditableText
-                                    value={data.order_no || ''}
-                                    onChange={(v) => handleMetaChange('order_no', v)}
-                                    isReadOnly={isReadOnly}
-                                    className="inline-block"
-                                />
-                            </span>
+                            <EditableText
+                                value={data.order_no || ''}
+                                onChange={(v) => handleMetaChange('order_no', v)}
+                                isReadOnly={isReadOnly}
+                                className="w-auto min-h-0 border-b border-black px-0.5"
+                                style={{ fontSize: '11px', lineHeight: '1.3', minWidth: '80px' }}
+                            />
                         </div>
                         <div style={{ marginTop: '4px' }}>
                             <strong>VENDOR :</strong>&nbsp;

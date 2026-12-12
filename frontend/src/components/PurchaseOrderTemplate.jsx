@@ -274,9 +274,10 @@ const PurchaseOrderTemplate = ({
             {/* Header */}
             <div className="flex items-start justify-between mb-4 w-full idf-header-container">
                 {/* Left: NO */}
-                <div className="pt-8 idf-header-no text-gray-400" style={{ minWidth: '80px', fontSize: '6px' }}>
-                    <p className="font-bold whitespace-nowrap">
-                        NO : <EditableText
+                <div className="pt-8 idf-header-no text-gray-700 shrink-0" style={{ minWidth: '120px' }}>
+                    <div className="flex items-center gap-1 font-bold whitespace-nowrap" style={{ fontSize: '11px', lineHeight: '1.3' }}>
+                        <span className="shrink-0">NO :</span>
+                        <EditableText
                             value={(() => {
                                 if (data.order_no) {
                                     // "PO-YYYYMMDD-001" or "OS-YYYYMMDD-001" → "YYYYMMDD-001"
@@ -289,10 +290,10 @@ const PurchaseOrderTemplate = ({
                             placeholder=""
                             onChange={(v) => handleMetaChange('order_no', v)}
                             isReadOnly={isReadOnly}
-                            className="inline-block border-b border-gray-100"
-                            style={{ minWidth: '40px', fontSize: '6px' }}
+                            className="w-auto min-h-0 border-b border-gray-400 px-1"
+                            style={{ minWidth: '75px', fontSize: '11px', lineHeight: '1.3' }}
                         />
-                    </p>
+                    </div>
                 </div>
 
                 {/* Center: Title */}

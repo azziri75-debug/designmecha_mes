@@ -44,29 +44,56 @@ class ErrorBoundary extends React.Component {
 
 // Auto-hyphenation helper
 const autoHyphen = (value, type) => {
-    const rawValue = value.replace(/[^0-9]/g, '');
-    let result = '';
+    const strValue = String(value || '');
 
     if (type === 'bizNum') {
+        const rawValue = strValue.replace(/[^0-9]/g, '');
         if (rawValue.length < 4) {
             return rawValue;
         } else if (rawValue.length < 6) {
-            result = rawValue.substr(0, 3) + '-' + rawValue.substr(3);
+            return rawValue.substr(0, 3) + '-' + rawValue.substr(3);
         } else {
-            result = rawValue.substr(0, 3) + '-' + rawValue.substr(3, 2) + '-' + rawValue.substr(5);
+            return rawValue.substr(0, 3) + '-' + rawValue.substr(3, 2) + '-' + rawValue.substr(5);
         }
     } else if (type === 'phone') {
+        const sanitized = strValue.replace(/[^0-9+\-()\s.]/g, '');
+        const rawValue = sanitized.replace(/[^0-9]/g, '');
+
+        const isInternationalOrCustom =
+            sanitized.trimStart().startsWith('+') ||
+            sanitized.trimStart().startsWith('00') ||
+            /[\s().]/.test(sanitized) ||
+            (rawValue.length > 0 && !rawValue.startsWith('0')) ||
+            (rawValue.startsWith('02') && rawValue.length > 10) ||
+            rawValue.length > 11;
+
+        if (isInternationalOrCustom) {
+            return sanitized.slice(0, 30);
+        }
+
+        if (rawValue.startsWith('02')) {
+            if (rawValue.length < 3) {
+                return rawValue;
+            } else if (rawValue.length < 6) {
+                return rawValue.slice(0, 2) + '-' + rawValue.slice(2);
+            } else if (rawValue.length < 10) {
+                return rawValue.slice(0, 2) + '-' + rawValue.slice(2, 5) + '-' + rawValue.slice(5);
+            } else {
+                return rawValue.slice(0, 2) + '-' + rawValue.slice(2, 6) + '-' + rawValue.slice(6);
+            }
+        }
+
         if (rawValue.length < 4) {
             return rawValue;
         } else if (rawValue.length < 7) {
-            result = rawValue.substr(0, 3) + '-' + rawValue.substr(3);
+            return rawValue.slice(0, 3) + '-' + rawValue.slice(3);
         } else if (rawValue.length < 11) {
-            result = rawValue.substr(0, 3) + '-' + rawValue.substr(3, 3) + '-' + rawValue.substr(6);
+            return rawValue.slice(0, 3) + '-' + rawValue.slice(3, 6) + '-' + rawValue.slice(6);
         } else {
-            result = rawValue.substr(0, 3) + '-' + rawValue.substr(3, 4) + '-' + rawValue.substr(7);
+            return rawValue.slice(0, 3) + '-' + rawValue.slice(3, 7) + '-' + rawValue.slice(7);
         }
     }
-    return result;
+    return strValue;
 }
 
 const BasicsPageContent = () => {
@@ -230,7 +257,7 @@ const BasicsPageContent = () => {
         if (name === 'registration_number') {
             finalValue = autoHyphen(value, 'bizNum').slice(0, 12); // Limit length
         } else if (name === 'phone' || name === 'mobile' || name === 'fax') {
-            finalValue = autoHyphen(value, 'phone').slice(0, 14); // Limit length
+            finalValue = autoHyphen(value, 'phone').slice(0, 30);
         }
 
         setFormData(prev => {
@@ -850,11 +877,11 @@ const BasicsPageContent = () => {
                                     <div className="space-y-4">
                                         <div className="space-y-2">
                                             <label className="text-sm font-medium text-gray-400">전화번호</label>
-                                            <input name="phone" value={formData.phone || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 transition-all" />
+                                            <input name="phone" value={formData.phone || ''} onChange={handleInputChange} maxLength="30" className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 transition-all" />
                                         </div>
                                         <div className="space-y-2">
                                             <label className="text-sm font-medium text-gray-400">팩스</label>
-                                            <input name="fax" value={formData.fax || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 transition-all" />
+                                            <input name="fax" value={formData.fax || ''} onChange={handleInputChange} maxLength="30" className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-4 py-2.5 focus:ring-2 focus:ring-blue-500 transition-all" />
                                         </div>
                                         <div className="space-y-2">
                                             <label className="text-sm font-medium text-gray-400">이메일</label>
@@ -1605,11 +1632,11 @@ const BasicsPageContent = () => {
                                         <div className="grid grid-cols-2 gap-4">
                                             <div className="space-y-2">
                                                 <label className="text-sm font-medium text-gray-300">전화번호</label>
-                                                <input name="phone" value={formData.phone || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-gray-600" placeholder="02-0000-0000" maxLength="14" />
+                                                <input name="phone" value={formData.phone || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-gray-600" placeholder="02-0000-0000 또는 +1-000-000-0000" maxLength="30" />
                                             </div>
                                             <div className="space-y-2">
                                                 <label className="text-sm font-medium text-gray-300">팩스번호</label>
-                                                <input name="fax" value={formData.fax || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-gray-600" placeholder="02-0000-0000" maxLength="14" />
+                                                <input name="fax" value={formData.fax || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all placeholder:text-gray-600" placeholder="02-0000-0000 또는 +1-000-000-0000" maxLength="30" />
                                             </div>
                                         </div>
                                         <div className="space-y-2">
@@ -1756,11 +1783,11 @@ const BasicsPageContent = () => {
                                         </div>
                                         <div className="space-y-2">
                                             <label className="text-sm font-medium text-gray-300">전화번호 (사무실)</label>
-                                            <input name="phone" value={formData.phone || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all" placeholder="02-0000-0000" maxLength="13" />
+                                            <input name="phone" value={formData.phone || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all" placeholder="02-0000-0000 또는 +1-000-000-0000" maxLength="30" />
                                         </div>
                                         <div className="space-y-2">
                                             <label className="text-sm font-medium text-gray-300">휴대전화</label>
-                                            <input name="mobile" value={formData.mobile || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all" placeholder="010-0000-0000" maxLength="13" />
+                                            <input name="mobile" value={formData.mobile || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all" placeholder="010-0000-0000 또는 +1-000-000-0000" maxLength="30" />
                                         </div>
                                         <div className="space-y-2">
                                             <label className="text-sm font-medium text-gray-300">이메일</label>
@@ -1962,7 +1989,7 @@ const BasicsPageContent = () => {
                                             <div className="space-y-4">
                                                 <div className="space-y-2">
                                                     <label className="text-sm font-medium text-gray-300">연락처</label>
-                                                    <input name="phone" value={formData.phone || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all" placeholder="010-0000-0000" maxLength="13" />
+                                                    <input name="phone" value={formData.phone || ''} onChange={handleInputChange} className="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500 transition-all" placeholder="010-0000-0000 또는 +82-10-0000-0000" maxLength="30" />
                                                 </div>
                                                 <div className="space-y-2">
                                                     <label className="text-sm font-medium text-gray-300">내선번호</label>
