@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
+import { applyNumberFormatToSheet, formatDisplayWidth } from '../lib/excelUtils';
 import ResizableTable from '../components/ResizableTable';
 import { formatCurrency } from '../utils/currency';
 import SettlementChartTab from '../components/SettlementChartTab';
@@ -108,7 +109,7 @@ const CostAnalysisTab = ({ majorGroupId, groups, onDrillDown, exchangeRate = 135
             '규격': r.specification || '',
             '통화': r.currency || 'KRW',
             '생산수량': r.quantity,
-            '수주단가(원통화)': r.currency === 'USD' ? `$${r.latest_unit_price}` : (r.latest_unit_price || 0),
+            '수주단가(원통화)': r.currency === 'USD' ? `$${Number(r.latest_unit_price || 0).toLocaleString()}` : (r.latest_unit_price || 0),
             '수주단가(원화환산)': r.latest_unit_price_krw || r.latest_unit_price || 0,
             '단위원가(원)': r.cost_per_unit || 0,
             '단위원가(USD)': r.currency === 'USD' ? (r.cost_per_unit_usd || 0) : '',
@@ -118,6 +119,7 @@ const CostAnalysisTab = ({ majorGroupId, groups, onDrillDown, exchangeRate = 135
             '최근완료일': r.latest_completion_date || '',
         }));
         const ws = XLSX.utils.json_to_sheet(rows);
+        applyNumberFormatToSheet(ws, { colIndices: [5, 6, 7, 8, 9, 10, 12], startRow: 1 });
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, '원가분석');
         XLSX.writeFile(wb, `원가분석_${format(new Date(), 'yyyyMMdd')}.xlsx`);
@@ -635,13 +637,14 @@ const SettlementPage = () => {
             });
 
             const ws = XLSX.utils.aoa_to_sheet([head1, [], head2, head3, ...body]);
+            applyNumberFormatToSheet(ws, { colIndices: Array.from({ length: 13 }, (_, i) => i + 3), startRow: 4 });
 
             // 열 너비 자동 맞춤
             const colWidths = head3.map((h, i) => {
                 const maxLen = Math.max(
                     h.length * 2,
                     ...body.map(row => {
-                        const val = String(row[i] ?? '');
+                        const val = formatDisplayWidth(row[i]);
                         return val.split('').reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
                     })
                 );
@@ -687,13 +690,14 @@ const SettlementPage = () => {
             header3,
             ...body
         ]);
+        applyNumberFormatToSheet(ws, { headerRow: 3, startRow: 4 });
 
         // 열 너비 자동 맞춤
         const colWidths = header3.map((h, i) => {
             const maxLen = Math.max(
                 h.length * 2,
                 ...body.map(row => {
-                    const val = String(row[i] ?? '');
+                    const val = formatDisplayWidth(row[i]);
                     return val.split('').reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
                 })
             );

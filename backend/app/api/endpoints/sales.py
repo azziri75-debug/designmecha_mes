@@ -297,27 +297,42 @@ async def export_estimate_excel(
             spec = item.product.specification if item.product else "-"
             ws.cell(row=row_idx, column=3, value=spec)
             
-            ws.cell(row=row_idx, column=4, value=item.quantity)
+            qty_cell = ws.cell(row=row_idx, column=4, value=item.quantity)
+            qty_cell.number_format = "#,##0" if float(item.quantity or 0).is_integer() else "#,##0.##"
             ws.cell(row=row_idx, column=5, value="EA")
             
-            ws.cell(row=row_idx, column=6, value=f"{item.unit_price:,.0f}").alignment = right_align
-            ws.cell(row=row_idx, column=7, value=f"{(item.quantity * item.unit_price):,.0f}").alignment = right_align
+            price_val = item.unit_price or 0
+            price_cell = ws.cell(row=row_idx, column=6, value=price_val)
+            price_cell.alignment = right_align
+            price_cell.number_format = "#,##0" if float(price_val).is_integer() else "#,##0.##"
+            amt_val = (item.quantity or 0) * price_val
+            amt_cell = ws.cell(row=row_idx, column=7, value=amt_val)
+            amt_cell.alignment = right_align
+            amt_cell.number_format = "#,##0" if float(amt_val).is_integer() else "#,##0.##"
             
             ws.cell(row=row_idx, column=8, value=item.note or "-").alignment = left_align
             
             style_range(ws, f'A{row_idx}:H{row_idx}')
+            ws.cell(row=row_idx, column=2).alignment = left_align
+            qty_cell.alignment = right_align
+            price_cell.alignment = right_align
+            amt_cell.alignment = right_align
+            ws.cell(row=row_idx, column=8).alignment = left_align
             row_idx += 1
 
         ws.merge_cells(f'A{row_idx}:E{row_idx}')
         ws[f'A{row_idx}'] = "합계"
+        ws.cell(row=row_idx, column=6, value="")
+        total_val = estimate.total_amount or 0
+        total_cell = ws.cell(row=row_idx, column=7, value=total_val)
+        total_cell.number_format = "#,##0" if float(total_val).is_integer() else "#,##0.##"
+        ws.cell(row=row_idx, column=8, value="")
+        style_range(ws, f'A{row_idx}:H{row_idx}')
         ws[f'A{row_idx}'].font = bold_font
         ws[f'A{row_idx}'].fill = gray_fill
         ws[f'A{row_idx}'].alignment = center_align
-        ws.cell(row=row_idx, column=6, value="")
-        ws.cell(row=row_idx, column=7, value=f"{estimate.total_amount:,.0f}").alignment = right_align
-        ws.cell(row=row_idx, column=7).font = bold_font
-        ws.cell(row=row_idx, column=8, value="")
-        style_range(ws, f'A{row_idx}:H{row_idx}')
+        total_cell.alignment = right_align
+        total_cell.font = bold_font
         
         row_idx += 2
         ws.merge_cells(f'A{row_idx}:A{row_idx+1}')

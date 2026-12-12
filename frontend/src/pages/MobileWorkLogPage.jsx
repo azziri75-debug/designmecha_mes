@@ -67,7 +67,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useWorkOrderBadge } from '../contexts/WorkOrderBadgeContext';
 import { useSSE } from '../hooks/useSSE';
-import useOverlayBack from '../hooks/useOverlayBack';
+import useOverlayBack, { markProgrammaticPop, shouldReplaceExitGuard } from '../hooks/useOverlayBack';
 import api from '../lib/api';
 import { safeParseJSON } from '../lib/utils';
 import { getCached, setCached, invalidateCache, MASTER_TTL_MS, LIST_TTL_MS } from '../lib/mobileCache';
@@ -109,7 +109,7 @@ const MobileWorkLogPage = () => {
     const setTab = (newTab) => {
         const params = new URLSearchParams(searchParams);
         params.set('tab', newTab);
-        setSearchParams(params);
+        setSearchParams(params, { replace: true });
     };
 
     const [loading, setLoading] = useState(false);
@@ -233,11 +233,12 @@ const MobileWorkLogPage = () => {
         if (plan) {
             params.set('tab', '0');
             params.set('planId', plan.id);
+            setSearchParams(params, { replace: shouldReplaceExitGuard() });
         } else {
             params.delete('planId');
             params.delete('itemId');
+            setSearchParams(params, { replace: true });
         }
-        setSearchParams(params);
     };
 
     const setSelectedItem = (item) => {
@@ -246,10 +247,11 @@ const MobileWorkLogPage = () => {
             params.set('tab', '0');
             params.set('planId', selectedPlanId);
             params.set('itemId', item.id);
+            setSearchParams(params, { replace: shouldReplaceExitGuard() });
         } else {
             params.delete('itemId');
+            setSearchParams(params, { replace: true });
         }
-        setSearchParams(params);
     };
 
     const handleLogout = () => {
@@ -470,13 +472,13 @@ const MobileWorkLogPage = () => {
     const handleNewDraft = () => {
         const params = new URLSearchParams(searchParams);
         params.set('create', 'true');
-        setSearchParams(params);
+        setSearchParams(params, { replace: shouldReplaceExitGuard() });
     };
 
     const handleDocClick = (doc) => {
         const params = new URLSearchParams(searchParams);
         params.set('docId', doc.id);
-        setSearchParams(params);
+        setSearchParams(params, { replace: shouldReplaceExitGuard() });
     };
 
     const closeModals = (useHistoryBack = false) => {
@@ -488,6 +490,7 @@ const MobileWorkLogPage = () => {
             (searchParams.get('docId') || searchParams.get('create')) &&
             (window.history.state?.idx ?? 0) > 0
         ) {
+            markProgrammaticPop();
             navigate(-1);
             return;
         }
@@ -1620,7 +1623,7 @@ const MobileWorkLogPage = () => {
                                                 setShowForm(true);
                                                 const params = new URLSearchParams(searchParams);
                                                 params.set('step', 'form');
-                                                setSearchParams(params);
+                                                setSearchParams(params, { replace: shouldReplaceExitGuard() });
                                             }}
                                             sx={{ py: 1.5, borderRadius: 2, fontWeight: 'bold' }}
                                         >
@@ -1639,6 +1642,7 @@ const MobileWorkLogPage = () => {
                                                 searchParams.get('step') === 'form' &&
                                                 (window.history.state?.idx ?? 0) > 0
                                             ) {
+                                                markProgrammaticPop();
                                                 navigate(-1);
                                             } else {
                                                 const params = new URLSearchParams(searchParams);
@@ -2004,7 +2008,10 @@ const MobileWorkLogPage = () => {
                                                         // 생산현황 탭으로 이동 후 해당 plan의 item 선택
                                                         const planId = wo.plan_id;
                                                         const itemId = wo.id;
-                                                        setSearchParams({ tab: 0, planId: String(planId), itemId: String(itemId) });
+                                                        setSearchParams(
+                                                            { tab: 0, planId: String(planId), itemId: String(itemId) },
+                                                            { replace: shouldReplaceExitGuard() }
+                                                        );
                                                     }}
                                                     sx={{ mt: 0.5, bgcolor: '#1e40af', '&:hover': { bgcolor: '#1d4ed8' }, fontSize: '0.78rem', py: 0.5 }}
                                                 >

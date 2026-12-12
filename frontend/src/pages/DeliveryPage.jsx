@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Card, Button, Typography, TextField, Grid, Divider, CircularProgress, IconButton, Tooltip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
 import { Search, Plus, Printer, FileText, CheckCircle2, Clock, AlertCircle, TrendingUp, Package, Truck, ChevronDown, ChevronRight, FileDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { applyNumberFormatToSheet, formatDisplayWidth } from '../lib/excelUtils';
 import { format } from 'date-fns';
 import api from '../lib/api';
 import { cn } from '../lib/utils';
@@ -188,12 +189,13 @@ const DeliveryPage = () => {
         body.push(['합계', '', '', '', '', '', '', '', '', '', totalOrderAmt, totalDelivered, '', '', '']);
 
         const ws = XLSX.utils.aoa_to_sheet([header1, [], header2, header3, ...body]);
+        applyNumberFormatToSheet(ws, { colIndices: [8, 9, 10, 11, 12], startRow: 4 });
 
         const colWidths = header3.map((h, i) => {
             const maxLen = Math.max(
                 h.length * 2,
                 ...body.map(row => {
-                    const val = String(row[i] ?? '');
+                    const val = formatDisplayWidth(row[i]);
                     return val.split('').reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
                 })
             );

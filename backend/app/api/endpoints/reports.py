@@ -96,6 +96,11 @@ async def export_stats_excel(
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         summary.to_excel(writer, index=False, sheet_name='MonthlyStats')
+        ws = writer.sheets['MonthlyStats']
+        for row_idx in range(2, ws.max_row + 1):
+            cell = ws.cell(row=row_idx, column=3)
+            if isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool):
+                cell.number_format = "#,##0" if float(cell.value).is_integer() else "#,##0.##"
     
     output.seek(0)
     filename = f"stats_{now_kst().strftime('%Y%m%d')}.xlsx"

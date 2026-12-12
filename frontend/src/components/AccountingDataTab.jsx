@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import api from '../lib/api';
 import { Save, RotateCcw, Calendar, Calculator, CheckCircle2, Layers, Columns3, FileSpreadsheet } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { applyNumberFormatToSheet } from '../lib/excelUtils';
 
 const sanitizeSheetName = (rawName, usedNames) => {
     const cleaned = String(rawName || 'Sheet').replace(/[\\/?*[\]:]/g, '_').trim() || 'Sheet';
@@ -453,6 +454,8 @@ const AccountingDataTab = () => {
             const profitRow = ['손익(A-B)', '', ...divisions.map(d => Math.round(byDiv[d.key].profit)), Math.round(totalProfit), fmtRate(totalProfit, totalSales)];
 
             const ws = XLSX.utils.aoa_to_sheet([[title], [], header, salesRow, ...expenseRows, purchaseRow, profitRow]);
+            const numCols = [...divisions.map((_, i) => i + 2), divisions.length + 2];
+            applyNumberFormatToSheet(ws, { colIndices: numCols, startRow: 3 });
             ws['!cols'] = [{ wch: 12 }, { wch: 16 }, ...divisions.map(() => ({ wch: 16 })), { wch: 16 }, { wch: 10 }];
             return ws;
         };
@@ -491,6 +494,8 @@ const AccountingDataTab = () => {
             const profitRow = ['손익(A-B)', '', ...MONTHS.map(m => Math.round(byMonth[m].profit)), Math.round(annualProfit), fmtRate(annualProfit, annualSales)];
 
             const ws = XLSX.utils.aoa_to_sheet([[title], [], header, salesRow, ...expenseRows, purchaseRow, profitRow]);
+            const monthNumCols = Array.from({ length: 13 }, (_, i) => i + 2);
+            applyNumberFormatToSheet(ws, { colIndices: monthNumCols, startRow: 3 });
             ws['!cols'] = [{ wch: 12 }, { wch: 16 }, ...MONTHS.map(() => ({ wch: 14 })), { wch: 16 }, { wch: 10 }];
             return ws;
         };

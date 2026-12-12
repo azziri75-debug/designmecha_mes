@@ -34,6 +34,22 @@ H_FONT  = Font(color="FFFFFF", bold=True, name="맑은 고딕", size=9)
 V_FONT  = Font(color="D1D5DB", name="맑은 고딕", size=9)
 C_ALIGN = Alignment(horizontal="center", vertical="center")
 L_ALIGN = Alignment(horizontal="left",   vertical="center")
+R_ALIGN = Alignment(horizontal="right",  vertical="center")
+
+_QTY_AMT_INCLUDE = (
+    "수량", "금액", "단가", "비용", "합계", "총액", "재고", "잔량",
+    "매출", "매입", "원가", "급여", "공급가", "세액", "수수료",
+    "여비", "운반", "소모품", "복리", "감가", "외주비", "원재료",
+    "입고", "출고", "불량",
+)
+_QTY_AMT_EXCLUDE = ("ID", "번호", "코드", "일자", "날짜", "전화", "율", "%", "연도", "월")
+
+
+def _is_qty_or_amount_header(header: str) -> bool:
+    h = str(header or "").strip()
+    if not h or any(ex in h for ex in _QTY_AMT_EXCLUDE):
+        return False
+    return any(inc in h for inc in _QTY_AMT_INCLUDE)
 
 
 def _apply_sheet(ws, headers: list, rows: list, col_widths: list | None = None):
@@ -43,12 +59,21 @@ def _apply_sheet(ws, headers: list, rows: list, col_widths: list | None = None):
         cell.alignment = C_ALIGN; cell.border = THIN_BORDER
     ws.row_dimensions[1].height = 18
 
+    numeric_cols = {
+        c for c, h in enumerate(headers, 1) if _is_qty_or_amount_header(h)
+    }
+
     for r, row_vals in enumerate(rows, 2):
         fill = ALT_FILL if r % 2 == 0 else ALT2_FILL
         for c, val in enumerate(row_vals, 1):
             cell = ws.cell(row=r, column=c, value=val)
             cell.font = V_FONT; cell.fill = fill
-            cell.border = THIN_BORDER; cell.alignment = L_ALIGN
+            cell.border = THIN_BORDER
+            if c in numeric_cols and isinstance(val, (int, float)) and not isinstance(val, bool):
+                cell.number_format = "#,##0" if float(val).is_integer() else "#,##0.##"
+                cell.alignment = R_ALIGN
+            else:
+                cell.alignment = L_ALIGN
         ws.row_dimensions[r].height = 16
 
     widths = col_widths or [18] * len(headers)

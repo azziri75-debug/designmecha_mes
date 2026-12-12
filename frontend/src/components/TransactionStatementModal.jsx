@@ -59,7 +59,7 @@ const tblStyle = (c) => ({
     tableLayout: 'fixed',
 });
 const td = (c, extra = {}) => ({
-    border: `1.5px solid ${c}`,
+    border: `1px solid ${c}`,
     padding: '2px 3px',
     fontSize: '10.5px',
     color: c,
@@ -712,15 +712,18 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
     // ════════════════════════════════════════
     const StatementForm = ({ color, typeLabel, remarks, onRemarksChange }) => {
         const C = color === 'blue' ? '#0000ff' : '#ff0000';
+        const B = `1px solid ${C}`;
         const sealSrc = companyStampUrl || makeSealURI(supplierInfo.company_name);
 
         const ROW_H = '24px';
+        const colSum = colOrder.reduce((acc, k) => acc + (Number(colWidths[k]) || 50), 0) || 1;
+        const pct = (k) => `${((Number(colWidths[k]) || 50) / colSum) * 100}%`;
 
         return (
             <div 
                 className="tsm-form-paper print-safe-area"
                 style={{
-                border: `1.8px solid ${C}`,
+                border: B,
                 width: '100%', height: '100%',
                 backgroundColor: 'white',
                 background: 'white',
@@ -728,7 +731,6 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                 display: 'flex', flexDirection: 'column',
                 fontFamily: '"Malgun Gothic","맑은 고딕",sans-serif',
                 boxSizing: 'border-box',
-                padding: '15px !important',
                 overflow: 'hidden',
                 WebkitPrintColorAdjust: 'exact',
                 printColorAdjust: 'exact',
@@ -744,6 +746,26 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                     /* 세로 중앙정렬 강제 */
                     .tsm-form-paper td { vertical-align: middle !important; }
                     .tsm-form-paper textarea { vertical-align: middle; }
+                    /* 내부 그리드 테이블 1px 통일 및 외곽선 중복 제거 */
+                    .tsm-form-paper .tsm-grid-table th,
+                    .tsm-form-paper .tsm-grid-table td {
+                        border: 1px solid ${C};
+                    }
+                    .tsm-form-paper .tsm-grid-table thead tr:first-child > th,
+                    .tsm-form-paper .tsm-grid-table > tbody:first-child tr:first-child > td {
+                        border-top: none !important;
+                    }
+                    .tsm-form-paper .tsm-grid-table tbody tr:last-child > td {
+                        border-bottom: none !important;
+                    }
+                    .tsm-form-paper .tsm-grid-table th:first-child,
+                    .tsm-form-paper .tsm-grid-table td:first-child {
+                        border-left: none !important;
+                    }
+                    .tsm-form-paper .tsm-grid-table th:last-child,
+                    .tsm-form-paper .tsm-grid-table td:last-child {
+                        border-right: none !important;
+                    }
                     /* fix: prevent html-to-image SVG culling on mathematically empty cells */
                     .tsm-form-paper td:empty::before { 
                         content: "\\00a0"; 
@@ -751,98 +773,101 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                     }
                 `}</style>
                 {/* ── 상단: No/일자 + 거래명세표 타이틀 + 공급자 테이블 ── */}
-                <div style={{ padding: '2px 8px', fontSize: '10px', fontWeight: '900', color: C, textAlign: 'left' }}>{typeLabel}</div>
-                <div style={{ display: 'flex', alignItems: 'stretch', borderBottom: `1.5px solid ${C}` }}>
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                        <div style={{ display: 'flex', height: '22px', borderBottom: `1.5px solid ${C}` }}>
-                            <div style={{ width: '40px', borderRight: `1.5px solid ${C}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 'bold', fontStyle: 'italic', color: C }}>No.</div>
-                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', paddingLeft: '8px', fontSize: '13px', fontWeight: 'bold', color: C }}>
+                <div style={{ padding: '3px 8px', fontSize: '10px', fontWeight: '900', color: C, textAlign: 'left', borderBottom: B }}>{typeLabel}</div>
+                <div style={{ display: 'flex', alignItems: 'stretch', width: '100%', borderBottom: B }}>
+                    <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                        <div style={{ display: 'flex', height: '22px', borderBottom: B }}>
+                            <div style={{ width: '40px', flexShrink: 0, borderRight: B, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 'bold', fontStyle: 'italic', color: C }}>No.</div>
+                            <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', paddingLeft: '8px', fontSize: '12px', fontWeight: 'bold', color: C, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {effectiveDocNo}
                             </div>
                         </div>
-                        <div style={{ display: 'flex', height: '22px', borderBottom: `1.5px solid ${C}` }}>
-                            <div style={{ width: '40px', borderRight: `1.5px solid ${C}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 'bold', color: C }}>일자</div>
-                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', paddingLeft: '8px', fontSize: '12px', color: C }}>
+                        <div style={{ display: 'flex', height: '22px', borderBottom: B }}>
+                            <div style={{ width: '40px', flexShrink: 0, borderRight: B, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 'bold', color: C }}>일자</div>
+                            <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', paddingLeft: '8px', fontSize: '12px', color: C }}>
                                 {effectiveDocDate}
                             </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '10px 0 6px' }}>
                             <span style={{ fontSize: '16px', fontWeight: '900', borderBottom: `3px double ${C}`, color: C, lineHeight: 1.1, whiteSpace: 'nowrap', wordBreak: 'keep-all' }}>{"거\u00A0\u00A0\u00A0래\u00A0\u00A0\u00A0명\u00A0\u00A0\u00A0세\u00A0\u00A0\u00A0표"}</span>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', paddingLeft: '12px', paddingBottom: '8px', gap: '8px', whiteSpace: 'nowrap' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', minWidth: '150px', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', padding: '0 8px 8px 12px', gap: '6px', whiteSpace: 'nowrap', minWidth: 0 }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', minWidth: '110px', maxWidth: 'calc(100% - 34px)', alignItems: 'center' }}>
                                 <div style={{ 
-                                    fontSize: '14px', 
+                                    fontSize: '13.5px', 
                                     fontWeight: '900', 
                                     color: C, 
                                     textAlign: 'center', 
                                     whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    maxWidth: '100%',
                                     paddingBottom: '2px',
                                     lineHeight: '1.2'
                                 }}>
                                     {effectivePartnerName}
                                 </div>
-                                <div style={{ width: '100%', height: '2.5px', backgroundColor: C, marginTop: '-1px' }} className="tsm-no-bg-override" />
+                                <div style={{ width: '100%', height: '1.5px', backgroundColor: C, marginTop: '-1px' }} className="tsm-no-bg-override" />
                             </div>
-                            <span style={{ fontSize: '12px', fontWeight: '900', color: C }}>귀하</span>
+                            <span style={{ fontSize: '12px', fontWeight: '900', color: C, flexShrink: 0 }}>귀하</span>
                         </div>
                     </div>
 
-                    <div style={{ borderLeft: `1.5px solid ${C}`, display: 'flex', flexDirection: 'column', overflow: 'visible' }}>
-                        <table style={{ ...tblStyle(C), width: '300px', flex: 1, tableLayout: 'fixed' }}>
+                    <div style={{ width: '286px', flexShrink: 0, borderLeft: B, display: 'flex', flexDirection: 'column', overflow: 'visible', boxSizing: 'border-box' }}>
+                        <table style={{ ...tblStyle(C), width: '100%', flex: 1, tableLayout: 'fixed' }}>
                             <colgroup>
                                 <col style={{ width: '18px' }} />
-                                <col style={{ width: '56px' }} />
-                                <col style={{ width: '120px' }} />
-                                <col style={{ width: '28px' }} />
-                                <col style={{ width: '78px' }} />
+                                <col style={{ width: '52px' }} />
+                                <col style={{ width: '114px' }} />
+                                <col style={{ width: '26px' }} />
+                                <col style={{ width: '76px' }} />
                             </colgroup>
                             <tbody>
                                 <tr style={{ height: '26px' }}>
-                                    <td rowSpan={4} style={{ ...td(C), textAlign: 'center', padding: '0', writingMode: 'vertical-rl', textOrientation: 'upright', fontSize: '11px', fontWeight: 'bold', width: '18px' }}>{"공\u00A0\u00A0급\u00A0\u00A0자"}</td>
-                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '11px' }}>등록번호</td>
-                                    <td colSpan={3} style={{ ...td(C), textAlign: 'center', fontSize: '18px', fontWeight: '900' }}>{supplierInfo.biz_no}</td>
+                                    <td rowSpan={4} style={{ ...td(C), borderLeft: 'none', borderTop: 'none', borderBottom: 'none', textAlign: 'center', padding: '0', writingMode: 'vertical-rl', textOrientation: 'upright', fontSize: '11px', fontWeight: 'bold', width: '18px' }}>{"공\u00A0\u00A0급\u00A0\u00A0자"}</td>
+                                    <td style={{ ...td(C), borderTop: 'none', textAlign: 'center', fontSize: '11px' }}>등록번호</td>
+                                    <td colSpan={3} style={{ ...td(C), borderTop: 'none', borderRight: 'none', textAlign: 'center', fontSize: '17px', fontWeight: '900' }}>{supplierInfo.biz_no}</td>
                                 </tr>
                                 <tr style={{ height: '30px' }}>
                                     <td style={{ ...td(C), textAlign: 'center', fontSize: '11px' }}>상호</td>
-                                    <td style={{ ...td(C), fontWeight: 'bold', fontSize: '13px', overflow: 'hidden' }}>{supplierInfo.company_name}</td>
+                                    <td style={{ ...td(C), fontWeight: 'bold', fontSize: '12.5px', overflow: 'hidden' }}>{supplierInfo.company_name}</td>
                                     <td style={{ ...td(C), textAlign: 'center', fontSize: '11px' }}>성명</td>
-                                    <td style={{ ...td(C), fontSize: '13px', fontWeight: 'bold', position: 'relative', overflow: 'visible' }}>
+                                    <td style={{ ...td(C), borderRight: 'none', fontSize: '12.5px', fontWeight: 'bold', position: 'relative', overflow: 'visible' }}>
                                         {supplierInfo.owner_name}
-                                        <img src={sealSrc} alt="직인" style={{ position: 'absolute', right: '5px', top: '50%', transform: 'translateY(-50%)', width: '45px', height: '45px', opacity: 0.9, objectFit: 'contain', mixBlendMode: 'multiply', pointerEvents: 'none', zIndex: 9999 }} />
+                                        <img src={sealSrc} alt="직인" style={{ position: 'absolute', right: '4px', top: '50%', transform: 'translateY(-50%)', width: '44px', height: '44px', opacity: 0.9, objectFit: 'contain', mixBlendMode: 'multiply', pointerEvents: 'none', zIndex: 9999 }} />
                                     </td>
                                 </tr>
                                 <tr style={{ height: '28px' }}>
                                     <td style={{ ...td(C), textAlign: 'center', fontSize: '10.5px' }}>사업장주소</td>
-                                    <td colSpan={3} style={{ ...td(C), fontSize: '11px', whiteSpace: 'nowrap' }}>{supplierInfo.address}</td>
+                                    <td colSpan={3} style={{ ...td(C), borderRight: 'none', fontSize: '10px', lineHeight: '1.15', whiteSpace: 'normal', wordBreak: 'keep-all' }}>{supplierInfo.address}</td>
                                 </tr>
                                 <tr style={{ height: '30px' }}>
-                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '10px' }}>업태</td>
-                                    <td style={{ ...td(C), fontSize: '10px' }}>{supplierInfo.biz_type}</td>
-                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '10px' }}>종목</td>
-                                    <td style={{ ...td(C), fontSize: '10px' }}>{supplierInfo.biz_item}</td>
+                                    <td style={{ ...td(C), borderBottom: 'none', textAlign: 'center', fontSize: '10px' }}>업태</td>
+                                    <td style={{ ...td(C), borderBottom: 'none', fontSize: '10px' }}>{supplierInfo.biz_type}</td>
+                                    <td style={{ ...td(C), borderBottom: 'none', textAlign: 'center', fontSize: '10px' }}>종목</td>
+                                    <td style={{ ...td(C), borderBottom: 'none', borderRight: 'none', fontSize: '10px' }}>{supplierInfo.biz_item}</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', padding: '4px 8px', borderBottom: `1.5px solid ${C}` }}>
+                <div style={{ display: 'flex', alignItems: 'center', padding: '4px 8px', borderBottom: B }}>
                     <span style={{ fontSize: '12px', fontWeight: '900', color: C, marginRight: '10px' }}>합계</span>
                     <span style={{ flex: 1, fontSize: '12px', fontWeight: 'bold', color: C }}>{toKoreanCurrency(totalAmount)} (￦{formatNumber(totalAmount)})</span>
                     <span style={{ fontSize: '9px', color: C }}>(전잔금+금기)</span>
                 </div>
 
                 <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                    <table style={{ ...tblStyle(C), tableLayout: 'fixed', width: '100%' }}>
+                    <table className="tsm-grid-table" style={{ ...tblStyle(C), tableLayout: 'fixed', width: '100%', borderBottom: B }}>
                         <colgroup>
-                            <col style={{ width: colWidths.date }} />
-                            <col style={{ width: colWidths.name }} />
-                            <col style={{ width: colWidths.spec }} />
-                            <col style={{ width: colWidths.qty }} />
-                            <col style={{ width: colWidths.price }} />
-                            <col style={{ width: colWidths.supply }} />
-                            <col style={{ width: colWidths.tax }} />
+                            <col style={{ width: pct('date') }} />
+                            <col style={{ width: pct('name') }} />
+                            <col style={{ width: pct('spec') }} />
+                            <col style={{ width: pct('qty') }} />
+                            <col style={{ width: pct('price') }} />
+                            <col style={{ width: pct('supply') }} />
+                            <col style={{ width: pct('tax') }} />
                         </colgroup>
                         <thead>
                             <tr style={{ backgroundColor: 'rgba(0,0,0,0.03)', height: '24px' }}>
@@ -855,7 +880,7 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                                     { key: 'supply', label: '공급가액' },
                                     { key: 'tax', label: '세액' }
                                 ].map((h, i) => (
-                                    <th key={h.key} style={{ ...td(C, { textOverflow: 'ellipsis', whiteSpace: 'nowrap' }), width: colWidths[h.key], textAlign: 'center', fontWeight: '900', fontSize: '12px', borderRight: `1.5px solid ${C}`, position: 'relative', overflow: 'hidden' }}>
+                                    <th key={h.key} style={{ ...td(C, { textOverflow: 'ellipsis', whiteSpace: 'nowrap' }), width: pct(h.key), textAlign: 'center', fontWeight: '900', fontSize: '12px', position: 'relative', overflow: 'hidden' }}>
                                         {h.label}
                                         {i < 6 && (
                                             <div
@@ -938,25 +963,25 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                     </table>
                     {/* 이하여백 - flex:1로 렌더링 영역을 동적으로 채움 */}
                     {items.length >= ROWS && (
-                        <div style={{ borderLeft: `1.5px solid ${C}`, borderRight: `1.5px solid ${C}`, borderTop: 'none', borderBottom: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, height: '24px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, height: '24px' }}>
                             <span style={{ color: '#bbb', fontSize: '11.5px' }}>= 이하여백 =</span>
                         </div>
                     )}
                     {items.length < ROWS && (
-                        <div style={{ flex: 1, borderLeft: `1.5px solid ${C}`, borderRight: `1.5px solid ${C}`, borderTop: 'none', borderBottom: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '24px' }}>
+                        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '24px' }}>
                             <span style={{ color: '#bbb', fontSize: '11.5px' }}>= 이하여백 =</span>
                         </div>
                     )}
                     {/* 품목테이블 최하단 공급가액/세액 합계 행 */}
-                    <table style={{ ...tblStyle(C), tableLayout: 'fixed', width: '100%', flexShrink: 0 }}>
+                    <table className="tsm-grid-table" style={{ ...tblStyle(C), tableLayout: 'fixed', width: '100%', flexShrink: 0, borderTop: B }}>
                         <colgroup>
-                            <col style={{ width: colWidths.date }} />
-                            <col style={{ width: colWidths.name }} />
-                            <col style={{ width: colWidths.spec }} />
-                            <col style={{ width: colWidths.qty }} />
-                            <col style={{ width: colWidths.price }} />
-                            <col style={{ width: colWidths.supply }} />
-                            <col style={{ width: colWidths.tax }} />
+                            <col style={{ width: pct('date') }} />
+                            <col style={{ width: pct('name') }} />
+                            <col style={{ width: pct('spec') }} />
+                            <col style={{ width: pct('qty') }} />
+                            <col style={{ width: pct('price') }} />
+                            <col style={{ width: pct('supply') }} />
+                            <col style={{ width: pct('tax') }} />
                         </colgroup>
                         <tbody>
                             <tr style={{ backgroundColor: 'rgba(0,0,0,0.03)', height: '24px' }}>
@@ -964,7 +989,6 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                                     colSpan={5}
                                     style={{
                                         ...td(C),
-                                        width: colWidths.date + colWidths.name + colWidths.spec + colWidths.qty + colWidths.price,
                                         textAlign: 'center',
                                         fontWeight: '900',
                                         fontSize: '11.5px',
@@ -976,7 +1000,6 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                                 <td
                                     style={{
                                         ...td(C),
-                                        width: colWidths.supply,
                                         textAlign: 'right',
                                         fontWeight: '900',
                                         fontSize: '12px'
@@ -987,7 +1010,6 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                                 <td
                                     style={{
                                         ...td(C),
-                                        width: colWidths.tax,
                                         textAlign: 'right',
                                         fontWeight: '900',
                                         fontSize: '12px'
@@ -1000,12 +1022,12 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                     </table>
                 </div>
                 {/* 비고 - 상승하는 items table 밖, 항상 하단 고정 */}
-                <div style={{ border: `1.5px solid ${C}`, borderTop: 'none', padding: '4px 8px', height: '60px', flexShrink: 0 }}>
+                <div style={{ borderTop: B, padding: '4px 8px', height: '60px', flexShrink: 0 }}>
                     <div style={{ fontSize: '11px', fontWeight: 'bold', marginBottom: '2px', color: C }}>비고:</div>
                     <textarea value={remarks} onChange={(e) => onRemarksChange(e.target.value)} placeholder="비고 사항을 입력하세요..." style={{ width: '100%', height: '35px', border: 'none', resize: 'none', background: 'transparent', fontSize: '11px', color: C, outline: 'none', padding: '0', fontFamily: 'inherit' }} className="tsm-remarks-textarea" />
                 </div>
 
-                <table style={{ ...tblStyle(C), borderTop: `1.8px solid ${C}` }}>
+                <table className="tsm-grid-table" style={{ ...tblStyle(C), borderTop: B }}>
                     <colgroup>
                         <col style={{ width: '12%' }} />
                         <col style={{ width: '28%' }} />
@@ -1036,7 +1058,7 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                         </tr>
                     </tbody>
                 </table>
-                <div style={{ textAlign: 'center', padding: '2px 0', borderTop: `1.5px solid ${C}`, fontSize: '9.5px', fontWeight: '900', color: C }}>상기와 같이 계산합니다. 감사합니다.</div>
+                <div style={{ textAlign: 'center', padding: '2px 0', borderTop: B, fontSize: '9.5px', fontWeight: '900', color: C }}>상기와 같이 계산합니다. 감사합니다.</div>
             </div>
         );
     };

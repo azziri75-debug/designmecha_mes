@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import api from '../lib/api';
 import { Plus, Search, Building2, User, MoreHorizontal, X, UserPlus, Phone, Mail, Pencil, Trash, Smartphone, Upload, FileText, MapPin, Factory, Eye, EyeOff, FileSpreadsheet } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { applyNumberFormatToSheet } from '../lib/excelUtils';
 import { cn, getImageUrl, safeParseJSON } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -754,6 +755,7 @@ const BasicsPageContent = () => {
                 });
             });
             const wsHist = XLSX.utils.aoa_to_sheet([histHeader, ...histRows]);
+            applyNumberFormatToSheet(wsHist, { colIndices: [5], startRow: 1 });
             setColWidths(wsHist, [22, 14, 12, 12, 32, 14, 14]);
 
             const wb = XLSX.utils.book_new();
@@ -802,6 +804,7 @@ const BasicsPageContent = () => {
                 });
             });
             const wsHist = XLSX.utils.aoa_to_sheet([histHeader, ...histRows]);
+            applyNumberFormatToSheet(wsHist, { colIndices: [5], startRow: 1 });
             setColWidths(wsHist, [22, 14, 12, 12, 32, 14, 16]);
 
             const wb = XLSX.utils.book_new();

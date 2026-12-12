@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Outlet, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import {
     BottomNavigation,
@@ -15,6 +15,7 @@ import {
     MenuItem,
     Fab,
     Zoom,
+    Snackbar,
 } from '@mui/material';
 import {
     Assignment as AssignmentIcon,
@@ -35,6 +36,15 @@ import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useWorkOrderBadge } from '../contexts/WorkOrderBadgeContext';
 import usePushNotifications from '../hooks/usePushNotifications';
 import TodayDutyBanner from './TodayDutyBanner';
+import {
+    wasOverlayJustPopped,
+    wasProgrammaticPop,
+    markProgrammaticPop,
+    hasActiveOverlay,
+} from '../hooks/useOverlayBack';
+
+const EXIT_WINDOW_MS = 2000;
+const DOUBLE_BACK_MS = 1500;
 
 const MobileLayout = () => {
     const { user, logout } = useAuth();
@@ -48,6 +58,12 @@ const MobileLayout = () => {
     
     const [anchorEl, setAnchorEl] = useState(null);
     const [showScrollTop, setShowScrollTop] = useState(false);
+    const [exitToastOpen, setExitToastOpen] = useState(false);
+
+    const exitWindowUntilRef = useRef(0);
+    const lastBackPopAtRef = useRef(0);
+    const armGuardTimerRef = useRef(null);
+    const pendingTabNavRef = useRef(null);
 
     const handlePushClick = async () => {
         if (!push.supported) {
@@ -107,10 +123,67 @@ const MobileLayout = () => {
         searchParams.get('create') ||
         searchParams.get('docId')
     );
-    const isAtHome =
-        location.pathname === '/mobile/work-logs' &&
-        (searchParams.get('tab') === '0' || !searchParams.get('tab')) &&
-        !isSubView;
+
+    const hasLiveSubView = useCallback(() => {
+        if (typeof window === 'undefined') return false;
+        const sp = new URLSearchParams(window.location.search);
+        return Boolean(
+            sp.get('planId') ||
+            sp.get('itemId') ||
+            sp.get('step') ||
+            sp.get('create') ||
+            sp.get('docId')
+        );
+    }, []);
+
+    const armExitGuard = useCallback(() => {
+        if (typeof window === 'undefined') return;
+        if (armGuardTimerRef.current) {
+            clearTimeout(armGuardTimerRef.current);
+            armGuardTimerRef.current = null;
+        }
+        if (hasLiveSubView() || hasActiveOverlay()) return;
+        if (Date.now() < exitWindowUntilRef.current) return;
+
+        const curState = (window.history.state && typeof window.history.state === 'object')
+            ? window.history.state
+            : { usr: null, key: 'default', idx: 0 };
+        const curIdx = curState.idx ?? 0;
+        if (curIdx === 0 && !curState.__mesExitGuard) {
+            window.history.pushState(
+                { ...curState, idx: 1, __mesExitGuard: true },
+                '',
+                window.location.href
+            );
+        }
+    }, [hasLiveSubView]);
+
+    const scheduleReArmGuard = useCallback((delayMs = EXIT_WINDOW_MS) => {
+        if (armGuardTimerRef.current) {
+            clearTimeout(armGuardTimerRef.current);
+        }
+        armGuardTimerRef.current = setTimeout(() => {
+            armGuardTimerRef.current = null;
+            armExitGuard();
+        }, Math.max(50, delayMs));
+    }, [armExitGuard]);
+
+    const navigateToTopTab = useCallback((targetUrl) => {
+        exitWindowUntilRef.current = 0;
+        setExitToastOpen(false);
+        if (armGuardTimerRef.current) {
+            clearTimeout(armGuardTimerRef.current);
+            armGuardTimerRef.current = null;
+        }
+        const curIdx = window.history.state?.idx ?? 0;
+        if (curIdx > 0) {
+            pendingTabNavRef.current = targetUrl;
+            markProgrammaticPop();
+            window.history.go(-curIdx);
+        } else {
+            navigate(targetUrl, { replace: true });
+        }
+    }, [navigate]);
 
     const handleTabChange = (event, newValue) => {
         const currentTab = getActiveTab();
@@ -119,11 +192,11 @@ const MobileLayout = () => {
             return;
         }
         if (newValue === 4) {
-            navigate('/mobile/attendance');
+            navigateToTopTab('/mobile/attendance');
         } else if (newValue === 5) {
-            navigate('/mobile/inventory');
+            navigateToTopTab('/mobile/inventory');
         } else {
-            navigate(`/mobile/work-logs?tab=${newValue}`);
+            navigateToTopTab(`/mobile/work-logs?tab=${newValue}`);
         }
     };
 
@@ -134,27 +207,89 @@ const MobileLayout = () => {
         }
     };
 
-    // 딥링크 직접 진입 시 최하단에 홈(/mobile/work-logs?tab=0) 엔트리를 한 번만 구성
+    // 딥링크 직접 진입(하위 뷰 URL로 바로 열림) 시 최하단 Slot 0에 해당 탭 목록 엔트리를 한 번만 구성
     useEffect(() => {
         if (!sessionStorage.getItem('__mesBaseReady')) {
             sessionStorage.setItem('__mesBaseReady', '1');
             const curIdx = window.history.state?.idx ?? 0;
-            if (!isAtHome && curIdx === 0) {
+            if (isSubView && curIdx === 0) {
                 const currentHref = window.location.href;
+                const tabParam = searchParams.get('tab') || '0';
                 const baseState = (window.history.state && typeof window.history.state === 'object')
                     ? window.history.state
                     : { usr: null, key: 'default', idx: 0 };
-                window.history.replaceState({ ...baseState, idx: 0 }, '', '/mobile/work-logs?tab=0');
+                window.history.replaceState({ ...baseState, idx: 0 }, '', `/mobile/work-logs?tab=${tabParam}`);
                 window.history.pushState({ ...baseState, key: `${baseState.key || 'init'}_dl`, idx: 1 }, '', currentHref);
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // 최상위 탭 정착 시 종료 가드(Slot 1) 배치 또는 종료 대기 윈도우 이후 재장착
+    useEffect(() => {
+        if (isSubView || pendingTabNavRef.current) return;
+        const remaining = exitWindowUntilRef.current - Date.now();
+        if (remaining > 0) {
+            scheduleReArmGuard(remaining);
+        } else {
+            armExitGuard();
+        }
+    }, [location.pathname, location.search, isSubView, armExitGuard, scheduleReArmGuard]);
+
+    // 모바일 하드웨어/제스처 뒤로가기 감지 → 연속 뒤로가기 즉시 종료 대기 또는 스택 정리
+    useEffect(() => {
+        const onPopState = () => {
+            if (pendingTabNavRef.current) {
+                const target = pendingTabNavRef.current;
+                pendingTabNavRef.current = null;
+                setTimeout(() => {
+                    navigate(target, { replace: true });
+                }, 0);
+                return;
+            }
+
+            if (wasProgrammaticPop(200) || wasOverlayJustPopped(150)) {
+                return;
+            }
+
+            const now = Date.now();
+            const curIdx = window.history.state?.idx ?? 0;
+            const isRapidSecondBack = (now - lastBackPopAtRef.current) < DOUBLE_BACK_MS;
+            lastBackPopAtRef.current = now;
+
+            if (curIdx === 0) {
+                exitWindowUntilRef.current = now + EXIT_WINDOW_MS;
+                setExitToastOpen(true);
+                scheduleReArmGuard(EXIT_WINDOW_MS);
+            } else if (curIdx > 0 && isRapidSecondBack) {
+                exitWindowUntilRef.current = now + EXIT_WINDOW_MS;
+                markProgrammaticPop();
+                window.history.go(-curIdx);
+                try { window.close(); } catch {}
+                setExitToastOpen(true);
+                scheduleReArmGuard(EXIT_WINDOW_MS);
+            }
+        };
+
+        window.addEventListener('popstate', onPopState);
+        return () => {
+            window.removeEventListener('popstate', onPopState);
+            if (armGuardTimerRef.current) {
+                clearTimeout(armGuardTimerRef.current);
+                armGuardTimerRef.current = null;
+            }
+        };
+    }, [navigate, scheduleReArmGuard]);
+
     // Header Back Button Logic
     const handleHeaderBack = () => {
-        if ((window.history.state?.idx ?? 0) > 0) {
+        if (isSubView && (window.history.state?.idx ?? 0) > 0 && !window.history.state?.__mesExitGuard) {
+            markProgrammaticPop();
             navigate(-1);
+            return;
+        }
+        if (!isSubView && location.pathname !== '/mobile/work-logs') {
+            navigateToTopTab('/mobile/work-logs?tab=0');
             return;
         }
         const next = new URLSearchParams(searchParams);
@@ -172,7 +307,7 @@ const MobileLayout = () => {
             next.delete('docId');
             setSearchParams(next, { replace: true });
         } else {
-            navigate('/mobile/work-logs?tab=0', { replace: true });
+            navigateToTopTab('/mobile/work-logs?tab=0');
         }
     };
 
@@ -343,6 +478,30 @@ const MobileLayout = () => {
                     <BottomNavigationAction label="재고현황" icon={<InventoryIcon />} />
                 </BottomNavigation>
             </Paper>
+
+            {/* 뒤로가기 종료 안내 토스트 */}
+            <Snackbar
+                open={exitToastOpen}
+                autoHideDuration={EXIT_WINDOW_MS}
+                onClose={() => setExitToastOpen(false)}
+                message="뒤로가기를 한 번 더 누르면 앱이 종료됩니다."
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+                sx={{
+                    bottom: { xs: 78 },
+                    '& .MuiSnackbarContent-root': {
+                        bgcolor: 'rgba(17, 24, 39, 0.92)',
+                        color: '#ffffff',
+                        borderRadius: '9999px',
+                        fontSize: '0.82rem',
+                        fontWeight: 600,
+                        px: 2.5,
+                        py: 0.75,
+                        minWidth: 'auto',
+                        justifyContent: 'center',
+                        boxShadow: '0 4px 16px rgba(0,0,0,0.25)',
+                    },
+                }}
+            />
         </Box>
     );
 };

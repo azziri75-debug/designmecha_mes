@@ -4,6 +4,7 @@ import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, KeyboardArrowDo
 import { Download as DownloadIcon } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
+import { applyNumberFormatToSheet } from '../lib/excelUtils';
 import api from '../lib/api';
 import useSSE from '../hooks/useSSE';
 import { cn, safeParseJSON } from '../lib/utils';
@@ -243,6 +244,7 @@ const WorkLogPage = () => {
             const title = [`실적관리 (${dateLabel})`];
 
             const ws = XLSX.utils.aoa_to_sheet([title, [], headers, ...body]);
+            applyNumberFormatToSheet(ws, { colIndices: [9, 10, 11], startRow: 3 });
             ws['!cols'] = [110,80,130,110,90,90,150,130,110,70,90,110].map(w => ({ wch: Math.round(w / 7) }));
             ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } }];
 

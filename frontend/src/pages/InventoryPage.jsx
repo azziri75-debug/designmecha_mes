@@ -26,6 +26,7 @@ import api from '../lib/api';
 import useSSE from '../hooks/useSSE';
 import Select from 'react-select';
 import * as XLSX from 'xlsx';
+import { applyNumberFormatToSheet, formatDisplayWidth } from '../lib/excelUtils';
 import StockProductionModal from '../components/StockProductionModal';
 import StockEditModal from '../components/StockEditModal';
 import StockInitModal from '../components/StockInitModal';
@@ -335,13 +336,14 @@ const InventoryPage = () => {
 
         const wsData = [headers, ...rows];
         const ws = XLSX.utils.aoa_to_sheet(wsData);
+        applyNumberFormatToSheet(ws, { colIndices: [5, 6], startRow: 1 });
 
         // \ucee8\ud150\uce20 \uae30\ubc18 \uc5f4 \ub108\ube44 \uc790\ub3d9\ub9de\ucdb0\uc11c
         const colWidths = headers.map((h, i) => {
             const maxLen = Math.max(
                 h.length * 2,  // \ud55c\uae00 \ubb38\uc790 \uac04\uaca9 \ubcf4\uc815
                 ...rows.map(row => {
-                    const val = String(row[i] ?? '');
+                    const val = formatDisplayWidth(row[i]);
                     // \ud55c\uae00/\uc601\ubb38 \ud63c\ud569 \ub108\ube44 \uacc4\uc0b0
                     return val.split('').reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
                 })
