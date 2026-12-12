@@ -266,7 +266,7 @@ const PurchaseOrderTemplate = ({
     };
 
     return (
-        <div className="flex flex-col w-full h-full">
+        <div className="flex flex-col flex-1 w-full h-full">
 
             <div className={cn("bg-white text-black relative flex flex-col flex-1 h-full", className)} style={{ fontFamily: '"Malgun Gothic", sans-serif' }}>
             {/* Header */}

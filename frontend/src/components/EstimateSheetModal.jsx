@@ -330,6 +330,9 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
                             />
                         </div>
 
+                        {/* Dynamic Spacer */}
+                        <div className="flex-1 min-h-[16px]" />
+
                         {/* Bottom Section */}
                         <div className="mt-6 flex flex-col gap-4">
                             <div className="border-2 border-black p-4 min-h-[100px] bg-white">
