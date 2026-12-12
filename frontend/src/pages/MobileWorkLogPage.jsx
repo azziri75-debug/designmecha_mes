@@ -1,19 +1,16 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
     Box,
     Typography,
     Paper,
     List,
-    ListItem,
     ListItemText,
     ListItemButton,
     Divider,
     TextField,
     Button,
     IconButton,
-    BottomNavigation,
-    BottomNavigationAction,
     Card,
     CardContent,
     Stack,
@@ -51,7 +48,6 @@ import {
     validateOvertimeTimes,
 } from '../lib/approvalTimeUtils';
 import {
-    Assignment as AssignmentIcon,
     BarChart as BarChartIcon,
     PhotoCamera as PhotoCameraIcon,
     Save as SaveIcon,
@@ -61,19 +57,9 @@ import {
     ExpandMore as ExpandMoreIcon,
     ChevronRight as ChevronRightIcon,
     Description as DescriptionIcon,
-    History as HistoryIcon,
-    Cancel as CancelIcon,
-    PendingActions as PendingActionsIcon,
     Add as AddIcon,
     Close as CloseIcon,
     CheckCircle as CheckCircleIcon,
-    AssignmentInd as AssignmentIndIcon,
-    Logout as LogoutIcon,
-    EventNote as EventNoteIcon,
-    BeachAccess as VacationIcon,
-    Timer as TimerIcon,
-    WorkHistory as OvertimeIcon,
-    AccessTime as ClockIcon,
     DeleteOutline as DeleteOutlineIcon,
     BuildCircle as WorkOrderIcon,
 } from '@mui/icons-material';
@@ -84,23 +70,34 @@ import { useSSE } from '../hooks/useSSE';
 import useOverlayBack from '../hooks/useOverlayBack';
 import api from '../lib/api';
 import { safeParseJSON } from '../lib/utils';
+import { getCached, setCached, invalidateCache, MASTER_TTL_MS, LIST_TTL_MS } from '../lib/mobileCache';
 
-const ATTENDANCE_DOC_META = {
-    VACATION: { label: '휴가원', color: '#3b82f6', Icon: VacationIcon },
-    EARLY_LEAVE: { label: '조퇴/외출원', color: '#a855f7', Icon: TimerIcon },
-    OVERTIME: { label: '특근/야근', color: '#f59e0b', Icon: OvertimeIcon },
+const PLANS_PAGE_SIZE = 30;
+const APPROVALS_PAGE_SIZE = 30;
+
+const getThreeMonthsAgoStr = () => {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 3);
+    const offset = d.getTimezoneOffset() * 60000;
+    return new Date(d.getTime() - offset).toISOString().split('T')[0];
+};
+
+const getDefaultGroupIdFromGroups = (groups) => {
+    const majors = (groups || []).filter(g => g.type === 'MAJOR');
+    const knife = majors.find(g => g.name.includes('나이프'));
+    return knife ? knife.id : '';
 };
 
 const MobileWorkLogPage = () => {
     const { user, logout } = useAuth();
     const { waitingCount } = useApprovalBadge();
-    const { refresh: refreshWorkOrderBadge } = useWorkOrderBadge();
+    const { setCount: setWorkOrderCount, refresh: refreshWorkOrderBadge } = useWorkOrderBadge();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
 
     // Tab and selection state driven by URL to support "Back" button
     const tabFromUrl = parseInt(searchParams.get('tab') || '0', 10);
-    const tab = isNaN(tabFromUrl) ? 0 : tabFromUrl;
+    const tab = isNaN(tabFromUrl) ? 0 : Math.min(3, Math.max(0, tabFromUrl));
     
     // Selection States
     const selectedPlanId = searchParams.get('planId');
@@ -117,14 +114,23 @@ const MobileWorkLogPage = () => {
 
     const [loading, setLoading] = useState(false);
 
-    // Data lists
+    // Data lists (캐시 히트 시 즉시 초기 상태로 반영)
+    const initialGroupsCache = useMemo(() => getCached('master:groups', MASTER_TTL_MS), []);
     const [allPlans, setAllPlans] = useState([]);
+    const [hasMorePlans, setHasMorePlans] = useState(false);
+    const [loadingMorePlans, setLoadingMorePlans] = useState(false);
+    const [showAllPeriod, setShowAllPeriod] = useState(false);
+    const [selectedPlanDetail, setSelectedPlanDetail] = useState(null);
+    const [loadingPlanDetail, setLoadingPlanDetail] = useState(false);
     const [myPerformance, setMyPerformance] = useState([]);
-    const [staffList, setStaffList] = useState([]);
+    const [staffList, setStaffList] = useState(() => getCached('master:staff', MASTER_TTL_MS)?.data || []);
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('IN_PROGRESS'); // 기본: 생산중
-    const [allProductGroups, setAllProductGroups] = useState([]);
-    const [selectedGroupId, setSelectedGroupId] = useState(null); // null = 로딩 전
+    const [allProductGroups, setAllProductGroups] = useState(() => initialGroupsCache?.data || []);
+    const [selectedGroupId, setSelectedGroupId] = useState(() =>
+        initialGroupsCache?.data ? getDefaultGroupIdFromGroups(initialGroupsCache.data) : null
+    ); // null = 로딩 전
 
     // Performance Filters
     const now = new Date();
@@ -151,26 +157,34 @@ const MobileWorkLogPage = () => {
 
     // Approval States
     const [approvalDocs, setApprovalDocs] = useState([]);
+    const [hasMoreApprovals, setHasMoreApprovals] = useState(false);
+    const [loadingMoreApprovals, setLoadingMoreApprovals] = useState(false);
     const [viewMode, setViewMode] = useState('ALL'); // Filters: ALL, MY_DRAFTS, MY_APPROVALS
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [showDetailModal, setShowDetailModal] = useState(false);
     const [selectedDocType, setSelectedDocType] = useState('LEAVE_REQUEST');
     const [docFormData, setDocFormData] = useState({});
     const [selectedDoc, setSelectedDoc] = useState(null);
+    const [loadingDocDetail, setLoadingDocDetail] = useState(false);
 
-    // Attendance Tab State
-    const [attendYear, setAttendYear] = useState(now.getFullYear());
-    const [attendUserId, setAttendUserId] = useState(null);
-    const [attendanceSummary, setAttendanceSummary] = useState(null);
-    const [attendanceLoading, setAttendanceLoading] = useState(false);
-    const [workStartTime, setWorkStartTime] = useState('08:30'); // 회사 출근 시간
-    const [workEndTime, setWorkEndTime] = useState('17:30'); // 회사 퇴근 시간
-    const [attendanceError, setAttendanceError] = useState(null);
+    // 회사 근무 시간 (기안 모달 오픈 시 지연 로드 + 캐시)
+    const [workStartTime, setWorkStartTime] = useState(() => {
+        const c = getCached('master:company', MASTER_TTL_MS)?.data;
+        return normalizeTimeHHMM(c?.work_start_time) || '08:30';
+    });
+    const [workEndTime, setWorkEndTime] = useState(() => {
+        const c = getCached('master:company', MASTER_TTL_MS)?.data;
+        return normalizeTimeHHMM(c?.work_end_time) || '17:30';
+    });
 
-    // 소모품 자동완성
-    const [consumableProducts, setConsumableProducts] = useState([]); // 소모품 관리 목록
+    // 소모품 자동완성 (소모품 신청서 작성 시 지연 로드 + 캐시)
+    const [consumableProducts, setConsumableProducts] = useState(() => getCached('master:consumables', MASTER_TTL_MS)?.data || []);
     const [consumableSearch, setConsumableSearch] = useState({}); // { [itemIdx]: '검색어' }
     const [consumableDropdownOpen, setConsumableDropdownOpen] = useState({}); // { [itemIdx]: bool }
+
+    const plansAbortRef = useRef(null);
+    const approvalsAbortRef = useRef(null);
+    const autoSelectedItemRef = useRef(null);
 
     // 내부작업 실적 추가 모달
     const [internalWorkModalOpen, setInternalWorkModalOpen] = useState(false);
@@ -200,14 +214,18 @@ const MobileWorkLogPage = () => {
         }
     }, [selectedPlanId, stepInUrl]);
 
-    // Derived selections
-    const selectedPlan = useMemo(() =>
-        selectedPlanId ? allPlans.find(p => String(p.id) === selectedPlanId) : null
-        , [selectedPlanId, allPlans]);
+    // Derived selections (단건 상세 우선, 없으면 목록 요약 fallback)
+    const selectedPlan = useMemo(() => {
+        if (!selectedPlanId) return null;
+        if (selectedPlanDetail && String(selectedPlanDetail.id) === selectedPlanId) {
+            return selectedPlanDetail;
+        }
+        return allPlans.find(p => String(p.id) === selectedPlanId) || null;
+    }, [selectedPlanId, selectedPlanDetail, allPlans]);
 
     const selectedItem = useMemo(() => {
         if (!selectedPlan || !selectedItemId) return null;
-        return selectedPlan.items.find(i => String(i.id) === selectedItemId);
+        return selectedPlan.items?.find(i => String(i.id) === selectedItemId) || null;
     }, [selectedPlan, selectedItemId]);
 
     const setSelectedPlan = (plan) => {
@@ -283,7 +301,7 @@ const MobileWorkLogPage = () => {
 
         if (distance > 70) {
             // Swipe Left -> Move Next
-            if (tab < 4) setTab(tab + 1);
+            if (tab < 3) setTab(tab + 1);
         } else if (distance < -70) {
             // Swipe Right -> Move Prev
             if (tab > 0) setTab(tab - 1);
@@ -291,79 +309,161 @@ const MobileWorkLogPage = () => {
         setTouchStart(0);
     };
 
-    // Attendance fetch
-    const fetchAttendanceSummary = useCallback(async () => {
-        if (!user || tab !== 3) return;
-        setAttendanceSummary(null);
-        setAttendanceError(null);
-        setAttendanceLoading(true);
-        try {
-            const targetId = attendUserId || user.id;
-            const params = new URLSearchParams({ year: attendYear, user_id: targetId });
-            const res = await api.get(`/hr/attendance/summary?${params.toString()}`);
-            setAttendanceSummary(res.data);
-        } catch (err) {
-            setAttendanceError(err?.response?.data?.detail || '데이터 로드 실패');
-        } finally {
-            setAttendanceLoading(false);
+    // 검색어 300ms 디바운스
+    useEffect(() => {
+        const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
+
+    // 사업부 그룹 로드 및 나이프 자동 선택 (마스터 캐시 5분)
+    useEffect(() => {
+        const cached = getCached('master:groups', MASTER_TTL_MS);
+        if (cached?.data) {
+            setAllProductGroups(cached.data);
+            if (selectedGroupId === null) {
+                setSelectedGroupId(getDefaultGroupIdFromGroups(cached.data));
+            }
+            if (cached.fresh) return;
         }
-    }, [user, tab, attendYear, attendUserId]);
-
-    // 회사 출/퇴근 시간 로드
-    useEffect(() => {
-        api.get('/basics/company').then(res => {
-            const wst = normalizeTimeHHMM(res.data?.work_start_time);
-            const wet = normalizeTimeHHMM(res.data?.work_end_time);
-            if (wst) setWorkStartTime(wst);
-            if (wet) setWorkEndTime(wet);
-        }).catch(() => {});
-    }, []);
-
-    // 사업부 그룹 로드 및 나이프 자동 선택
-    useEffect(() => {
         api.get('/product/groups/').then(res => {
             const groups = res.data || [];
+            setCached('master:groups', groups);
             setAllProductGroups(groups);
-            if (selectedGroupId === null) {
-                const majors = groups.filter(g => g.type === 'MAJOR');
-                const knife = majors.find(g => g.name.includes('나이프'));
-                setSelectedGroupId(knife ? knife.id : '');
-            }
-        }).catch(() => {});
+            setSelectedGroupId(prev => (prev === null ? getDefaultGroupIdFromGroups(groups) : prev));
+        }).catch(() => {
+            setSelectedGroupId(prev => (prev === null ? '' : prev));
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // 소모품 관리 품목 목록 로드 (품명 자동완성용)
+    // 회사 출/퇴근 시간 및 소모품 목록 — 기안 모달 오픈 시에만 지연 로드 + 캐시
     useEffect(() => {
-        api.get('/product/products/', { params: { item_type: 'CONSUMABLE', limit: 9999 } })
-            .then(res => setConsumableProducts(res.data || []))
-            .catch(() => {});
-    }, []);
+        if (!showCreateModal) return;
 
+        const cachedCompany = getCached('master:company', MASTER_TTL_MS);
+        if (cachedCompany?.data) {
+            const wst = normalizeTimeHHMM(cachedCompany.data?.work_start_time);
+            const wet = normalizeTimeHHMM(cachedCompany.data?.work_end_time);
+            if (wst) setWorkStartTime(wst);
+            if (wet) setWorkEndTime(wet);
+        }
+        if (!cachedCompany?.fresh) {
+            api.get('/basics/company').then(res => {
+                if (res.data) {
+                    setCached('master:company', res.data);
+                    const wst = normalizeTimeHHMM(res.data?.work_start_time);
+                    const wet = normalizeTimeHHMM(res.data?.work_end_time);
+                    if (wst) setWorkStartTime(wst);
+                    if (wet) setWorkEndTime(wet);
+                }
+            }).catch(() => {});
+        }
 
+        if (selectedDocType === 'CONSUMABLES_PURCHASE') {
+            const cachedCons = getCached('master:consumables', MASTER_TTL_MS);
+            if (cachedCons?.data) {
+                setConsumableProducts(cachedCons.data);
+                if (cachedCons.fresh) return;
+            }
+            api.get('/product/products/', { params: { item_type: 'CONSUMABLE', limit: 9999 } })
+                .then(res => {
+                    const list = res.data || [];
+                    setCached('master:consumables', list);
+                    setConsumableProducts(list);
+                })
+                .catch(() => {});
+        }
+    }, [showCreateModal, selectedDocType]);
+
+    // 단건 생산계획 상세 조회 (Step 2 공정 선택 / 작업지시 바로가기)
+    useEffect(() => {
+        if (!selectedPlanId) {
+            setSelectedPlanDetail(null);
+            setLoadingPlanDetail(false);
+            autoSelectedItemRef.current = null;
+            return;
+        }
+        let active = true;
+        const cacheKey = `planDetail:${selectedPlanId}`;
+        const cached = getCached(cacheKey, LIST_TTL_MS);
+        if (cached?.data) {
+            setSelectedPlanDetail(cached.data);
+        }
+        if (!cached?.fresh) {
+            setLoadingPlanDetail(!cached);
+            api.get(`/production/plans/${selectedPlanId}`)
+                .then(res => {
+                    if (!active) return;
+                    setCached(cacheKey, res.data);
+                    setSelectedPlanDetail(res.data);
+                })
+                .catch(err => {
+                    console.error('Failed to fetch plan detail:', err);
+                })
+                .finally(() => {
+                    if (active) setLoadingPlanDetail(false);
+                });
+        }
+        return () => { active = false; };
+    }, [selectedPlanId]);
+
+    // 작업지시 탭에서 특정 itemId로 진입 시 해당 공정 자동 선택
+    useEffect(() => {
+        if (!selectedItemId || !selectedPlanDetail?.items) return;
+        const autoKey = `${selectedPlanId}:${selectedItemId}`;
+        if (autoSelectedItemRef.current === autoKey) return;
+        const targetItem = selectedPlanDetail.items.find(i => String(i.id) === selectedItemId);
+        if (targetItem) {
+            autoSelectedItemRef.current = autoKey;
+            setSelectedItems(prev => (prev.some(i => i.id === targetItem.id) ? prev : [...prev, targetItem]));
+        }
+    }, [selectedPlanId, selectedItemId, selectedPlanDetail]);
 
     // System Back Button / URL Sync Effect
     useEffect(() => {
-        // Handle Create Modal
         if (createDocInUrl) {
             setShowCreateModal(true);
         } else {
             setShowCreateModal(false);
         }
 
-        // Handle Detail Modal
         if (selectedDocIdInUrl) {
-            const doc = approvalDocs.find(d => String(d.id) === selectedDocIdInUrl);
-            if (doc) {
-                setSelectedDoc(doc);
-                setShowDetailModal(true);
-            } else if (approvalDocs.length > 0) {
-                // If not found, close it (prevents stale state)
-                const params = new URLSearchParams(searchParams);
-                params.delete('docId');
-                setSearchParams(params, { replace: true });
+            const detailCacheKey = `approvalDetail:${selectedDocIdInUrl}`;
+            const cachedDetail = getCached(detailCacheKey, LIST_TTL_MS);
+            const listSummary = approvalDocs.find(d => String(d.id) === selectedDocIdInUrl);
+
+            if (cachedDetail?.data) {
+                setSelectedDoc(cachedDetail.data);
+            } else if (listSummary) {
+                setSelectedDoc(listSummary);
+            }
+            setShowDetailModal(true);
+
+            if (!cachedDetail?.fresh) {
+                let active = true;
+                setLoadingDocDetail(!cachedDetail);
+                api.get(`/approval/documents/${selectedDocIdInUrl}`)
+                    .then(res => {
+                        if (!active) return;
+                        setCached(detailCacheKey, res.data);
+                        setSelectedDoc(res.data);
+                    })
+                    .catch(err => {
+                        if (!active) return;
+                        if (err?.response?.status === 404) {
+                            const params = new URLSearchParams(searchParams);
+                            params.delete('docId');
+                            setSearchParams(params, { replace: true });
+                        }
+                    })
+                    .finally(() => {
+                        if (active) setLoadingDocDetail(false);
+                    });
+                return () => { active = false; };
             }
         } else {
             setShowDetailModal(false);
+            setLoadingDocDetail(false);
         }
     }, [createDocInUrl, selectedDocIdInUrl, approvalDocs, searchParams, setSearchParams]);
 
@@ -397,105 +497,244 @@ const MobileWorkLogPage = () => {
         setSearchParams(params, { replace: true });
     };
 
-    useEffect(() => {
-        if (!user) return;
-        if (tab === 0) fetchAllPlans();
-        if (tab === 1) fetchMyWorkOrders();         // 작업지시
-        if (tab === 2) {                            // 내 실적
-            fetchPerformance();
-            if (user.user_type === 'ADMIN') fetchStaffList();
+    const fetchStaffList = useCallback(async () => {
+        const cached = getCached('master:staff', MASTER_TTL_MS);
+        if (cached?.data) {
+            setStaffList(cached.data);
+            if (cached.fresh) return;
         }
-        if (tab === 3) fetchApprovalDocs();         // 전자결재
-        if (tab === 4) {                            // 근태
-            if (user.user_type === 'ADMIN') fetchStaffList();
-            fetchAttendanceSummary();
-        }
-    }, [tab, perfYear, perfMonth, user, selectedWorker, viewMode]);
-
-    useEffect(() => {
-        fetchAttendanceSummary();
-    }, [fetchAttendanceSummary]);
-
-    const fetchApprovalDocs = async () => {
-        setLoading(true);
         try {
-            const res = await api.get(`/approval/documents?view_mode=${viewMode}`);
-            setApprovalDocs(res.data);
+            const res = await api.get('/basics/staff/');
+            const list = res.data || [];
+            setCached('master:staff', list);
+            setStaffList(list);
         } catch (err) {
+            console.error('Staff fetch error:', err);
+        }
+    }, []);
+
+    const fetchApprovalDocs = useCallback(async ({ append = false, force = false } = {}) => {
+        if (!user) return;
+        const skip = append ? approvalDocs.length : 0;
+        const cacheKey = `approvals:${user.id}:${viewMode}`;
+
+        if (!append) {
+            const cached = getCached(cacheKey, LIST_TTL_MS);
+            if (cached?.data) {
+                setApprovalDocs(cached.data);
+                setHasMoreApprovals(cached.data.length === APPROVALS_PAGE_SIZE);
+                if (cached.fresh && !force) return;
+            }
+        }
+
+        if (approvalsAbortRef.current) {
+            approvalsAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        approvalsAbortRef.current = controller;
+
+        if (append) {
+            setLoadingMoreApprovals(true);
+        } else {
+            const hasCached = !!getCached(cacheKey, LIST_TTL_MS)?.data;
+            if (!hasCached) setLoading(true);
+        }
+
+        try {
+            const res = await api.get('/approval/documents', {
+                params: {
+                    view_mode: viewMode,
+                    lite: true,
+                    skip,
+                    limit: APPROVALS_PAGE_SIZE,
+                },
+                signal: controller.signal,
+            });
+            const list = res.data || [];
+            setHasMoreApprovals(list.length === APPROVALS_PAGE_SIZE);
+            if (append) {
+                setApprovalDocs(prev => {
+                    const seen = new Set(prev.map(d => d.id));
+                    return [...prev, ...list.filter(d => !seen.has(d.id))];
+                });
+            } else {
+                setCached(cacheKey, list);
+                setApprovalDocs(list);
+            }
+        } catch (err) {
+            if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
             console.error('Approval fetch error:', err);
         } finally {
-            setLoading(false);
+            if (append) setLoadingMoreApprovals(false);
+            else setLoading(false);
         }
-    };
+    }, [user, viewMode, approvalDocs.length]);
 
-    // SSE: 결재 이벤트 수신 시 결재 탭이 활성화된 경우 자동 갱신
-    useSSE((eventName) => {
-        if (eventName === 'approval_updated') {
-            if (tab === 3) fetchApprovalDocs();   // 전자결재는 이제 tab 3
+    const fetchMyWorkOrders = useCallback(async ({ force = false } = {}) => {
+        if (!user) return;
+        const cacheKey = `workOrders:${user.id}`;
+        const cached = getCached(cacheKey, LIST_TTL_MS);
+        if (cached?.data) {
+            setMyWorkOrders(cached.data);
+            setWorkOrderCount(cached.data.length);
+            if (cached.fresh && !force) return;
+        } else {
+            setWorkOrderLoading(true);
         }
-    });
 
-    const fetchMyWorkOrders = async () => {
-        setWorkOrderLoading(true);
         try {
             const res = await api.get('/production/my-work-orders');
-            setMyWorkOrders(res.data);
-            // 배지 카운트도 동기화
-            refreshWorkOrderBadge();
+            const list = res.data || [];
+            setCached(cacheKey, list);
+            setMyWorkOrders(list);
+            // 배지 카운트는 동일 응답 길이로 직접 동기화 (중복 API 호출 제거)
+            setWorkOrderCount(list.length);
         } catch (err) {
             console.error('WorkOrder fetch error:', err);
         } finally {
             setWorkOrderLoading(false);
         }
-    };
+    }, [user, setWorkOrderCount]);
 
-    const fetchAllPlans = async () => {
-        setLoading(true);
+    const fetchAllPlans = useCallback(async ({ append = false, force = false } = {}) => {
+        if (selectedGroupId === null) return;
+        const searchTrim = debouncedSearch.trim();
+        const skip = append ? allPlans.length : 0;
+        const cacheKey = `plans:${statusFilter}:${selectedGroupId}:${searchTrim}:${showAllPeriod}`;
+
+        if (!append) {
+            const cached = getCached(cacheKey, LIST_TTL_MS);
+            if (cached?.data) {
+                setAllPlans(cached.data);
+                setHasMorePlans(cached.data.length === PLANS_PAGE_SIZE);
+                if (cached.fresh && !force) return;
+            }
+        }
+
+        if (plansAbortRef.current) {
+            plansAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        plansAbortRef.current = controller;
+
+        if (append) {
+            setLoadingMorePlans(true);
+        } else {
+            const hasCached = !!getCached(cacheKey, LIST_TTL_MS)?.data;
+            if (!hasCached) setLoading(true);
+        }
+
         try {
-            const res = await api.get('/production/plans');
-            setAllPlans(res.data);
+            const params = {
+                lite: true,
+                skip,
+                limit: PLANS_PAGE_SIZE,
+            };
+            if (selectedGroupId) params.major_group_id = selectedGroupId;
+            if (searchTrim) params.product_name = searchTrim;
+
+            if (statusFilter === 'IN_PROGRESS') {
+                params.status_group = 'IN_PROGRESS';
+            } else if (statusFilter === 'COMPLETED') {
+                params.status_group = 'COMPLETED';
+                params.exclude_delivered = true;
+                if (!showAllPeriod) params.start_date = getThreeMonthsAgoStr();
+            } else if (statusFilter === 'DELIVERED') {
+                params.status_group = 'DELIVERED';
+                if (!showAllPeriod) params.start_date = getThreeMonthsAgoStr();
+            } else {
+                params.exclude_canceled = true;
+                if (!showAllPeriod) params.start_date = getThreeMonthsAgoStr();
+            }
+
+            const res = await api.get('/production/plans', {
+                params,
+                signal: controller.signal,
+            });
+            const list = res.data || [];
+            setHasMorePlans(list.length === PLANS_PAGE_SIZE);
+            if (append) {
+                setAllPlans(prev => {
+                    const seen = new Set(prev.map(p => p.id));
+                    return [...prev, ...list.filter(p => !seen.has(p.id))];
+                });
+            } else {
+                setCached(cacheKey, list);
+                setAllPlans(list);
+            }
         } catch (err) {
+            if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
             console.error(err);
         } finally {
-            setLoading(false);
+            if (append) setLoadingMorePlans(false);
+            else setLoading(false);
         }
-    };
+    }, [selectedGroupId, debouncedSearch, statusFilter, showAllPeriod, allPlans.length]);
 
-    const fetchStaffList = async () => {
-        try {
-            const res = await api.get('/basics/staff/');
-            setStaffList(res.data);
-        } catch (err) {
-            console.error('Staff fetch error:', err);
-        }
-    };
-
-    const fetchPerformance = async () => {
+    const fetchPerformance = useCallback(async ({ force = false } = {}) => {
         if (!user?.id) return;
-        setLoading(true);
+        const workerKey = user.user_type === 'ADMIN' ? selectedWorker : user.id;
+        const cacheKey = `perf:${user.id}:${perfYear}:${perfMonth}:${workerKey}`;
+        const cached = getCached(cacheKey, LIST_TTL_MS);
+        if (cached?.data) {
+            setMyPerformance(cached.data);
+            if (cached.fresh && !force) return;
+        } else {
+            setLoading(true);
+        }
+
         try {
             const startDate = `${perfYear}-${String(perfMonth).padStart(2, '0')}-01`;
             const lastDay = new Date(perfYear, perfMonth, 0).getDate();
             const endDate = `${perfYear}-${String(perfMonth).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-            const params = { start_date: startDate, end_date: endDate };
-            // Admin can filter by worker, or see all if empty
+            const params = { start_date: startDate, end_date: endDate, lite: true };
             if (user.user_type === 'ADMIN') {
                 if (selectedWorker !== 'ALL') params.worker_id = selectedWorker;
             } else {
                 params.worker_id = user.id;
             }
 
-            console.log('Fetching performance with params:', params);
             const res = await api.get('/production/performance/details', { params });
-            console.log('Performance data count:', res.data.length);
-            setMyPerformance(res.data);
+            const list = res.data || [];
+            setCached(cacheKey, list);
+            setMyPerformance(list);
         } catch (err) {
             console.error('Performance fetch error:', err);
         } finally {
             setLoading(false);
         }
-    };
+    }, [user, perfYear, perfMonth, selectedWorker]);
+
+    // 활성 탭 데이터 로드
+    useEffect(() => {
+        if (!user) return;
+        if (tab === 0) fetchAllPlans();
+        else if (tab === 1) fetchMyWorkOrders();
+        else if (tab === 2) {
+            fetchPerformance();
+            if (user.user_type === 'ADMIN') fetchStaffList();
+        }
+        else if (tab === 3) fetchApprovalDocs();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tab, user, selectedGroupId, debouncedSearch, statusFilter, showAllPeriod, perfYear, perfMonth, selectedWorker, viewMode]);
+
+    // SSE: 실시간 이벤트 수신 시 캐시 무효화 및 활성 탭만 즉시 갱신
+    useSSE((eventName) => {
+        if (eventName === 'approval_updated') {
+            invalidateCache('approvals:');
+            invalidateCache('approvalDetail:');
+            if (tab === 3) fetchApprovalDocs({ force: true });
+        } else if (eventName === 'production_updated') {
+            invalidateCache('plans:');
+            invalidateCache('planDetail:');
+            invalidateCache('workOrders:');
+            invalidateCache('perf:');
+            if (tab === 0) fetchAllPlans({ force: true });
+            else if (tab === 1) fetchMyWorkOrders({ force: true });
+            else if (tab === 2) fetchPerformance({ force: true });
+        }
+    });
 
     // 내부작업 실적 저장
     const handleSaveInternalWork = async () => {
@@ -515,7 +754,8 @@ const MobileWorkLogPage = () => {
             setInternalWorkContent('');
             setInternalWorkQty(1);
             setInternalWorkWorker('');
-            fetchPerformance();
+            invalidateCache('perf:');
+            fetchPerformance({ force: true });
         } catch (err) {
             alert('저장 실패: ' + (err.response?.data?.detail || err.message));
         } finally {
@@ -528,7 +768,10 @@ const MobileWorkLogPage = () => {
         if (!window.confirm('이 실적을 삭제하시겠습니까?')) return;
         try {
             await api.delete(`/production/work-log-items/${itemId}`);
-            fetchPerformance();
+            invalidateCache('perf:');
+            invalidateCache('plans:');
+            invalidateCache('planDetail:');
+            fetchPerformance({ force: true });
         } catch (err) {
             alert('삭제 실패: ' + (err.response?.data?.detail || err.message));
         }
@@ -630,8 +873,14 @@ const MobileWorkLogPage = () => {
             setItemPhotos({});
             setWorkDate(new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\. /g, '-').replace('.', ''));
             setConflictOpen(false);
+            invalidateCache('plans:');
+            invalidateCache(`planDetail:${selectedPlanId}`);
+            invalidateCache('workOrders:');
+            invalidateCache('perf:');
+            invalidateCache('inventory:');
+            refreshWorkOrderBadge();
             setSearchParams({ tab: '0' }, { replace: true });
-            fetchAllPlans();
+            fetchAllPlans({ force: true });
         } catch (err) {
             if (err.response?.status === 409) {
                 setConflictOpen(true);
@@ -796,7 +1045,9 @@ const MobileWorkLogPage = () => {
                 alert("기안이 완료되었습니다.");
             }
             closeModals(false);
-            fetchApprovalDocs();
+            invalidateCache('approvals:');
+            if (editingDocId) invalidateCache(`approvalDetail:${editingDocId}`);
+            fetchApprovalDocs({ force: true });
         } catch (err) {
             console.error('Approval creation error:', err);
             alert("처리 실패: " + (err.response?.data?.detail || err.message));
@@ -838,7 +1089,9 @@ const MobileWorkLogPage = () => {
             await api.delete(`/approval/documents/${docId}`);
             alert("삭제되었습니다.");
             closeModals(false);
-            fetchApprovalDocs();
+            invalidateCache('approvals:');
+            invalidateCache(`approvalDetail:${docId}`);
+            fetchApprovalDocs({ force: true });
         } catch (err) {
             console.error('Delete error:', err);
             alert("삭제 실패: " + (err.response?.data?.detail || err.message));
@@ -862,7 +1115,9 @@ const MobileWorkLogPage = () => {
             alert(status === 'APPROVED' ? "승인되었습니다." : "반려되었습니다.");
             closeModals(false);
             setComment('');
-            fetchApprovalDocs();
+            invalidateCache('approvals:');
+            invalidateCache(`approvalDetail:${selectedDoc.id}`);
+            fetchApprovalDocs({ force: true });
         } catch (err) {
             console.error('Approval process error:', err);
             alert("처리 실패: " + (err.response?.data?.detail || err.message));
@@ -871,57 +1126,66 @@ const MobileWorkLogPage = () => {
         }
     };
 
-    const majorGroups = allProductGroups.filter(g => g.type === 'MAJOR');
+    const majorGroups = useMemo(
+        () => allProductGroups.filter(g => g.type === 'MAJOR'),
+        [allProductGroups]
+    );
 
-    const planMatchesGroup = (plan) => {
-        if (!selectedGroupId) return true;
-        const items = plan.items || [];
-        return items.some(item => {
-            const gid = item.product?.group_id;
-            if (!gid) return false;
-            const grp = allProductGroups.find(g => g.id === gid);
-            if (!grp) return false;
-            return grp.id === selectedGroupId || grp.parent_id === selectedGroupId;
-        });
-    };
+    const groupLookup = useMemo(() => {
+        const m = new Map();
+        allProductGroups.forEach(g => m.set(g.id, g));
+        return m;
+    }, [allProductGroups]);
 
-    const filteredPlans = allPlans.filter(p => {
-        if (p.status === 'CANCELED') return false;
+    const filteredPlans = useMemo(() => {
+        const planMatchesGroup = (plan) => {
+            if (!selectedGroupId) return true;
+            const items = plan.items || [];
+            return items.some(item => {
+                const gid = item.product?.group_id;
+                if (!gid) return false;
+                const grp = groupLookup.get(gid);
+                if (!grp) return false;
+                return grp.id === selectedGroupId || grp.parent_id === selectedGroupId;
+            });
+        };
 
-        const orderStatus = p.order?.status;
-        const isDelivered = orderStatus === 'DELIVERY_COMPLETED' || orderStatus === 'DELIVERED';
-        const isProdCompleted = p.status === 'COMPLETED';
-
-        if (statusFilter === 'IN_PROGRESS') {
-            // plan.status가 COMPLETED이거나 수주가 납품완료이면 생산중 탭에서 제외
-            if (isProdCompleted || isDelivered) return false;
-        } else if (statusFilter === 'COMPLETED') {
-            if (!isProdCompleted || isDelivered) return false;
-        } else if (statusFilter === 'DELIVERED') {
-            if (!isDelivered) return false;
-        }
-        // 'ALL': CANCELED만 제외
-
-        if (!planMatchesGroup(p)) return false;
-
-        const orderNo = p.order?.order_no || p.stock_production?.production_no || '';
-        const productNameStr = getProductNameStr(p);
-        const partnerName = p.order?.partner?.name || p.stock_production?.partner?.name || '';
-        const specStr = p.items?.map(it => it.product?.specification || '').join(' ');
         const q = searchQuery.toLowerCase();
-        return orderNo.toLowerCase().includes(q) ||
-            productNameStr.toLowerCase().includes(q) ||
-            partnerName.toLowerCase().includes(q) ||
-            specStr.toLowerCase().includes(q);
-    }).sort((a, b) => {
-        // 수주일 기준 내림차순 (최신 수주가 위)
-        const dateA = a.order?.order_date || a.stock_production?.created_at || '';
-        const dateB = b.order?.order_date || b.stock_production?.created_at || '';
-        if (!dateA && !dateB) return 0;
-        if (!dateA) return 1;  // 수주 없으면 아래로
-        if (!dateB) return -1;
-        return dateB.localeCompare(dateA); // 내림차순
-    });
+        return allPlans.filter(p => {
+            if (p.status === 'CANCELED') return false;
+
+            const orderStatus = p.order?.status;
+            const isDelivered = orderStatus === 'DELIVERY_COMPLETED' || orderStatus === 'DELIVERED';
+            const isProdCompleted = p.status === 'COMPLETED';
+
+            if (statusFilter === 'IN_PROGRESS') {
+                if (isProdCompleted || isDelivered) return false;
+            } else if (statusFilter === 'COMPLETED') {
+                if (!isProdCompleted || isDelivered) return false;
+            } else if (statusFilter === 'DELIVERED') {
+                if (!isDelivered) return false;
+            }
+
+            if (!planMatchesGroup(p)) return false;
+
+            if (!q) return true;
+            const orderNo = p.order?.order_no || p.stock_production?.production_no || '';
+            const productNameStr = getProductNameStr(p);
+            const partnerName = p.order?.partner?.name || p.stock_production?.partner?.name || '';
+            const specStr = p.items?.map(it => it.product?.specification || '').join(' ');
+            return orderNo.toLowerCase().includes(q) ||
+                productNameStr.toLowerCase().includes(q) ||
+                partnerName.toLowerCase().includes(q) ||
+                specStr.toLowerCase().includes(q);
+        }).sort((a, b) => {
+            const dateA = a.order?.order_date || a.stock_production?.created_at || '';
+            const dateB = b.order?.order_date || b.stock_production?.created_at || '';
+            if (!dateA && !dateB) return 0;
+            if (!dateA) return 1;
+            if (!dateB) return -1;
+            return dateB.localeCompare(dateA);
+        });
+    }, [allPlans, statusFilter, selectedGroupId, groupLookup, searchQuery]);
 
     // Performance Aggregation with fallback price
     const calculateItemCost = (item) => {
@@ -1000,15 +1264,11 @@ const MobileWorkLogPage = () => {
                 onTouchEnd={handleTouchEnd}
                 onTouchMove={(e) => { /* allow scroll within tab */ }}
             >
-                <Box sx={{
-                    display: 'flex',
-                    width: '500%',
-                    transform: `translateX(-${tab * 20}%)`,
-                    transition: 'transform 0.4s cubic-bezier(0.4, 0, 0.2, 1)'
-                }}>
+                <Box sx={{ width: '100%' }}>
                     {/* Tab 0: Production Status */}
-                    <Box sx={{ width: '20%', p: 2 }}>
-                        {!selectedPlan && !selectedItem ? (
+                    {tab === 0 && (
+                    <Box sx={{ p: 2 }}>
+                        {!selectedPlanId ? (
                             /* Step 1: Browse Production Plans */
                             <Box>
                                 {/* 사업부 필터 */}
@@ -1027,7 +1287,7 @@ const MobileWorkLogPage = () => {
                                 </FormControl>
 
                                 {/* 상태 필터 칩 */}
-                                <Box sx={{ display: 'flex', gap: 0.5, mb: 1.5, flexWrap: 'wrap' }}>
+                                <Box sx={{ display: 'flex', gap: 0.5, mb: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
                                     {[
                                         { key: 'ALL', label: '전체' },
                                         { key: 'IN_PROGRESS', label: '생산중' },
@@ -1038,12 +1298,22 @@ const MobileWorkLogPage = () => {
                                             key={key}
                                             label={label}
                                             size="small"
-                                            onClick={() => setStatusFilter(key)}
+                                            onClick={() => { setStatusFilter(key); setShowAllPeriod(false); }}
                                             color={statusFilter === key ? 'primary' : 'default'}
                                             variant={statusFilter === key ? 'filled' : 'outlined'}
                                             sx={{ fontSize: '11px', fontWeight: statusFilter === key ? 'bold' : 'normal', cursor: 'pointer' }}
                                         />
                                     ))}
+                                    {statusFilter !== 'IN_PROGRESS' && (
+                                        <Chip
+                                            label={showAllPeriod ? '전체 기간' : '최근 3개월 (전체보기)'}
+                                            size="small"
+                                            onClick={() => setShowAllPeriod(v => !v)}
+                                            color={showAllPeriod ? 'secondary' : 'default'}
+                                            variant={showAllPeriod ? 'filled' : 'outlined'}
+                                            sx={{ ml: 'auto', fontSize: '10px', cursor: 'pointer' }}
+                                        />
+                                    )}
                                 </Box>
 
                                 <TextField
@@ -1202,10 +1472,29 @@ const MobileWorkLogPage = () => {
 
                                             );
                                         })}
+                                        {hasMorePlans && (
+                                            <Button
+                                                variant="outlined"
+                                                fullWidth
+                                                onClick={() => fetchAllPlans({ append: true })}
+                                                disabled={loadingMorePlans}
+                                                sx={{ mt: 1, borderRadius: 2, bgcolor: '#fff' }}
+                                            >
+                                                {loadingMorePlans ? '불러오는 중...' : '더 보기'}
+                                            </Button>
+                                        )}
                                     </Stack>
                                 )}
                             </Box>
-                        ) : selectedPlan && !showForm ? (
+                        ) : !selectedPlan ? (
+                            <Box sx={{ textAlign: 'center', mt: 6 }}>
+                                {loadingPlanDetail ? (
+                                    <CircularProgress size={28} />
+                                ) : (
+                                    <Typography variant="body2" color="textSecondary">생산계획을 불러오지 못했습니다.</Typography>
+                                )}
+                            </Box>
+                        ) : !showForm ? (
                             /* Step 2: Select Process from Plan */
                             <Box sx={{ pb: 8 }}>
                                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, px: 1 }}>
@@ -1562,15 +1851,17 @@ const MobileWorkLogPage = () => {
                             </Box>
                         )}
                     </Box>
+                    )}
 
                     {/* Tab 1: 작업지시 */}
-                    <Box sx={{ width: '20%', p: 2 }}>
+                    {tab === 1 && (
+                    <Box sx={{ p: 2 }}>
                         {/* 헤더: 새로고침 버튼 */}
                         <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1 }}>
                             <Button
                                 size="small"
                                 variant="outlined"
-                                onClick={fetchMyWorkOrders}
+                                onClick={() => fetchMyWorkOrders({ force: true })}
                                 disabled={workOrderLoading}
                                 startIcon={workOrderLoading ? <CircularProgress size={12} /> : null}
                                 sx={{ fontSize: '0.72rem', py: 0.4, px: 1.2 }}
@@ -1726,9 +2017,11 @@ const MobileWorkLogPage = () => {
                             </Stack>
                         )}
                     </Box>
+                    )}
 
                     {/* Tab 2: Performance (내 실적) */}
-                    <Box sx={{ width: '20%', p: 2 }}>
+                    {tab === 2 && (
+                    <Box sx={{ p: 2 }}>
                         {/* Filters & Summary */}
                         <Paper sx={{ p: 2, mb: 2, borderRadius: 3, backgroundColor: '#1a237e', color: '#fff' }}>
                             <Stack direction="row" spacing={1} sx={{ mb: 1.5 }}>
@@ -2019,9 +2312,11 @@ const MobileWorkLogPage = () => {
                             </Box>
                         )}
                     </Box>
+                    )}
 
                     {/* Tab 3: Approval (전자결재) */}
-                    <Box sx={{ width: '20%', p: 2, bgcolor: '#f1f5f9' }}>
+                    {tab === 3 && (
+                    <Box sx={{ p: 2, bgcolor: '#f1f5f9', minHeight: 'calc(100vh - 112px)' }}>
                         <Stack direction="row" spacing={1} sx={{ mb: 2, overflowX: 'auto', pb: 1, '&::-webkit-scrollbar': { display: 'none' } }}>
                             {[
                                 { id: 'ALL', label: '전체' },
@@ -2127,109 +2422,21 @@ const MobileWorkLogPage = () => {
                                         <Typography variant="body2">해당하는 문서가 없습니다.</Typography>
                                     </Box>
                                 )}
+                                {hasMoreApprovals && (
+                                    <Button
+                                        variant="outlined"
+                                        fullWidth
+                                        onClick={() => fetchApprovalDocs({ append: true })}
+                                        disabled={loadingMoreApprovals}
+                                        sx={{ mt: 1, borderRadius: 2, bgcolor: '#fff' }}
+                                    >
+                                        {loadingMoreApprovals ? '불러오는 중...' : '더 보기'}
+                                    </Button>
+                                )}
                             </Stack>
                         )}
                     </Box>
-
-                    {/* Tab 4: Attendance (근태현황) */}
-                    <Box sx={{ width: '20%', p: 2 }}>
-                        <Paper sx={{ p: 2, mb: 2, borderRadius: 3 }}>
-                            <Stack direction="row" spacing={1} sx={{ mb: user?.user_type === 'ADMIN' ? 1.5 : 0 }}>
-                                <FormControl size="small" fullWidth>
-                                    <InputLabel>연도</InputLabel>
-                                    <Select value={attendYear} label="연도" onChange={e => setAttendYear(e.target.value)}>
-                                        {Array.from({ length: 5 }, (_, i) => now.getFullYear() - i).map(y => <MenuItem key={y} value={y}>{y}년</MenuItem>)}
-                                    </Select>
-                                </FormControl>
-                            </Stack>
-                            {user?.user_type === 'ADMIN' && (
-                                <FormControl size="small" fullWidth sx={{ mt: 1.5 }}>
-                                    <InputLabel>대상 사원</InputLabel>
-                                    <Select value={attendUserId ?? user.id} label="대상 사원" onChange={e => setAttendUserId(e.target.value)}>
-                                        {staffList.map(s => <MenuItem key={s.id} value={s.id}>{s.name} ({s.role})</MenuItem>)}
-                                    </Select>
-                                </FormControl>
-                            )}
-                        </Paper>
-                        {attendanceError && <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>{attendanceError}</Alert>}
-                        {attendanceLoading && <Box sx={{ textAlign: 'center', mt: 6 }}><CircularProgress size={28} /></Box>}
-                        {!attendanceLoading && attendanceSummary && (
-                            <Stack spacing={2}>
-                                <Typography variant="caption" color="textSecondary" sx={{ px: 0.5 }}>
-                                    {attendanceSummary.year}년 · <strong>{attendanceSummary.user_name}</strong> 근태 현황
-                                </Typography>
-                                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 1.5 }}>
-                                    <Card sx={{ gridColumn: 'span 2', borderRadius: 3, bgcolor: '#ebfdf2', border: '1px solid #d1fae5', boxShadow: '0 4px 12px rgba(16, 185, 129, 0.1)' }}>
-                                        <CardContent sx={{ p: 2, textAlign: 'center', '&:last-child': { pb: 2 } }}>
-                                            <CheckCircleIcon sx={{ color: '#10b981', fontSize: 24, mb: 0.5 }} />
-                                            <Typography variant="caption" color="#10b981" fontWeight="heavy" display="block" sx={{ fontSize: '10px' }}>잔여 연차</Typography>
-                                            <Typography variant="h5" fontWeight="900" color="#065f46" sx={{ letterSpacing: -1 }}>{attendanceSummary.remaining_annual_days}일</Typography>
-                                        </CardContent>
-                                    </Card>
-                                    <Card sx={{ gridColumn: 'span 2', borderRadius: 3, bgcolor: '#f0f9ff', border: '1px solid #e0f2fe', boxShadow: '0 4px 12px rgba(14, 165, 233, 0.1)' }}>
-                                        <CardContent sx={{ p: 2, textAlign: 'center', '&:last-child': { pb: 2 } }}>
-                                            <AssignmentIndIcon sx={{ color: '#0ea5e9', fontSize: 24, mb: 0.5 }} />
-                                            <Typography variant="caption" color="#0ea5e9" fontWeight="heavy" display="block" sx={{ fontSize: '10px' }}>총 연차</Typography>
-                                            <Typography variant="h5" fontWeight="900" color="#075985" sx={{ letterSpacing: -1 }}>{attendanceSummary.total_annual_days}일</Typography>
-                                        </CardContent>
-                                    </Card>
-                                    <Card sx={{ gridColumn: 'span 2', borderRadius: 3, bgcolor: '#fff1f2', border: '1px solid #ffe4e6', boxShadow: 'none' }}>
-                                        <CardContent sx={{ p: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
-                                            <Typography variant="caption" color="#e11d48" fontWeight="bold" display="block" sx={{ fontSize: '9px' }}>사용 연차</Typography>
-                                            <Typography variant="subtitle1" fontWeight="bold" color="#9f1239">{attendanceSummary.total_vacation_days}일</Typography>
-                                        </CardContent>
-                                    </Card>
-                                    <Card sx={{ gridColumn: 'span 2', borderRadius: 3, bgcolor: '#f8fafc', border: '1px solid #f1f5f9', boxShadow: 'none' }}>
-                                        <CardContent sx={{ p: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
-                                            <Typography variant="caption" color="#64748b" fontWeight="bold" display="block" sx={{ fontSize: '9px' }}>외출/조퇴</Typography>
-                                            <Typography variant="subtitle1" fontWeight="bold" color="#334155">{attendanceSummary.total_leave_outing_hours}h</Typography>
-                                        </CardContent>
-                                    </Card>
-                                </Box>
-
-                                <Box sx={{ mt: 1 }}>
-                                    <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1, px: 0.5, color: '#374151' }}>
-                                        결재 완료 내역 ({attendanceSummary.documents.length}건)
-                                    </Typography>
-                                    <Paper sx={{ borderRadius: 3, overflow: 'hidden', border: '1px solid #e5e7eb', boxShadow: 'none' }}>
-                                        <List disablePadding>
-                                            {attendanceSummary.documents.length > 0 ? attendanceSummary.documents.map((doc, idx) => {
-                                                const meta = ATTENDANCE_DOC_META[doc.doc_type] || { label: doc.doc_type, color: '#6b7280', Icon: EventNoteIcon };
-                                                const { Icon } = meta;
-                                                return (
-                                                    <React.Fragment key={doc.id}>
-                                                        <ListItem sx={{ py: 1.5 }}>
-                                                            <Box sx={{ mr: 1.5, p: 1, borderRadius: 2, bgcolor: `${meta.color}18`, color: meta.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                                                <Icon fontSize="small" />
-                                                            </Box>
-                                                            <ListItemText
-                                                                primary={
-                                                                    <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
-                                                                        <Typography variant="body2" fontWeight="bold" color="#111">{doc.date || '-'}</Typography>
-                                                                        <Stack direction="row" spacing={0.5} alignItems="center">
-                                                                            <Chip label={meta.label} size="small" sx={{ height: 18, fontSize: '10px', bgcolor: meta.color, color: '#fff', fontWeight: 'bold' }} />
-                                                                            <Chip label={`${doc.applied_value}${doc.applied_unit}`} size="small" variant="outlined" sx={{ height: 18, fontSize: '10px', borderColor: meta.color, color: meta.color }} />
-                                                                        </Stack>
-                                                                    </Stack>
-                                                                }
-                                                                secondary={<Typography variant="caption" color="textSecondary" sx={{ display: 'block', mt: 0.3 }}>{doc.title}</Typography>}
-                                                            />
-                                                            <Chip label="완료" size="small" color="success" variant="outlined" sx={{ fontSize: '10px', flexShrink: 0, ml: 0.5 }} />
-                                                        </ListItem>
-                                                        {idx < attendanceSummary.documents.length - 1 && <Divider sx={{ mx: 2 }} />}
-                                                    </React.Fragment>
-                                                );
-                                            }) : (
-                                                <Box sx={{ p: 4, textAlign: 'center' }}>
-                                                    <Typography variant="body2" color="textSecondary">{attendanceSummary.year}년 결재 완료된 근태 내역이 없습니다.</Typography>
-                                                </Box>
-                                            )}
-                                        </List>
-                                    </Paper>
-                                </Box>
-                            </Stack>
-                        )}
-                    </Box>
+                    )}
                 </Box>
             </Box >
 
@@ -2743,6 +2950,9 @@ const MobileWorkLogPage = () => {
                     </Toolbar>
                 </AppBar>
                 <Box sx={{ p: 2, bgcolor: '#f8f9fa', minHeight: '100%' }}>
+                    {loadingDocDetail && !selectedDoc && (
+                        <Box sx={{ textAlign: 'center', py: 6 }}><CircularProgress size={28} /></Box>
+                    )}
                     {selectedDoc && (
                         <Stack spacing={2}>
                             <Paper sx={{ p: 2, borderRadius: 2 }}>
@@ -2876,7 +3086,10 @@ const MobileWorkLogPage = () => {
                             </Paper>
 
                             <Paper sx={{ p: 2, borderRadius: 2 }}>
-                                <Typography variant="subtitle2" fontWeight="bold" gutterBottom>결재 진행 상태</Typography>
+                                <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
+                                    <Typography variant="subtitle2" fontWeight="bold">결재 진행 상태</Typography>
+                                    {loadingDocDetail && <CircularProgress size={16} />}
+                                </Stack>
                                 <Stack spacing={1.5}>
                                     {selectedDoc.steps?.map((step, idx) => (
                                         <Box key={idx}>

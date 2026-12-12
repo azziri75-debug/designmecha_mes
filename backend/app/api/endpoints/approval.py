@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from app.api.utils.email import send_approval_email, send_accounting_completion_email
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, noload
 from sqlalchemy import func, update, delete
 from typing import List, Optional
 from datetime import datetime, date, timedelta, time
@@ -153,6 +153,14 @@ async def get_team_schedule(
 ):
     """전 직원 승인 완료된 일정 조회 (연차/병가/조퇴/외출/야근/특근) - 월별 캘린더용"""
     from datetime import date as _date, timedelta as _timedelta
+    from app.models.basics import CommonDutySchedule
+    import calendar as _calendar
+
+    _, _last_day = _calendar.monthrange(year, month)
+    _start_d = _date(year, month, 1)
+    _end_d = _date(year, month, _last_day)
+    _win_start = datetime.combine(_start_d - _timedelta(days=180), time.min)
+    _win_end = datetime.combine(_end_d + _timedelta(days=90), time.max)
 
     result = await db.execute(
         select(ApprovalDocument)
@@ -160,7 +168,9 @@ async def get_team_schedule(
         .where(
             ApprovalDocument.deleted_at.is_(None),
             ApprovalDocument.status == ApprovalStatus.COMPLETED,
-            ApprovalDocument.doc_type.in_(["LEAVE_REQUEST", "EARLY_LEAVE", "OVERTIME"])
+            ApprovalDocument.doc_type.in_(["LEAVE_REQUEST", "EARLY_LEAVE", "OVERTIME"]),
+            ApprovalDocument.created_at >= _win_start,
+            ApprovalDocument.created_at <= _win_end,
         )
     )
     docs = result.scalars().all()
@@ -214,11 +224,6 @@ async def get_team_schedule(
                 pass
 
     # 공용관리 당번 일정 포함
-    from app.models.basics import CommonDutySchedule
-    import calendar as _calendar
-    _, _last_day = _calendar.monthrange(year, month)
-    _start_d = _date(year, month, 1)
-    _end_d = _date(year, month, _last_day)
     duty_res = await db.execute(
         select(CommonDutySchedule)
         .options(selectinload(CommonDutySchedule.config), selectinload(CommonDutySchedule.staff))
@@ -364,14 +369,25 @@ async def list_documents(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     author_id: Optional[int] = None,
+    skip: int = 0,
+    limit: Optional[int] = None,
+    lite: bool = False,
     db: AsyncSession = Depends(deps.get_db),
     current_user: Staff = Depends(deps.get_current_user)
 ):
     """결재 문서 목록 조회"""
-    query = select(ApprovalDocument).options(
-        selectinload(ApprovalDocument.author),
-        selectinload(ApprovalDocument.steps).selectinload(ApprovalStep.approver)
-    ).where(ApprovalDocument.deleted_at.is_(None))
+    if lite:
+        query = select(ApprovalDocument).options(
+            selectinload(ApprovalDocument.author),
+            noload(ApprovalDocument.steps),
+            noload(ApprovalDocument.attachments),
+        ).where(ApprovalDocument.deleted_at.is_(None))
+    else:
+        query = select(ApprovalDocument).options(
+            selectinload(ApprovalDocument.author),
+            selectinload(ApprovalDocument.steps).selectinload(ApprovalStep.approver),
+            selectinload(ApprovalDocument.attachments),
+        ).where(ApprovalDocument.deleted_at.is_(None))
 
     if doc_type:
         query = query.where(ApprovalDocument.doc_type == doc_type)
@@ -382,7 +398,7 @@ async def list_documents(
     if author_id:
         query = query.where(ApprovalDocument.author_id == author_id)
 
-    query = query.options(selectinload(ApprovalDocument.attachments)).order_by(ApprovalDocument.created_at.desc())
+    query = query.order_by(ApprovalDocument.created_at.desc())
     
     # 일반 사용자의 경우 본인이 작성자이거나 결재자인 문서만 조회 가능하도록 가시성 제한
     if current_user.user_type != "ADMIN":
@@ -419,6 +435,11 @@ async def list_documents(
         query = query.where(ApprovalDocument.status == ApprovalStatus.COMPLETED)
     elif view_mode == "ALL_REJECTED":
         query = query.where(ApprovalDocument.status == ApprovalStatus.REJECTED)
+
+    if skip > 0:
+        query = query.offset(skip)
+    if limit is not None:
+        query = query.limit(limit)
 
     result = await db.execute(query)
     return result.scalars().all()

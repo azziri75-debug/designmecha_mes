@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, insert, func, desc, or_, exists
+from sqlalchemy import select, update, insert, func, desc, or_, exists, case
 from sqlalchemy.orm import selectinload, noload
 from typing import List, Optional
 from datetime import date
@@ -227,22 +227,17 @@ async def read_stocks(
     product_name: Optional[str] = None,
     major_group_id: Optional[int] = None,
     product_ids: Optional[str] = None,
+    hide_empty: bool = False,
+    skip: int = 0,
+    limit: Optional[int] = None,
     db: AsyncSession = Depends(get_db)
 ):
-    so_wait_subq, so_active_subq, sp_wait_subq, sp_active_subq, reserved_subq = (
-        _build_wip_and_reservation_subqueries(Product.id)
-    )
-    has_bom_subq = exists().where(BOM.parent_product_id == Product.id)
+    from app.models.sales import SalesOrder, SalesOrderItem, OrderStatus
+    from app.models.production import ProductionPlan, ProductionPlanItem
 
     query = select(
         Product,
         Stock,
-        so_wait_subq.label("so_wait"),
-        so_active_subq.label("so_active"),
-        sp_wait_subq.label("sp_wait"),
-        sp_active_subq.label("sp_active"),
-        has_bom_subq.label("has_bom"),
-        reserved_subq.label("reserved_qty")
     ).outerjoin(Stock, Stock.product_id == Product.id).options(
         noload(Product.standard_processes),
         noload(Product.bom_items),
@@ -277,21 +272,177 @@ async def read_stocks(
 
     result = await db.execute(query)
     rows = result.all()
+    if not rows:
+        return []
+
+    # 중복 product_id 방어 및 ID 수집
+    seen_pids = set()
+    product_stock_pairs = []
+    for product, stock_obj in rows:
+        if product and product.id not in seen_pids:
+            seen_pids.add(product.id)
+            product_stock_pairs.append((product, stock_obj))
+    pid_list = list(seen_pids)
+    filter_pids = pid_list if len(pid_list) <= 500 else None
+
+    finished_so_statuses = [OrderStatus.DELIVERED, OrderStatus.DELIVERY_COMPLETED, OrderStatus.CANCELLED]
+    finished_plan_statuses = ['COMPLETED', 'CANCELED']
+    finished_sp_statuses = [StockProductionStatus.COMPLETED, StockProductionStatus.CANCELLED]
+
+    # 1. SO Wait: 미계획 수주의 잔여 미납 수량 (품목별 일괄 GROUP BY)
+    planned_order_product_exists = (
+        select(ProductionPlanItem.id)
+        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+        .where(
+            ProductionPlan.order_id == SalesOrder.id,
+            ProductionPlan.status != 'CANCELED',
+            ProductionPlanItem.product_id == SalesOrderItem.product_id,
+        )
+        .exists()
+    )
+    rem_so_expr = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.delivered_quantity, 0)
+    so_wait_stmt = (
+        select(
+            SalesOrderItem.product_id,
+            func.coalesce(func.sum(case((rem_so_expr > 0, rem_so_expr), else_=0)), 0),
+        )
+        .join(SalesOrder, SalesOrderItem.order_id == SalesOrder.id)
+        .where(
+            SalesOrderItem.product_id.is_not(None),
+            SalesOrder.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PARTIALLY_DELIVERED]),
+            ~planned_order_product_exists,
+        )
+        .group_by(SalesOrderItem.product_id)
+    )
+    if filter_pids:
+        so_wait_stmt = so_wait_stmt.where(SalesOrderItem.product_id.in_(filter_pids))
+    so_wait_map = {pid: int(val or 0) for pid, val in (await db.execute(so_wait_stmt)).all()}
+
+    # 2 & 4. SO Active & SP Active: 진행중 생산계획의 (plan_id, product_id)별 순생산 목표수량
+    active_plan_stmt = (
+        select(
+            ProductionPlanItem.plan_id,
+            ProductionPlanItem.product_id,
+            ProductionPlan.order_id,
+            ProductionPlan.stock_production_id,
+            ProductionPlan.stock_production_order_id,
+            func.max(ProductionPlanItem.quantity),
+        )
+        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+        .outerjoin(SalesOrder, ProductionPlan.order_id == SalesOrder.id)
+        .where(
+            ProductionPlan.status.not_in(finished_plan_statuses),
+            ProductionPlanItem.status.not_in(finished_plan_statuses),
+            or_(
+                ProductionPlan.order_id.is_(None),
+                SalesOrder.status.not_in(finished_so_statuses),
+            ),
+        )
+        .group_by(
+            ProductionPlanItem.plan_id,
+            ProductionPlanItem.product_id,
+            ProductionPlan.order_id,
+            ProductionPlan.stock_production_id,
+            ProductionPlan.stock_production_order_id,
+        )
+    )
+    if filter_pids:
+        active_plan_stmt = active_plan_stmt.where(ProductionPlanItem.product_id.in_(filter_pids))
+    so_active_map = {}
+    sp_active_map = {}
+    for _plan_id, pid, order_id, sp_id, spo_id, qty in (await db.execute(active_plan_stmt)).all():
+        q = int(qty or 0)
+        if order_id is not None:
+            so_active_map[pid] = so_active_map.get(pid, 0) + q
+        if sp_id is not None or spo_id is not None:
+            sp_active_map[pid] = sp_active_map.get(pid, 0) + q
+
+    # 3. SP Wait: 미계획 재고생산 요청 수량 (일괄 GROUP BY)
+    planned_sp_exists = (
+        select(ProductionPlanItem.id)
+        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+        .where(
+            ProductionPlan.status != 'CANCELED',
+            ProductionPlanItem.product_id == StockProduction.product_id,
+            or_(
+                ProductionPlan.stock_production_id == StockProduction.id,
+                (StockProduction.order_id.is_not(None)) & (ProductionPlan.stock_production_order_id == StockProduction.order_id),
+            ),
+        )
+        .exists()
+    )
+    sp_wait_stmt = (
+        select(
+            StockProduction.product_id,
+            func.coalesce(func.sum(StockProduction.quantity), 0),
+        )
+        .where(
+            StockProduction.status.not_in(finished_sp_statuses),
+            ~planned_sp_exists,
+        )
+        .group_by(StockProduction.product_id)
+    )
+    if filter_pids:
+        sp_wait_stmt = sp_wait_stmt.where(StockProduction.product_id.in_(filter_pids))
+    sp_wait_map = {pid: int(val or 0) for pid, val in (await db.execute(sp_wait_stmt)).all()}
+
+    # 5. Reserved Quantity: 미납 수주의 생산계획 선점 수량 (일괄 GROUP BY)
+    reserved_stmt = (
+        select(
+            ProductionPlanItem.plan_id,
+            ProductionPlanItem.product_id,
+            func.max(func.coalesce(ProductionPlanItem.stock_use_quantity, 0)),
+            func.max(SalesOrderItem.quantity - func.coalesce(SalesOrderItem.delivered_quantity, 0)),
+        )
+        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+        .join(SalesOrder, ProductionPlan.order_id == SalesOrder.id)
+        .outerjoin(
+            SalesOrderItem,
+            (SalesOrderItem.order_id == SalesOrder.id) & (SalesOrderItem.product_id == ProductionPlanItem.product_id),
+        )
+        .where(
+            ProductionPlan.status != 'CANCELED',
+            SalesOrder.status.not_in(finished_so_statuses),
+            func.coalesce(ProductionPlanItem.stock_use_quantity, 0) > 0,
+        )
+        .group_by(ProductionPlanItem.plan_id, ProductionPlanItem.product_id)
+    )
+    if filter_pids:
+        reserved_stmt = reserved_stmt.where(ProductionPlanItem.product_id.in_(filter_pids))
+    reserved_map = {}
+    for _plan_id, pid, stock_use_val, rem_so_val in (await db.execute(reserved_stmt)).all():
+        s_use = int(stock_use_val or 0)
+        eff = min(s_use, int(rem_so_val)) if rem_so_val is not None else s_use
+        if eff > 0:
+            reserved_map[pid] = reserved_map.get(pid, 0) + eff
+
+    # 6. BOM 여부 일괄 조회
+    bom_stmt = select(BOM.parent_product_id).distinct()
+    if filter_pids:
+        bom_stmt = bom_stmt.where(BOM.parent_product_id.in_(filter_pids))
+    has_bom_set = set((await db.execute(bom_stmt)).scalars().all())
 
     final_stocks = []
-    for row in rows:
+    for product, stock_obj in product_stock_pairs:
+        pid = product.id
         stock_data = _format_stock_dict(
-            product=row[0],
-            stock_obj=row[1],
-            so_wait=row[2],
-            so_active=row[3],
-            sp_wait=row[4],
-            sp_active=row[5],
-            has_bom=row[6],
-            reserved_val=row[7],
+            product=product,
+            stock_obj=stock_obj,
+            so_wait=so_wait_map.get(pid, 0),
+            so_active=so_active_map.get(pid, 0),
+            sp_wait=sp_wait_map.get(pid, 0),
+            sp_active=sp_active_map.get(pid, 0),
+            has_bom=(pid in has_bom_set),
+            reserved_val=reserved_map.get(pid, 0),
         )
+        if hide_empty and stock_data["current_quantity"] <= 0 and stock_data["producing_total"] <= 0:
+            continue
         final_stocks.append(stock_data)
-        
+
+    if limit is not None:
+        return final_stocks[skip : skip + limit]
+    if skip > 0:
+        return final_stocks[skip:]
     return final_stocks
 
 

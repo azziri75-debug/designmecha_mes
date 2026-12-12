@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useSSE } from '../hooks/useSSE';
 import api from '../lib/api';
+import { getCached, setCached, invalidateCache, LIST_TTL_MS } from '../lib/mobileCache';
 import {
     ArrowLeftIcon,
     ArrowRightOnRectangleIcon,
@@ -24,10 +25,31 @@ import {
     Divider
 } from '@mui/material';
 
+/* 실시간 시계를 별도 컴포넌트로 격리하여 1초마다 페이지 전체가 리렌더링되지 않도록 함 */
+const LiveClock = ({ userName }) => {
+    const [currentTime, setCurrentTime] = useState(() => new Date());
+
+    useEffect(() => {
+        const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+        return () => clearInterval(timer);
+    }, []);
+
+    return (
+        <div className="text-center space-y-2 animate-in fade-in slide-in-from-bottom-4 duration-700">
+            <p className="text-slate-500 text-sm font-medium">반갑습니다, <span className="text-slate-900 font-bold">{userName}님</span></p>
+            <div className="text-5xl font-black tracking-tighter text-slate-900 tabular-nums">
+                {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            </div>
+            <p className="text-slate-400 text-sm">
+                {currentTime.toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })}
+            </p>
+        </div>
+    );
+};
+
 const MobileAttendancePage = () => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
-    const [currentTime, setCurrentTime] = useState(new Date());
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState(null);
     const [status, setStatus] = useState(null); // 'success' or 'error'
@@ -38,12 +60,6 @@ const MobileAttendancePage = () => {
     const handleTabChange = (event, newValue) => {
         setActiveTab(newValue);
     };
-
-    // Real-time clock
-    useEffect(() => {
-        const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-        return () => clearInterval(timer);
-    }, []);
 
     const handleClockAction = async (type) => {
         setLoading(true);
@@ -59,6 +75,7 @@ const MobileAttendancePage = () => {
 
             setMessage(`${timeStr} ${actionLabel} 완료`);
             setStatus('success');
+            invalidateCache('attendance:history:');
         } catch (err) {
             console.error('Attendance API Error:', err);
             setMessage(err.response?.data?.detail || '기록 실패. 다시 시도해 주세요.');
@@ -70,48 +87,56 @@ const MobileAttendancePage = () => {
 
     const [approvalRecords, setApprovalRecords] = useState([]);
 
-    const fetchMonthlyRecords = async () => {
+    const fetchHistoryData = useCallback(async ({ force = false } = {}) => {
         if (!user) return;
-        setLoading(true);
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = now.getMonth() + 1;
+        const cacheKey = `attendance:history:${user.id}:${year}:${month}`;
+        const cached = getCached(cacheKey, LIST_TTL_MS);
+
+        if (cached?.data) {
+            setAttendanceRecords(cached.data.records);
+            setApprovalRecords(cached.data.approval_items);
+            setSummaryData(cached.data.summary);
+            if (cached.fresh && !force) return;
+        } else {
+            setLoading(true);
+        }
+
         try {
-            const now = new Date();
-            const res = await api.get(`/hr/attendance/${user.id}/monthly`, {
-                params: { year: now.getFullYear(), month: now.getMonth() + 1 }
-            });
-            // Reverse to show latest first
-            setAttendanceRecords([...res.data.records].reverse());
-            setApprovalRecords(res.data.approval_items || []);
+            const [monthlyRes, summaryRes] = await Promise.all([
+                api.get(`/hr/attendance/${user.id}/monthly`, { params: { year, month } }),
+                api.get('/hr/attendance/summary', { params: { year, user_id: user.id } }),
+            ]);
+            const records = [...(monthlyRes.data.records || [])].reverse();
+            const approval_items = monthlyRes.data.approval_items || [];
+            const summary = summaryRes.data || null;
+            setCached(cacheKey, { records, approval_items, summary });
+            setAttendanceRecords(records);
+            setApprovalRecords(approval_items);
+            setSummaryData(summary);
         } catch (err) {
             console.error('Attendance Fetch Error:', err);
         } finally {
             setLoading(false);
         }
-    };
-
-    const fetchSummaryData = async () => {
-        if (!user) return;
-        try {
-            const res = await api.get('/hr/attendance/summary', {
-                params: { year: new Date().getFullYear(), user_id: user.id }
-            });
-            setSummaryData(res.data);
-        } catch (err) {
-            console.error('Summary Fetch Error:', err);
-        }
-    };
+    }, [user]);
 
     useEffect(() => {
         if (activeTab === 'history') {
-            fetchMonthlyRecords();
-            fetchSummaryData();
+            fetchHistoryData();
         }
         window.scrollTo(0, 0);
-    }, [activeTab, user]);
+    }, [activeTab, fetchHistoryData]);
 
-    // SSE: 결재 이벤트 수신 시 이력 탭이 활성화된 경우 자동 갱신
+    // SSE: 결재 이벤트 수신 시 캐시 무효화 및 이력 탭이 활성화된 경우 자동 갱신
     useSSE((eventName) => {
-        if (eventName === 'approval_updated' && activeTab === 'history') {
-            fetchMonthlyRecords();
+        if (eventName === 'approval_updated' || eventName === 'attendance_updated') {
+            invalidateCache('attendance:history:');
+            if (activeTab === 'history') {
+                fetchHistoryData({ force: true });
+            }
         }
     });
 
@@ -136,15 +161,7 @@ const MobileAttendancePage = () => {
             {activeTab === 'action' ? (
                 <main className="flex flex-col items-center justify-center px-6 py-8 space-y-8">
                     {/* User Info & Clock */}
-                    <div className="text-center space-y-2 animate-in fade-in slide-in-from-bottom-4 duration-700">
-                        <p className="text-slate-500 text-sm font-medium">반갑습니다, <span className="text-slate-900 font-bold">{user?.name}님</span></p>
-                        <div className="text-5xl font-black tracking-tighter text-slate-900 tabular-nums">
-                            {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                        </div>
-                        <p className="text-slate-400 text-sm">
-                            {currentTime.toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })}
-                        </p>
-                    </div>
+                    <LiveClock userName={user?.name} />
 
                     {/* Status Message Display */}
                     <div className={`h-20 flex items-center justify-center w-full transition-all duration-300 ${message ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}>
@@ -220,7 +237,7 @@ const MobileAttendancePage = () => {
 
                     <div className="flex items-center justify-between">
                         <h2 className="text-xl font-black text-slate-800">최근 근태 기록</h2>
-                        <button onClick={() => { fetchMonthlyRecords(); fetchSummaryData(); }} className="p-2 bg-slate-100 rounded-full text-slate-500 active:rotate-180 transition-transform duration-500">
+                        <button onClick={() => fetchHistoryData({ force: true })} className="p-2 bg-slate-100 rounded-full text-slate-500 active:rotate-180 transition-transform duration-500">
                             <ArrowPathIcon className="w-5 h-5" />
                         </button>
                     </div>

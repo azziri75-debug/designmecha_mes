@@ -185,8 +185,8 @@ async def get_attendance_summary(
     # 해당 연도의 COMPLETED 결재 문서 조회 (VACATION, EARLY_LEAVE, OVERTIME, LEAVE_REQUEST)
     TARGET_TYPES = ["VACATION", "EARLY_LEAVE", "OVERTIME", "LEAVE_REQUEST"]
 
-    year_start = datetime(year, 1, 1)
-    year_end = datetime(year, 12, 31, 23, 59, 59)
+    year_start = datetime(year - 1, 7, 1)
+    year_end = datetime(year + 1, 6, 30, 23, 59, 59)
 
     docs_res = await db.execute(
         select(ApprovalDocument).where(
@@ -194,6 +194,8 @@ async def get_attendance_summary(
             ApprovalDocument.doc_type.in_(TARGET_TYPES),
             ApprovalDocument.status == ApprovalStatus.COMPLETED,
             ApprovalDocument.deleted_at.is_(None),
+            ApprovalDocument.created_at >= year_start,
+            ApprovalDocument.created_at <= year_end,
         ).order_by(ApprovalDocument.created_at.desc())
     )
     docs = docs_res.scalars().all()
@@ -347,12 +349,20 @@ async def get_attendance_summary(
     # prior_used_hours = 시스템 도입 전 관리자 수기 입력 사용 시간 (싱크에 의해 덧쓌셔지지 않음)
     # adjustment_days is applied SEPARATELY when computing remaining_days
     # This prevents double-counting in get_annual_leave_history which adds adjustment_days separately.
-    leave_record.used_leave_hours = float(total_vacation_days * 8.0 + total_leave_outing_hours)
-    leave_record.sick_leave_days = float(total_sick_leave_days)
-    leave_record.event_leave_days = float(total_event_leave_days)
-    db.add(leave_record)
-    await db.commit()
-    await db.refresh(leave_record)
+    new_used_hours = float(total_vacation_days * 8.0 + total_leave_outing_hours)
+    new_sick_days = float(total_sick_leave_days)
+    new_event_days = float(total_event_leave_days)
+    if (
+        abs((leave_record.used_leave_hours or 0.0) - new_used_hours) > 1e-6
+        or abs((leave_record.sick_leave_days or 0.0) - new_sick_days) > 1e-6
+        or abs((leave_record.event_leave_days or 0.0) - new_event_days) > 1e-6
+    ):
+        leave_record.used_leave_hours = new_used_hours
+        leave_record.sick_leave_days = new_sick_days
+        leave_record.event_leave_days = new_event_days
+        db.add(leave_record)
+        await db.commit()
+        await db.refresh(leave_record)
 
     # [FIXED] total_annual_days = strictly base_days (Company Policy)
     # [FIXED] remaining = base + adjustment - (prior_used_hours + used_leave_hours) / 8
@@ -588,17 +598,20 @@ async def get_monthly_attendance(
         .scalar_subquery()
     )
 
-    await db.execute(
-        sa_delete(EmployeeTimeRecord).where(
-            EmployeeTimeRecord.staff_id == staff_id,
-            EmployeeTimeRecord.category.in_(APPROVAL_CATEGORIES),
-            sa_or(
-                EmployeeTimeRecord.approval_id == None,  # noqa: E711
-                EmployeeTimeRecord.approval_id.in_(deleted_approval_ids_subq)
-            )
+    ghost_where = (
+        EmployeeTimeRecord.staff_id == staff_id,
+        EmployeeTimeRecord.category.in_(APPROVAL_CATEGORIES),
+        sa_or(
+            EmployeeTimeRecord.approval_id == None,  # noqa: E711
+            EmployeeTimeRecord.approval_id.in_(deleted_approval_ids_subq)
         )
     )
-    await db.commit()
+    has_ghost = (await db.execute(
+        select(EmployeeTimeRecord.id).where(*ghost_where).limit(1)
+    )).first()
+    if has_ghost is not None:
+        await db.execute(sa_delete(EmployeeTimeRecord).where(*ghost_where))
+        await db.commit()
 
     # 근태 기록 조회 (유령 데이터는 위 DELETE 단계에서 이미 제거됨)
     records_res = await db.execute(
@@ -615,8 +628,8 @@ async def get_monthly_attendance(
 
     # 해당 월의 승인된 결재 문서 조회 (VACATION, EARLY_LEAVE, OVERTIME, LEAVE_REQUEST) - 소프트 삭제 제외
     TARGET_TYPES = ["VACATION", "EARLY_LEAVE", "OVERTIME", "LEAVE_REQUEST"]
-    search_start = datetime.combine(start_date - timedelta(days=7), time_type.min)
-    search_end = datetime.combine(end_date + timedelta(days=7), time_type.max)
+    search_start = datetime.combine(start_date - timedelta(days=180), time_type.min)
+    search_end = datetime.combine(end_date + timedelta(days=90), time_type.max)
 
     docs_res = await db.execute(
         select(ApprovalDocument).where(
@@ -624,6 +637,8 @@ async def get_monthly_attendance(
             ApprovalDocument.doc_type.in_(TARGET_TYPES),
             ApprovalDocument.status == ApprovalStatus.COMPLETED,
             ApprovalDocument.deleted_at == None,  # noqa: E711
+            ApprovalDocument.created_at >= search_start,
+            ApprovalDocument.created_at <= search_end,
         )
     )
     docs = docs_res.scalars().all()

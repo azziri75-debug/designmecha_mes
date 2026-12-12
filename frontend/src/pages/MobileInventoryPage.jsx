@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
     Box, CircularProgress, Chip, TextField, MenuItem, Select, FormControl,
     InputLabel, InputAdornment, IconButton, Drawer, Typography, Button,
@@ -16,6 +16,9 @@ import {
 import api from '../lib/api';
 import useSSE from '../hooks/useSSE';
 import useOverlayBack from '../hooks/useOverlayBack';
+import { getCached, setCached, invalidateCache, MASTER_TTL_MS, LIST_TTL_MS } from '../lib/mobileCache';
+
+const INVENTORY_PAGE_SIZE = 30;
 
 const TYPE_MAP = {
     PRODUCED: '제품',
@@ -161,7 +164,7 @@ const EditDrawer = ({ open, stock, onClose, onSaved }) => {
 /* ──────────────────────────────────────────────────────────
    재고 카드 (더블탭 → 수정)
 ────────────────────────────────────────────────────────── */
-const StockCard = ({ stock, partners, onEdit }) => {
+const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
     const tapTimer = useRef(null);
     const tapCount = useRef(0);
 
@@ -179,7 +182,6 @@ const StockCard = ({ stock, partners, onEdit }) => {
     const itemType = stock.product?.item_type;
     const typeLabel = TYPE_MAP[itemType] || itemType || '-';
     const typeColor = TYPE_COLOR[itemType] || '#6b7280';
-    const partnerName = partners.find(p => p.id === stock.product?.partner_id)?.name || '-';
     const currentQty = stock.current_quantity ?? 0;
     const producingQty = stock.producing_total ?? 0;
 
@@ -261,19 +263,22 @@ const StockCard = ({ stock, partners, onEdit }) => {
             </Box>
         </Box>
     );
-};
+});
 
 /* ──────────────────────────────────────────────────────────
    메인 페이지
 ────────────────────────────────────────────────────────── */
 const MobileInventoryPage = () => {
     const [stocks, setStocks] = useState([]);
-    const [partners, setPartners] = useState([]);
-    const [groups, setGroups] = useState([]);
+    const [partners, setPartners] = useState(() => getCached('master:partners', MASTER_TTL_MS)?.data || []);
+    const [groups, setGroups] = useState(() => getCached('master:groups', MASTER_TTL_MS)?.data || []);
     const [loading, setLoading] = useState(true);
+    const [hasMore, setHasMore] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
 
     // 필터
     const [searchTerm, setSearchTerm] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
     const [itemType, setItemType] = useState('');
     const [majorGroupId, setMajorGroupId] = useState('');
     const [hideEmpty, setHideEmpty] = useState(true);
@@ -283,77 +288,148 @@ const MobileInventoryPage = () => {
     const [editingStock, setEditingStock] = useState(null);
     const [editOpen, setEditOpen] = useState(false);
 
+    const stocksAbortRef = useRef(null);
+
     useOverlayBack(filterOpen, () => setFilterOpen(false), 'mobile-inv-filter');
     useOverlayBack(editOpen, () => setEditOpen(false), 'mobile-inv-edit');
 
-    const fetchGroups = async () => {
+    useEffect(() => {
+        const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300);
+        return () => clearTimeout(timer);
+    }, [searchTerm]);
+
+    const partnerMap = useMemo(() => {
+        const map = new Map();
+        partners.forEach(p => map.set(p.id, p.name));
+        return map;
+    }, [partners]);
+
+    const fetchGroups = useCallback(async () => {
+        const cached = getCached('master:groups', MASTER_TTL_MS);
+        if (cached?.data) {
+            setGroups(cached.data);
+            if (cached.fresh) return;
+        }
         try {
             const res = await api.get('/product/groups/');
-            setGroups(res.data || []);
+            const list = res.data || [];
+            setCached('master:groups', list);
+            setGroups(list);
         } catch (e) {
             console.error('fetch groups failed', e);
         }
-    };
+    }, []);
 
-    const fetchPartners = async () => {
+    const fetchPartners = useCallback(async () => {
+        const cached = getCached('master:partners', MASTER_TTL_MS);
+        if (cached?.data) {
+            setPartners(cached.data);
+            if (cached.fresh) return;
+        }
         try {
             const res = await api.get('/basics/partners/');
-            setPartners(res.data || []);
+            const list = res.data || [];
+            setCached('master:partners', list);
+            setPartners(list);
         } catch (e) {
             console.error('fetch partners failed', e);
         }
-    };
+    }, []);
 
-    const fetchStocks = useCallback(async () => {
-        setLoading(true);
+    const fetchStocks = useCallback(async ({ append = false, force = false } = {}) => {
+        const searchTrim = debouncedSearch.trim();
+        const skip = append ? stocks.length : 0;
+        const cacheKey = `inventory:${searchTrim}:${itemType}:${majorGroupId}:${hideEmpty}`;
+
+        if (!append) {
+            const cached = getCached(cacheKey, LIST_TTL_MS);
+            if (cached?.data) {
+                setStocks(cached.data);
+                setHasMore(cached.data.length === INVENTORY_PAGE_SIZE);
+                setLoading(false);
+                if (cached.fresh && !force) return;
+            }
+        }
+
+        if (stocksAbortRef.current) {
+            stocksAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        stocksAbortRef.current = controller;
+
+        if (append) {
+            setLoadingMore(true);
+        } else {
+            const hasCached = !!getCached(cacheKey, LIST_TTL_MS)?.data;
+            if (!hasCached) setLoading(true);
+        }
+
         try {
-            const params = {};
-            if (searchTerm) params.product_name = searchTerm;
+            const params = {
+                hide_empty: hideEmpty,
+                skip,
+                limit: INVENTORY_PAGE_SIZE,
+            };
+            if (searchTrim) params.product_name = searchTrim;
             if (itemType) params.item_type = itemType;
             if (majorGroupId) params.major_group_id = majorGroupId;
 
-            const res = await api.get('/inventory/stocks', { params });
+            const res = await api.get('/inventory/stocks', {
+                params,
+                signal: controller.signal,
+            });
             // 중복 제거 (product_id 기준)
             const uniqueMap = new Map();
             (res.data || []).forEach(s => {
                 if (s.product_id) uniqueMap.set(s.product_id, s);
             });
-            let list = Array.from(uniqueMap.values());
-            if (hideEmpty) {
-                list = list.filter(s =>
-                    Number(s.current_quantity || 0) > 0 || Number(s.producing_total || 0) > 0
-                );
+            const list = Array.from(uniqueMap.values());
+            setHasMore((res.data || []).length === INVENTORY_PAGE_SIZE);
+
+            if (append) {
+                setStocks(prev => {
+                    const merged = new Map(prev.map(s => [s.product_id, s]));
+                    list.forEach(s => merged.set(s.product_id, s));
+                    return Array.from(merged.values());
+                });
+            } else {
+                setCached(cacheKey, list);
+                setStocks(list);
             }
-            setStocks(list);
         } catch (e) {
+            if (e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED') return;
             console.error('fetch stocks failed', e);
         } finally {
-            setLoading(false);
+            if (append) setLoadingMore(false);
+            else setLoading(false);
         }
-    }, [searchTerm, itemType, majorGroupId, hideEmpty]);
+    }, [debouncedSearch, itemType, majorGroupId, hideEmpty, stocks.length]);
 
     useEffect(() => {
         fetchGroups();
         fetchPartners();
-    }, []);
+    }, [fetchGroups, fetchPartners]);
 
     useEffect(() => {
         fetchStocks();
-    }, [fetchStocks]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [debouncedSearch, itemType, majorGroupId, hideEmpty]);
 
     useSSE((eventType) => {
         if (eventType === 'inventory_updated' || eventType === 'production_updated') {
-            fetchStocks();
+            invalidateCache('inventory:');
+            fetchStocks({ force: true });
         }
     });
 
-    const handleEdit = (stock) => {
+    const handleEdit = useCallback((stock) => {
         setEditingStock(stock);
         setEditOpen(true);
-    };
+    }, []);
 
     const handleSaved = () => {
-        fetchStocks();
+        invalidateCache('inventory:');
+        fetchStocks({ force: true });
     };
 
     // 활성 필터 수
@@ -411,7 +487,10 @@ const MobileInventoryPage = () => {
                     )}
                 </IconButton>
                 <IconButton
-                    onClick={fetchStocks}
+                    onClick={() => {
+                        invalidateCache('inventory:');
+                        fetchStocks({ force: true });
+                    }}
                     sx={{ bgcolor: '#1e293b', border: '1px solid #334155', borderRadius: 2 }}
                 >
                     <RefreshIcon sx={{ color: '#94a3b8' }} />
@@ -470,14 +549,31 @@ const MobileInventoryPage = () => {
                     <Typography sx={{ color: '#475569' }}>재고 데이터가 없습니다</Typography>
                 </Box>
             ) : (
-                stocks.map(stock => (
-                    <StockCard
-                        key={stock.product_id}
-                        stock={stock}
-                        partners={partners}
-                        onEdit={handleEdit}
-                    />
-                ))
+                <>
+                    {stocks.map(stock => (
+                        <StockCard
+                            key={stock.product_id}
+                            stock={stock}
+                            partnerName={partnerMap.get(stock.product?.partner_id) || '-'}
+                            onEdit={handleEdit}
+                        />
+                    ))}
+                    {hasMore && (
+                        <Button
+                            fullWidth
+                            variant="outlined"
+                            onClick={() => fetchStocks({ append: true })}
+                            disabled={loadingMore}
+                            sx={{
+                                mt: 1, mb: 2, borderRadius: 2,
+                                borderColor: '#334155', color: '#94a3b8',
+                                bgcolor: '#1e293b',
+                            }}
+                        >
+                            {loadingMore ? '불러오는 중...' : '더 보기'}
+                        </Button>
+                    )}
+                </>
             )}
 
             {/* 필터 드로어 */}

@@ -347,13 +347,17 @@ async def read_production_plans(
     customer_id: Optional[int] = None,
     major_group_id: Optional[int] = None,
     order_id: Optional[int] = None,
+    lite: bool = False,
+    exclude_canceled: bool = False,
+    exclude_delivered: bool = False,
     db: AsyncSession = Depends(deps.get_db),
 ):
     """
     Retrieve production plans with advanced filtering.
     """
-    from app.api.endpoints.purchasing import _auto_heal_pending_plan_items
-    await _auto_heal_pending_plan_items(db)
+    if not lite:
+        from app.api.endpoints.purchasing import _auto_heal_pending_plan_items
+        await _auto_heal_pending_plan_items(db)
 
     stmt = select(ProductionPlan).outerjoin(SalesOrder).outerjoin(StockProduction).outerjoin(StockProductionOrder)
     
@@ -368,12 +372,46 @@ async def read_production_plans(
             cast(ProductionPlan.status, String).notin_([
                 ProductionStatus.COMPLETED.value,
                 ProductionStatus.CANCELED.value,
-            ])
+            ]),
+            or_(
+                ProductionPlan.order_id.is_(None),
+                cast(SalesOrder.status, String).notin_([
+                    OrderStatus.DELIVERY_COMPLETED.value,
+                    OrderStatus.DELIVERED.value,
+                    "DELIVERY_COMPLETED",
+                    "DELIVERED",
+                ]),
+            ),
         )
     elif status_group == "COMPLETED":
         stmt = stmt.where(cast(ProductionPlan.status, String) == ProductionStatus.COMPLETED.value)
+        if exclude_delivered:
+            stmt = stmt.where(
+                or_(
+                    ProductionPlan.order_id.is_(None),
+                    cast(SalesOrder.status, String).notin_([
+                        OrderStatus.DELIVERY_COMPLETED.value,
+                        OrderStatus.DELIVERED.value,
+                        "DELIVERY_COMPLETED",
+                        "DELIVERED",
+                    ]),
+                )
+            )
+    elif status_group == "DELIVERED":
+        stmt = stmt.where(
+            cast(ProductionPlan.status, String) != ProductionStatus.CANCELED.value,
+            cast(SalesOrder.status, String).in_([
+                OrderStatus.DELIVERY_COMPLETED.value,
+                OrderStatus.DELIVERED.value,
+                "DELIVERY_COMPLETED",
+                "DELIVERED",
+            ]),
+        )
 
-    is_completed_filter = (status == ProductionStatus.COMPLETED.value) or (status_group == "COMPLETED")
+    if exclude_canceled:
+        stmt = stmt.where(cast(ProductionPlan.status, String) != ProductionStatus.CANCELED.value)
+
+    is_completed_filter = (status == ProductionStatus.COMPLETED.value) or (status_group in ("COMPLETED", "DELIVERED"))
     date_col = (
         func.coalesce(ProductionPlan.actual_completion_date, ProductionPlan.plan_date)
         if is_completed_filter
@@ -415,8 +453,104 @@ async def read_production_plans(
     if order_id:
         stmt = stmt.where(ProductionPlan.order_id == order_id)
 
+    if lite:
+        load_options = [
+            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history)
+            ),
+            selectinload(ProductionPlan.items).options(
+                noload(ProductionPlanItem.equipment),
+                noload(ProductionPlanItem.worker),
+                noload(ProductionPlanItem.purchase_items),
+                noload(ProductionPlanItem.outsourcing_items),
+                noload(ProductionPlanItem.work_log_items),
+                noload(ProductionPlanItem.plan),
+            ),
+            selectinload(ProductionPlan.order).options(
+                selectinload(SalesOrder.partner)
+            ),
+            selectinload(ProductionPlan.stock_production).options(
+                selectinload(StockProduction.product),
+                selectinload(StockProduction.partner)
+            ),
+            selectinload(ProductionPlan.stock_production_order).options(
+                selectinload(StockProductionOrder.partner)
+            ),
+        ]
+    else:
+        load_options = [
+            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history)
+            ),
+            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.equipment),
+            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.worker),
+            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
+            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
+            selectinload(ProductionPlan.items).options(noload(ProductionPlanItem.plan)),
+            selectinload(ProductionPlan.order).options(
+                selectinload(SalesOrder.partner)
+            ),
+            selectinload(ProductionPlan.stock_production).options(
+                selectinload(StockProduction.product),
+                selectinload(StockProduction.partner)
+            ),
+            selectinload(ProductionPlan.stock_production_order).options(
+                selectinload(StockProductionOrder.partner)
+            ),
+            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.work_log_items).options(
+                selectinload(WorkLogItem.work_log).selectinload(WorkLog.worker),
+                selectinload(WorkLogItem.worker)
+            )
+        ]
+
     result = await db.execute(
         stmt
+        .options(*load_options)
+        .order_by(SalesOrder.order_no.desc().nullslast(), ProductionPlan.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    plans = result.scalars().all()
+    
+    if lite:
+        all_item_ids = [item.id for plan in plans for item in plan.items]
+        wl_qty_map = {}
+        if all_item_ids:
+            wl_stmt = (
+                select(WorkLogItem.plan_item_id, func.coalesce(func.sum(WorkLogItem.good_quantity), 0))
+                .where(WorkLogItem.plan_item_id.in_(all_item_ids))
+                .group_by(WorkLogItem.plan_item_id)
+            )
+            wl_qty_map = dict((await db.execute(wl_stmt)).all())
+        for plan in plans:
+            for item in plan.items:
+                if item.status == ProductionStatus.COMPLETED:
+                    item.completed_quantity = item.quantity or 0
+                elif item.course_type == "INTERNAL":
+                    item.completed_quantity = int(wl_qty_map.get(item.id, 0) or 0)
+                else:
+                    item.completed_quantity = 0
+    else:
+        # Calculate completed_quantity for each item
+        for plan in plans:
+            for item in plan.items:
+                item.completed_quantity = calculate_completed_quantity(item)
+            
+    return plans
+
+
+@router.get("/plans/{plan_id}", response_model=schemas.ProductionPlan)
+async def read_production_plan(
+    plan_id: int,
+    db: AsyncSession = Depends(deps.get_db),
+):
+    """단일 생산계획 상세 조회 (모바일 공정선택/실적입력용)"""
+    result = await db.execute(
+        select(ProductionPlan)
         .options(
             selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
                 noload(Product.standard_processes),
@@ -443,18 +577,14 @@ async def read_production_plans(
                 selectinload(WorkLogItem.worker)
             )
         )
-        .order_by(SalesOrder.order_no.desc().nullslast(), ProductionPlan.id.desc())
-        .offset(skip)
-        .limit(limit)
+        .where(ProductionPlan.id == plan_id)
     )
-    plans = result.scalars().all()
-    
-    # Calculate completed_quantity for each item
-    for plan in plans:
-        for item in plan.items:
-            item.completed_quantity = calculate_completed_quantity(item)
-            
-    return plans
+    plan = result.scalars().first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Production plan not found")
+    for item in plan.items:
+        item.completed_quantity = calculate_completed_quantity(item)
+    return plan
 
 @router.post("/plans", response_model=schemas.ProductionPlan)
 async def create_production_plan(
@@ -2416,36 +2546,60 @@ async def get_performance_details(
     worker_id: Optional[int] = None,
     start_date: Union[date, None] = None,
     end_date: Union[date, None] = None,
+    lite: bool = False,
     db: AsyncSession = Depends(deps.get_db),
     current_user: Staff = Depends(deps.get_current_user)
 ) -> Any:
     """
     Get detailed work log items with optional worker and date filtering.
     """
+    if lite:
+        plan_item_load = selectinload(WorkLogItem.plan_item).options(
+            selectinload(ProductionPlanItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+            noload(ProductionPlanItem.equipment),
+            noload(ProductionPlanItem.worker),
+            noload(ProductionPlanItem.purchase_items),
+            noload(ProductionPlanItem.outsourcing_items),
+            selectinload(ProductionPlanItem.plan).options(
+                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
+                selectinload(ProductionPlan.stock_production).options(
+                    selectinload(StockProduction.product),
+                    selectinload(StockProduction.partner),
+                ),
+                selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner)
+            ),
+        )
+    else:
+        plan_item_load = selectinload(WorkLogItem.plan_item).options(
+            selectinload(ProductionPlanItem.product).options(
+                selectinload(Product.standard_processes).selectinload(ProductProcess.process),
+                selectinload(Product.bom_items).selectinload(BOM.child_product),
+            ),
+            selectinload(ProductionPlanItem.equipment),
+            selectinload(ProductionPlanItem.worker),
+            selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
+            selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
+            selectinload(ProductionPlanItem.plan).options(
+                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
+                selectinload(ProductionPlan.stock_production).options(
+                    selectinload(StockProduction.product),
+                    selectinload(StockProduction.partner),
+                ),
+                selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner)
+            )
+        )
+
     stmt = (
         select(WorkLogItem)
         .join(WorkLog, WorkLogItem.work_log_id == WorkLog.id)
         .options(
             selectinload(WorkLogItem.work_log),
             selectinload(WorkLogItem.worker),
-            selectinload(WorkLogItem.plan_item).options(
-                selectinload(ProductionPlanItem.product).options(
-                    selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                    selectinload(Product.bom_items).selectinload(BOM.child_product),
-                ),
-                selectinload(ProductionPlanItem.equipment),
-                selectinload(ProductionPlanItem.worker),
-                selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
-                selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-                selectinload(ProductionPlanItem.plan).options(
-                    selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                    selectinload(ProductionPlan.stock_production).options(
-                        selectinload(StockProduction.product),
-                        selectinload(StockProduction.partner),
-                    ),
-                    selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner)
-                )
-            )
+            plan_item_load,
         )
     )
     
@@ -2659,6 +2813,24 @@ async def delete_work_log_item(
 # 작업지시 탭 API — 현재 로그인 작업자에게 배정된 미완료 사내 공정 목록
 # ──────────────────────────────────────────────────────────────────────────────
 
+@router.get("/my-work-orders/count")
+async def get_my_work_orders_count(
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+) -> Any:
+    """현재 로그인한 작업자의 미완료 작업지시 건수만 경량 조회합니다."""
+    stmt = select(func.count(ProductionPlanItem.id)).where(
+        ProductionPlanItem.worker_id == current_user.id,
+        ProductionPlanItem.course_type == "INTERNAL",
+        ProductionPlanItem.status.notin_([
+            ProductionStatus.COMPLETED,
+            ProductionStatus.CANCELED,
+        ]),
+    )
+    count = (await db.execute(stmt)).scalar() or 0
+    return {"count": int(count)}
+
+
 @router.get("/my-work-orders")
 async def get_my_work_orders(
     db: AsyncSession = Depends(deps.get_db),
@@ -2676,7 +2848,6 @@ async def get_my_work_orders(
         .options(
             selectinload(ProductionPlanItem.product).options(
                 selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                selectinload(Product.partner),
             ),
             selectinload(ProductionPlanItem.plan).options(
                 selectinload(ProductionPlan.order).options(
@@ -2686,8 +2857,6 @@ async def get_my_work_orders(
                     selectinload(StockProduction.partner),
                 ),
             ),
-            selectinload(ProductionPlanItem.worker),
-            selectinload(ProductionPlanItem.equipment),
         )
         .where(
             ProductionPlanItem.worker_id == current_user.id,

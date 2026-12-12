@@ -1,4 +1,5 @@
 from typing import Any, List, Optional
+import time
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, desc, func, or_, cast, String
 from sqlalchemy.orm import selectinload, joinedload, noload
@@ -20,6 +21,8 @@ from app.schemas import production as prod_schemas
 from app.api.utils.inventory import handle_stock_movement
 
 router = APIRouter()
+
+_last_auto_heal_ts: float = 0.0
 
 
 async def _sync_material_requirement_status(db: AsyncSession, req_id: Optional[int]):
@@ -256,7 +259,7 @@ async def _sync_plan_item_from_outsourcing(db: AsyncSession, plan_item_id: Optio
     return is_fully_completed, completed_qty
 
 
-async def _auto_heal_pending_plan_items(db: AsyncSession):
+async def _auto_heal_pending_plan_items(db: AsyncSession, force: bool = False, min_interval_sec: float = 60.0):
     """
     1) 이미 납품완료(DELIVERY_COMPLETED/DELIVERED)된 수주의 생산계획/세부공정이
        이전 보정 로직에 의해 미완료(IN_PROGRESS/PLANNED)로 풀린 경우 완료(COMPLETED)로 복원합니다.
@@ -264,6 +267,11 @@ async def _auto_heal_pending_plan_items(db: AsyncSession):
        상위 ProductionPlan.status가 COMPLETED로 잘못 남아 있는 경우 IN_PROGRESS로 보정합니다.
     3) 미완료 공정에 남아 있는 자동생성 발주(AOS-/APO-) 잔재를 정리합니다.
     """
+    global _last_auto_heal_ts
+    now_ts = time.monotonic()
+    if not force and _last_auto_heal_ts > 0 and (now_ts - _last_auto_heal_ts) < min_interval_sec:
+        return
+
     from app.models.sales import OrderStatus
     healed = False
 
@@ -394,6 +402,7 @@ async def _auto_heal_pending_plan_items(db: AsyncSession):
 
     if healed:
         await db.commit()
+    _last_auto_heal_ts = time.monotonic()
 
 # --- MRP (Material Requirements Planning) ---
 

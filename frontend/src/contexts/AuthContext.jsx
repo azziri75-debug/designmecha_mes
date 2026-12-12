@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { safeParseJSON } from '../lib/utils';
+import { clearCache } from '../lib/mobileCache';
 
 const AuthContext = createContext(null);
 
@@ -38,11 +39,13 @@ export const AuthProvider = ({ children }) => {
     });
 
     const login = (userData) => {
+        clearCache();
         setUser(userData);
         localStorage.setItem('mes_user', JSON.stringify(userData));
     };
 
     const logout = () => {
+        clearCache();
         setUser(null);
         localStorage.removeItem('mes_user');
     };

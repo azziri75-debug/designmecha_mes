@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../lib/api';
+import { useSSE } from '../hooks/useSSE';
+import { getCached, setCached, invalidateCache, LIST_TTL_MS } from '../lib/mobileCache';
 
 /* ─── 이벤트 타입별 스타일 ─────────────────────────────────── */
 const TYPE_STYLE = {
@@ -50,16 +52,28 @@ const MobileTeamCalendar = () => {
   const [loading, setLoading] = useState(false);
   const [selectedDate, setSelectedDate] = useState(null);
 
-  /* ── 데이터 조회 ─────────────────────────────────────────── */
-  const fetchEvents = useCallback(async (y, m) => {
-    setLoading(true);
+  /* ── 데이터 조회 (SWR 캐시 적용) ───────────────────────── */
+  const fetchEvents = useCallback(async (y, m, { force = false } = {}) => {
+    const cacheKey = `attendance:schedule:${y}:${m}`;
+    const cached = getCached(cacheKey, LIST_TTL_MS);
+    if (cached?.data) {
+      setEvents(cached.data.events);
+      setHolidaysMap(cached.data.holidays);
+      if (cached.fresh && !force) return;
+    } else {
+      setLoading(true);
+    }
+
     try {
       const [evRes, holRes] = await Promise.all([
         api.get('/approval/team-schedule', { params: { year: y, month: m } }),
         api.get('/hr/holidays', { params: { year: y, month: m } }).catch(() => ({ data: {} })),
       ]);
-      setEvents(evRes.data || []);
-      setHolidaysMap(holRes.data || {});
+      const evData = evRes.data || [];
+      const holData = holRes.data || {};
+      setCached(cacheKey, { events: evData, holidays: holData });
+      setEvents(evData);
+      setHolidaysMap(holData);
     } catch (e) {
       console.error('Team schedule fetch error:', e);
     } finally {
@@ -68,6 +82,13 @@ const MobileTeamCalendar = () => {
   }, []);
 
   useEffect(() => { fetchEvents(year, month); }, [year, month, fetchEvents]);
+
+  useSSE((eventName) => {
+    if (eventName === 'approval_updated') {
+      invalidateCache('attendance:schedule:');
+      fetchEvents(year, month, { force: true });
+    }
+  });
 
   /* ── 월 이동 ──────────────────────────────────────────────── */
   const prevMonth = () => {
@@ -82,13 +103,16 @@ const MobileTeamCalendar = () => {
   };
 
   /* ── 날짜별 이벤트 맵 ───────────────────────────────────── */
-  const eventMap = {};
-  events.forEach(ev => {
-    if (!eventMap[ev.date]) eventMap[ev.date] = [];
-    eventMap[ev.date].push(ev);
-  });
+  const eventMap = useMemo(() => {
+    const map = {};
+    events.forEach(ev => {
+      if (!map[ev.date]) map[ev.date] = [];
+      map[ev.date].push(ev);
+    });
+    return map;
+  }, [events]);
 
-  const cells = buildCalendar(year, month);
+  const cells = useMemo(() => buildCalendar(year, month), [year, month]);
   const todayStr = isoToday();
   const selectedEvents = selectedDate ? (eventMap[selectedDate] || []) : [];
 
