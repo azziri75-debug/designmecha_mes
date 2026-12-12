@@ -9,7 +9,7 @@ from typing import Dict, Any, Optional, List
 from app.api.deps import get_db, get_current_user
 from app.core.timezone import now_kst
 from app.models.sales import SalesOrder, SalesOrderItem, OrderStatus, DeliveryHistory, DeliveryHistoryItem
-from app.models.basics import Partner, Staff
+from app.models.basics import Partner, Staff, AccountingMonthlyRecord
 from app.models.product import Product, ProductGroup
 from app.models.production import ProductionPlan, ProductionPlanItem, ProductionStatus
 from app.models.purchasing import (
@@ -78,7 +78,7 @@ async def get_dashboard_stats(db: AsyncSession = Depends(get_db)) -> Dict[str, A
 
 
 def _build_group_breakdown(
-    amount_by_major: Dict[Optional[int], float],
+    amount_by_major: Dict[Any, float],
     major_groups: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
     rows = [
@@ -208,17 +208,61 @@ async def get_dashboard_summary(
         major_id = group_to_major.get(gid) if gid else None
         monthly_sales[m_int][major_id] = monthly_sales[m_int].get(major_id, 0.0) + float(amt or 0.0)
 
+    # 3-2. 회계자료 매출 조회 (해당 월에 회계 매출 합계 > 0 이면 시스템 매출 대신 표시)
+    acc_rows = (await db.execute(
+        select(AccountingMonthlyRecord).where(AccountingMonthlyRecord.year == target_year)
+    )).scalars().all()
+    acc_sales_by_month: Dict[int, Dict[Any, float]] = {m: {} for m in range(1, 13)}
+    name_to_major = {mg["name"]: mg["id"] for mg in major_groups}
+    seen_major_ids = {mg["id"] for mg in major_groups}
+    for ar in acc_rows:
+        m_int = int(ar.month or 0)
+        if not (1 <= m_int <= 12):
+            continue
+        amt = float(ar.sales_amount or 0.0)
+        if ar.major_group_id and ar.major_group_id in seen_major_ids:
+            div_id: Any = ar.major_group_id
+        elif ar.division_name in name_to_major:
+            div_id = name_to_major[ar.division_name]
+        else:
+            div_id = f"custom:{ar.division_name}"
+            if amt > 0 and div_id not in seen_major_ids:
+                major_groups.append({"id": div_id, "name": ar.division_name})
+                seen_major_ids.add(div_id)
+        if amt != 0.0:
+            acc_sales_by_month[m_int][div_id] = acc_sales_by_month[m_int].get(div_id, 0.0) + amt
+
+    effective_monthly_sales: Dict[int, Dict[Any, float]] = {}
+    used_acc_months = set()
+    used_sys_months = set()
+    for m_int in range(1, 13):
+        if sum(acc_sales_by_month[m_int].values()) > 0:
+            effective_monthly_sales[m_int] = acc_sales_by_month[m_int]
+            used_acc_months.add(m_int)
+        else:
+            effective_monthly_sales[m_int] = monthly_sales[m_int]
+            if sum(monthly_sales[m_int].values()) > 0:
+                used_sys_months.add(m_int)
+
+    month_sales_source = "ACCOUNTING" if target_month in used_acc_months else "SYSTEM"
+    if used_acc_months and not used_sys_months:
+        year_sales_source = "ACCOUNTING"
+    elif used_acc_months and used_sys_months:
+        year_sales_source = "MIXED"
+    else:
+        year_sales_source = "SYSTEM"
+
     # 연/월 합계 및 사업부별 계산
-    year_order_by_major: Dict[Optional[int], float] = {}
-    year_sales_by_major: Dict[Optional[int], float] = {}
+    year_order_by_major: Dict[Any, float] = {}
+    year_sales_by_major: Dict[Any, float] = {}
     for m_int in range(1, 13):
         for k, v in monthly_order[m_int].items():
             year_order_by_major[k] = year_order_by_major.get(k, 0.0) + v
-        for k, v in monthly_sales[m_int].items():
+        for k, v in effective_monthly_sales[m_int].items():
             year_sales_by_major[k] = year_sales_by_major.get(k, 0.0) + v
 
     month_order_by_major = monthly_order[target_month]
-    month_sales_by_major = monthly_sales[target_month]
+    month_sales_by_major = effective_monthly_sales[target_month]
 
     financial = {
         "year_order": {
@@ -232,10 +276,12 @@ async def get_dashboard_summary(
         "year_sales": {
             "total": round(sum(year_sales_by_major.values()), 2),
             "by_group": _build_group_breakdown(year_sales_by_major, major_groups),
+            "source": year_sales_source,
         },
         "month_sales": {
             "total": round(sum(month_sales_by_major.values()), 2),
             "by_group": _build_group_breakdown(month_sales_by_major, major_groups),
+            "source": month_sales_source,
         },
     }
 
@@ -246,13 +292,14 @@ async def get_dashboard_summary(
             mid = mg["id"]
             groups_dict[str(mid)] = {
                 "order": round(monthly_order[m_int].get(mid, 0.0), 2),
-                "sales": round(monthly_sales[m_int].get(mid, 0.0), 2),
+                "sales": round(effective_monthly_sales[m_int].get(mid, 0.0), 2),
             }
         monthly_trends.append({
             "month": m_int,
             "label": f"{m_int}월",
             "total_order": round(sum(monthly_order[m_int].values()), 2),
-            "total_sales": round(sum(monthly_sales[m_int].values()), 2),
+            "total_sales": round(sum(effective_monthly_sales[m_int].values()), 2),
+            "sales_source": "ACCOUNTING" if m_int in used_acc_months else "SYSTEM",
             "groups": groups_dict,
         })
 
@@ -610,9 +657,25 @@ async def get_dashboard_summary(
         for r in recent_defect_rows
     ]
 
+    # 조회 가능 연도 목록 (수주 + 회계자료 + 최근 3개년)
+    so_years = (await db.execute(
+        select(extract("year", SalesOrder.order_date)).where(SalesOrder.order_date.is_not(None)).distinct()
+    )).all()
+    acc_years = (await db.execute(
+        select(AccountingMonthlyRecord.year).distinct()
+    )).all()
+    year_set = {now.year, now.year - 1, now.year - 2, target_year}
+    for (yv,) in so_years:
+        if yv is not None:
+            year_set.add(int(yv))
+    for (yv,) in acc_years:
+        if yv is not None:
+            year_set.add(int(yv))
+
     return {
         "year": target_year,
         "month": target_month,
+        "available_years": sorted(year_set, reverse=True),
         "major_groups": major_groups,
         "financial": financial,
         "operations": {

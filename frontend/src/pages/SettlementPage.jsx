@@ -315,6 +315,7 @@ const SettlementPage = () => {
     const [availableYears, setAvailableYears] = useState([today.getFullYear()]);
     const [basis, setBasis] = useState("amount"); // "amount" or "qty"
     const [annualData, setAnnualData] = useState({ data: [], overall_total_qty: 0, overall_total_amount: 0 });
+    const [accountingSummary, setAccountingSummary] = useState(null);
 
     const tabs = [
         { id: "orders",        label: "수주내역" },
@@ -388,6 +389,7 @@ const SettlementPage = () => {
                 const res = await api.get('/settlement/annual-performance', { params });
                 setAnnualData(res.data || { data: [], overall_total_qty: 0, overall_total_amount: 0 });
                 setData([]); // Clear standard data
+                setAccountingSummary(null);
             } else {
                 const params = { year };
                 if (month) params.month = month; // null이면 미전송 = 전체월
@@ -397,8 +399,18 @@ const SettlementPage = () => {
                 } else if (majorGroupId && majorGroupId !== '소모품') {
                     params.major_group_id = majorGroupId;
                 }
-                const res = await api.get(`/settlement/${activeTab}`, { params });
-                setData(res.data || []);
+                if (activeTab === 'sales') {
+                    const [res, accRes] = await Promise.all([
+                        api.get(`/settlement/${activeTab}`, { params }),
+                        api.get('/settlement/accounting-summary', { params }).catch(() => ({ data: null })),
+                    ]);
+                    setData(res.data || []);
+                    setAccountingSummary(accRes.data || null);
+                } else {
+                    const res = await api.get(`/settlement/${activeTab}`, { params });
+                    setData(res.data || []);
+                    setAccountingSummary(null);
+                }
             }
         } catch (e) {
             console.error(e);
@@ -1003,7 +1015,102 @@ const SettlementPage = () => {
                     </div>
                 </div>
             ) : (
-                <div className="bg-gray-900 rounded-xl border border-gray-800 shadow-xl overflow-hidden min-h-[500px]">
+                <div className="space-y-5">
+                    {activeTab === 'sales' && accountingSummary?.has_data && (
+                        <div className="bg-amber-950/20 border border-amber-700/40 rounded-xl p-5 space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <span className="px-2 py-0.5 rounded text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                        회계자료 (별도 집계)
+                                    </span>
+                                    <span className="text-sm font-bold text-white">
+                                        {year}년 {month ? `${month}월` : '전체'} 회계 기준 매출 · 손익
+                                    </span>
+                                </div>
+                                <span className="text-xs text-gray-400">
+                                    기초정보 &gt; 회계자료 입력값 기준 (시스템 납품 매출 내역과 별도 표시)
+                                </span>
+                            </div>
+
+                            {(() => {
+                                const sysSalesKrw = totalSums?.converted || 0;
+                                const accSales = accountingSummary.total_sales || 0;
+                                const diffSales = accSales - sysSalesKrw;
+                                const accPur = accountingSummary.total_purchase || 0;
+                                const accProfit = accountingSummary.profit || 0;
+                                return (
+                                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                                        <div className="bg-gray-900/80 border border-gray-800 rounded-lg p-3">
+                                            <div className="text-[11px] text-gray-400">회계 매출액(A)</div>
+                                            <div className="text-lg font-extrabold text-amber-300 tabular-nums mt-0.5">
+                                                {formatCurrency(accSales, 'KRW')}
+                                            </div>
+                                        </div>
+                                        <div className="bg-gray-900/80 border border-gray-800 rounded-lg p-3">
+                                            <div className="text-[11px] text-gray-400">시스템 매출액 (환산)</div>
+                                            <div className="text-lg font-bold text-blue-300 tabular-nums mt-0.5">
+                                                {formatCurrency(sysSalesKrw, 'KRW')}
+                                            </div>
+                                        </div>
+                                        <div className="bg-gray-900/80 border border-gray-800 rounded-lg p-3">
+                                            <div className="text-[11px] text-gray-400">매출 차이 (회계-시스템)</div>
+                                            <div className={`text-lg font-bold tabular-nums mt-0.5 ${diffSales === 0 ? 'text-gray-300' : diffSales > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                                {diffSales > 0 ? '+' : ''}{formatCurrency(diffSales, 'KRW')}
+                                            </div>
+                                        </div>
+                                        <div className="bg-gray-900/80 border border-gray-800 rounded-lg p-3">
+                                            <div className="text-[11px] text-gray-400">회계 매입계(B) · 원가율</div>
+                                            <div className="text-base font-bold text-gray-200 tabular-nums mt-0.5">
+                                                {formatCurrency(accPur, 'KRW')}
+                                                <span className="text-xs text-gray-400 ml-1">({accountingSummary.cost_rate}%)</span>
+                                            </div>
+                                        </div>
+                                        <div className="bg-gray-900/80 border border-gray-800 rounded-lg p-3">
+                                            <div className="text-[11px] text-gray-400">회계 손익(A-B)</div>
+                                            <div className={`text-lg font-extrabold tabular-nums mt-0.5 ${accProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                                {formatCurrency(accProfit, 'KRW')}
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            {accountingSummary.by_division?.length > 0 && (
+                                <div className="overflow-x-auto bg-gray-900/70 border border-gray-800 rounded-lg">
+                                    <table className="w-full text-xs text-left">
+                                        <thead className="bg-gray-800/80 text-gray-400 border-b border-gray-700">
+                                            <tr>
+                                                <th className="px-3 py-2">사업부</th>
+                                                <th className="px-3 py-2 text-right">매출(A)</th>
+                                                <th className="px-3 py-2 text-right">매입(B)</th>
+                                                <th className="px-3 py-2 text-right">손익(A-B)</th>
+                                                <th className="px-3 py-2 text-right">원가율</th>
+                                                <th className="px-3 py-2 text-right">이익률</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-800 text-gray-200">
+                                            {accountingSummary.by_division.map((d) => (
+                                                <tr key={d.key} className="hover:bg-gray-800/40">
+                                                    <td className="px-3 py-2 font-semibold">{d.name}</td>
+                                                    <td className="px-3 py-2 text-right tabular-nums text-amber-300">{formatCurrency(d.sales_amount, 'KRW')}</td>
+                                                    <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(d.purchase_total, 'KRW')}</td>
+                                                    <td className={`px-3 py-2 text-right tabular-nums font-bold ${d.profit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                                        {formatCurrency(d.profit, 'KRW')}
+                                                    </td>
+                                                    <td className="px-3 py-2 text-right tabular-nums text-gray-400">{d.cost_rate}%</td>
+                                                    <td className={`px-3 py-2 text-right tabular-nums font-semibold ${d.profit_rate >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                                        {d.profit_rate}%
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    <div className="bg-gray-900 rounded-xl border border-gray-800 shadow-xl overflow-hidden min-h-[500px]">
                 <div className="overflow-x-auto">
                     <ResizableTable
                         columns={columns}
@@ -1047,6 +1154,7 @@ const SettlementPage = () => {
                     </ResizableTable>
                 </div>
             </div>
+                </div>
             )}
         </div>
     );

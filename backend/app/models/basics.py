@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, JSON, Date, DateTime, Text, Float, Time, Enum, func
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, JSON, Date, DateTime, Text, Float, Time, Enum, UniqueConstraint, func
 from sqlalchemy.orm import relationship
 from app.db.base import Base
 from app.core.timezone import now_kst
@@ -292,6 +292,50 @@ class CommonDutySchedule(Base):
 
     config = relationship("CommonDutyConfig", back_populates="schedules")
     staff = relationship("Staff")
+
+
+ACCOUNTING_EXPENSE_FIELDS = [
+    ("salary", "급여및수당"),
+    ("raw_material", "원재료비"),
+    ("outsourcing", "외주비"),
+    ("welfare", "복리후생비"),
+    ("travel", "여비교통비"),
+    ("freight", "운반비"),
+    ("consumables", "소모품비"),
+    ("commission", "지급수수료"),
+    ("other_expense", "기타"),
+    ("depreciation", "감가상각비"),
+]
+
+
+class AccountingMonthlyRecord(Base):
+    """회계기준 월별 사업부별 매출 및 매입(비용) 실적"""
+    __tablename__ = "accounting_monthly_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    year = Column(Integer, nullable=False, index=True)
+    month = Column(Integer, nullable=False, index=True)
+    division_key = Column(String, nullable=False)  # "group:<id>" | "custom:<name>"
+    major_group_id = Column(Integer, ForeignKey("product_groups.id", ondelete="SET NULL"), nullable=True, index=True)
+    division_name = Column(String, nullable=False)
+
+    sales_amount = Column(Float, default=0.0, nullable=False)       # 매출(A)
+    salary = Column(Float, default=0.0, nullable=False)             # 급여및수당
+    raw_material = Column(Float, default=0.0, nullable=False)       # 원재료비
+    outsourcing = Column(Float, default=0.0, nullable=False)        # 외주비
+    welfare = Column(Float, default=0.0, nullable=False)            # 복리후생비
+    travel = Column(Float, default=0.0, nullable=False)             # 여비교통비
+    freight = Column(Float, default=0.0, nullable=False)            # 운반비
+    consumables = Column(Float, default=0.0, nullable=False)        # 소모품비
+    commission = Column(Float, default=0.0, nullable=False)         # 지급수수료
+    other_expense = Column(Float, default=0.0, nullable=False)      # 기타
+    depreciation = Column(Float, default=0.0, nullable=False)       # 감가상각비
+
+    updated_at = Column(DateTime, default=now_kst, onupdate=now_kst)
+
+    __table_args__ = (
+        UniqueConstraint("year", "month", "division_key", name="uq_accounting_year_month_div"),
+    )
 
 
 

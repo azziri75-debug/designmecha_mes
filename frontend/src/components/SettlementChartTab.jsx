@@ -204,14 +204,25 @@ const SettlementChartTab = ({ year, month, exchangeRate }) => {
     useEffect(() => { fetchChart(); }, [fetchChart]);
 
     const pieCards = data ? [
-        { title: '수주',       data: data.orders,     color: '#60a5fa' },
-        { title: '매출',       data: data.sales,      color: '#34d399' },
-        { title: '매입',       data: data.purchases,  color: '#fbbf24' },
-        { title: '생산 비용',  data: data.production, color: '#a78bfa' },
-        { title: '불량 금액',  data: data.defects,    color: '#f87171' },
-        { title: '고객불만',   data: data.complaints, color: '#fb923c', unit: '건' },
+        { title: '수주 (시스템)',       data: data.orders,     color: '#60a5fa' },
+        { title: '매출 (시스템)',       data: data.sales,      color: '#34d399' },
+        { title: '매입 (시스템)',       data: data.purchases,  color: '#fbbf24' },
+        { title: '생산 비용 (시스템)',  data: data.production, color: '#a78bfa' },
+        { title: '불량 금액',           data: data.defects,    color: '#f87171' },
+        { title: '고객불만',            data: data.complaints, color: '#fb923c', unit: '건' },
     ] : [];
 
+    const acc = data?.accounting;
+    const accSalesDivData = acc?.has_data
+        ? (acc.by_division || []).filter(d => (d.sales_amount || 0) > 0).map(d => ({ name: d.name, value: d.sales_amount }))
+        : [];
+    const accPurDivData = acc?.has_data
+        ? (acc.by_division || []).filter(d => (d.purchase_total || 0) > 0).map(d => ({ name: d.name, value: d.purchase_total }))
+        : [];
+    const accExpenseData = acc?.has_data
+        ? (acc.by_expense || []).filter(e => (e.amount || 0) > 0).map(e => ({ name: e.label, value: e.amount }))
+        : [];
+    const sysSalesTotal = (data?.sales || []).reduce((s, d) => s + (d.value || 0), 0);
 
     return (
         <div style={{ padding: '8px 0', display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -222,7 +233,110 @@ const SettlementChartTab = ({ year, month, exchangeRate }) => {
                 </div>
             )}
 
-            {/* ── 파이 차트 그리드 ── */}
+            {/* ── 회계자료 기준 차트 분석 (별도 집계) ── */}
+            {acc?.has_data && (
+                <div style={{
+                    background: 'rgba(120, 53, 15, 0.14)',
+                    border: '1px solid rgba(217, 119, 6, 0.45)',
+                    borderRadius: 16,
+                    padding: 20,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 18,
+                }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span style={{
+                                padding: '3px 10px',
+                                borderRadius: 6,
+                                fontSize: 12,
+                                fontWeight: 700,
+                                background: 'rgba(245, 158, 11, 0.2)',
+                                color: '#fcd34d',
+                                border: '1px solid rgba(245, 158, 11, 0.4)',
+                            }}>
+                                회계자료 기준 (별도 집계)
+                            </span>
+                            <span style={{ color: '#ffffff', fontWeight: 700, fontSize: 15 }}>
+                                {year || '전체'}년 {month ? `${month}월` : '전체'} 사업부별 회계 손익 · 비용 분석
+                            </span>
+                        </div>
+                        <span style={{ color: '#9ca3af', fontSize: 12 }}>
+                            기초정보 &gt; 회계자료 입력값 기준 (하단 시스템 집계와 분리 표시)
+                        </span>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 12 }}>
+                        <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 10, padding: '12px 14px' }}>
+                            <div style={{ color: '#94a3b8', fontSize: 11 }}>회계 매출액(A)</div>
+                            <div style={{ color: '#fcd34d', fontSize: 17, fontWeight: 800, marginTop: 4 }}>{fmt(acc.total_sales)}원</div>
+                        </div>
+                        <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 10, padding: '12px 14px' }}>
+                            <div style={{ color: '#94a3b8', fontSize: 11 }}>회계 매입계(B)</div>
+                            <div style={{ color: '#e2e8f0', fontSize: 17, fontWeight: 700, marginTop: 4 }}>{fmt(acc.total_purchase)}원</div>
+                        </div>
+                        <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 10, padding: '12px 14px' }}>
+                            <div style={{ color: '#94a3b8', fontSize: 11 }}>회계 손익(A-B)</div>
+                            <div style={{ color: acc.profit >= 0 ? '#34d399' : '#f87171', fontSize: 17, fontWeight: 800, marginTop: 4 }}>
+                                {fmt(acc.profit)}원
+                            </div>
+                        </div>
+                        <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 10, padding: '12px 14px' }}>
+                            <div style={{ color: '#94a3b8', fontSize: 11 }}>원가율 / 손익률</div>
+                            <div style={{ color: '#e2e8f0', fontSize: 15, fontWeight: 700, marginTop: 4 }}>
+                                {acc.cost_rate}% / <span style={{ color: acc.profit_rate >= 0 ? '#34d399' : '#f87171' }}>{acc.profit_rate}%</span>
+                            </div>
+                        </div>
+                        <div style={{ background: '#0f172a', border: '1px solid #1e293b', borderRadius: 10, padding: '12px 14px' }}>
+                            <div style={{ color: '#94a3b8', fontSize: 11 }}>시스템 매출 대비 차이</div>
+                            <div style={{ color: (acc.total_sales - sysSalesTotal) >= 0 ? '#60a5fa' : '#fbbf24', fontSize: 15, fontWeight: 700, marginTop: 4 }}>
+                                {(acc.total_sales - sysSalesTotal) > 0 ? '+' : ''}{fmt(acc.total_sales - sysSalesTotal)}원
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                        gap: 16,
+                    }}>
+                        <PieCard title="회계 매출 (사업부별)" data={accSalesDivData} unit="원" color="#fcd34d" />
+                        <PieCard title="회계 매입 (사업부별)" data={accPurDivData} unit="원" color="#fb923c" />
+                        <PieCard title="회계 매입 항목별" data={accExpenseData} unit="원" color="#38bdf8" />
+                    </div>
+
+                    {acc.by_division?.length > 0 && (
+                        <div style={{ overflowX: 'auto', background: '#0f172a', border: '1px solid #1e293b', borderRadius: 10 }}>
+                            <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse', color: '#e2e8f0' }}>
+                                <thead>
+                                    <tr style={{ borderBottom: '1px solid #334155', color: '#94a3b8', textAlign: 'left' }}>
+                                        <th style={{ padding: '8px 12px' }}>사업부</th>
+                                        <th style={{ padding: '8px 12px', textAlign: 'right' }}>매출(A)</th>
+                                        <th style={{ padding: '8px 12px', textAlign: 'right' }}>매입(B)</th>
+                                        <th style={{ padding: '8px 12px', textAlign: 'right' }}>손익(A-B)</th>
+                                        <th style={{ padding: '8px 12px', textAlign: 'right' }}>원가율</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {acc.by_division.map(d => (
+                                        <tr key={d.key} style={{ borderBottom: '1px solid #1e293b' }}>
+                                            <td style={{ padding: '8px 12px', fontWeight: 600 }}>{d.name}</td>
+                                            <td style={{ padding: '8px 12px', textAlign: 'right', color: '#fcd34d' }}>{fmt(d.sales_amount)}원</td>
+                                            <td style={{ padding: '8px 12px', textAlign: 'right' }}>{fmt(d.purchase_total)}원</td>
+                                            <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700, color: d.profit >= 0 ? '#34d399' : '#f87171' }}>
+                                                {fmt(d.profit)}원
+                                            </td>
+                                            <td style={{ padding: '8px 12px', textAlign: 'right', color: '#94a3b8' }}>{d.cost_rate}%</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* ── 파이 차트 그리드 (시스템 집계) ── */}
             <div style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))',

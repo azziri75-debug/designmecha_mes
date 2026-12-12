@@ -11,7 +11,8 @@ from app.models.purchasing import PurchaseOrder, PurchaseOrderItem, OutsourcingO
 from app.models.production import ProductionPlan, ProductionPlanItem, ProductionStatus
 from app.models.quality import QualityDefect, CustomerComplaint, DefectStatus
 from app.models.product import Product, ProductGroup
-from app.models.basics import Partner
+from app.models.basics import Partner, AccountingMonthlyRecord, ACCOUNTING_EXPENSE_FIELDS
+from app.core.timezone import now_kst
 from app.models.inventory import StockProduction
 from app.models.approval import ApprovalDocument, ApprovalStatus, DocumentType
 
@@ -869,7 +870,136 @@ async def get_chart_summary(
         "complaints":       row2(r_complaints),
         "sales_ranking":    sales_ranking,
         "purchase_ranking": purchase_ranking,
+        "accounting":       await _aggregate_accounting(db, year, month, None),
     }
+
+
+async def _aggregate_accounting(
+    db: AsyncSession,
+    year: Optional[int],
+    month: Optional[int] = None,
+    major_group_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """회계자료 테이블 집계 (사업부별 매출/매입/손익 + 비용항목별 + 월별)"""
+    stmt = select(AccountingMonthlyRecord)
+    if year:
+        stmt = stmt.where(AccountingMonthlyRecord.year == year)
+    if month:
+        stmt = stmt.where(AccountingMonthlyRecord.month == month)
+    if major_group_id:
+        stmt = stmt.where(AccountingMonthlyRecord.major_group_id == major_group_id)
+
+    rows = (await db.execute(stmt.order_by(AccountingMonthlyRecord.month, AccountingMonthlyRecord.id))).scalars().all()
+    if not rows:
+        return {
+            "has_data": False,
+            "total_sales": 0.0,
+            "total_purchase": 0.0,
+            "profit": 0.0,
+            "cost_rate": 0.0,
+            "profit_rate": 0.0,
+            "by_division": [],
+            "by_expense": [],
+            "by_month": [],
+        }
+
+    div_map: Dict[str, Dict[str, Any]] = {}
+    exp_totals: Dict[str, float] = {k: 0.0 for k, _ in ACCOUNTING_EXPENSE_FIELDS}
+    month_map: Dict[int, Dict[str, float]] = {}
+
+    for r in rows:
+        dkey = r.division_key
+        if dkey not in div_map:
+            div_map[dkey] = {
+                "key": dkey,
+                "major_group_id": r.major_group_id,
+                "name": r.division_name,
+                "sales_amount": 0.0,
+                "purchase_total": 0.0,
+                "expenses": {k: 0.0 for k, _ in ACCOUNTING_EXPENSE_FIELDS},
+            }
+        entry = div_map[dkey]
+        s_amt = float(r.sales_amount or 0.0)
+        entry["sales_amount"] += s_amt
+
+        row_pur = 0.0
+        for k, _ in ACCOUNTING_EXPENSE_FIELDS:
+            v = float(getattr(r, k, 0.0) or 0.0)
+            entry["expenses"][k] += v
+            exp_totals[k] += v
+            row_pur += v
+        entry["purchase_total"] += row_pur
+
+        m_int = int(r.month or 0)
+        if 1 <= m_int <= 12:
+            if m_int not in month_map:
+                month_map[m_int] = {"sales_amount": 0.0, "purchase_total": 0.0}
+            month_map[m_int]["sales_amount"] += s_amt
+            month_map[m_int]["purchase_total"] += row_pur
+
+    total_sales = sum(d["sales_amount"] for d in div_map.values())
+    total_purchase = sum(d["purchase_total"] for d in div_map.values())
+    profit = total_sales - total_purchase
+    cost_rate = round((total_purchase / total_sales) * 100, 1) if total_sales > 0 else 0.0
+    profit_rate = round((profit / total_sales) * 100, 1) if total_sales > 0 else 0.0
+
+    by_division = []
+    for d in div_map.values():
+        d_sales = d["sales_amount"]
+        d_pur = d["purchase_total"]
+        d_profit = d_sales - d_pur
+        by_division.append({
+            **d,
+            "sales_amount": round(d_sales, 2),
+            "purchase_total": round(d_pur, 2),
+            "profit": round(d_profit, 2),
+            "cost_rate": round((d_pur / d_sales) * 100, 1) if d_sales > 0 else 0.0,
+            "profit_rate": round((d_profit / d_sales) * 100, 1) if d_sales > 0 else 0.0,
+        })
+
+    by_expense = [
+        {
+            "key": k,
+            "label": lbl,
+            "amount": round(exp_totals[k], 2),
+            "ratio": round((exp_totals[k] / total_sales) * 100, 1) if total_sales > 0 else 0.0,
+        }
+        for k, lbl in ACCOUNTING_EXPENSE_FIELDS
+        if exp_totals[k] != 0.0
+    ]
+
+    by_month = [
+        {
+            "month": m_int,
+            "sales_amount": round(vals["sales_amount"], 2),
+            "purchase_total": round(vals["purchase_total"], 2),
+            "profit": round(vals["sales_amount"] - vals["purchase_total"], 2),
+        }
+        for m_int, vals in sorted(month_map.items())
+    ]
+
+    return {
+        "has_data": True,
+        "total_sales": round(total_sales, 2),
+        "total_purchase": round(total_purchase, 2),
+        "profit": round(profit, 2),
+        "cost_rate": cost_rate,
+        "profit_rate": profit_rate,
+        "by_division": by_division,
+        "by_expense": by_expense,
+        "by_month": by_month,
+    }
+
+
+@router.get("/accounting-summary")
+async def get_settlement_accounting_summary(
+    year: int = Query(...),
+    month: Optional[int] = Query(None),
+    major_group_id: Optional[int] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """결산관리 매출내역 탭용 회계자료 별도 집계 조회"""
+    return await _aggregate_accounting(db, year, month, major_group_id)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1079,13 +1209,24 @@ async def get_cost_analysis(
 
 @router.get("/available-years")
 async def get_available_years(db: AsyncSession = Depends(get_db)):
-    """매출/납품 실적이 존재하는 모든 연도 조회"""
+    """매출/납품 실적, 수주, 회계자료가 존재하는 모든 연도 조회"""
     from app.models.sales import DeliveryHistory
-    query = select(extract('year', EFFECTIVE_SALES_DATE).label("year"))\
-           .distinct()\
-           .order_by(extract('year', EFFECTIVE_SALES_DATE).desc())
-    result = await db.execute(query)
-    return [int(r[0]) for r in result if r[0] is not None]
+    sales_years = (await db.execute(
+        select(extract('year', EFFECTIVE_SALES_DATE)).distinct()
+    )).all()
+    order_years = (await db.execute(
+        select(extract('year', SalesOrder.order_date)).where(SalesOrder.order_date.is_not(None)).distinct()
+    )).all()
+    acc_years = (await db.execute(
+        select(AccountingMonthlyRecord.year).distinct()
+    )).all()
+
+    year_set = {now_kst().year}
+    for rows in (sales_years, order_years, acc_years):
+        for (yv,) in rows:
+            if yv is not None:
+                year_set.add(int(yv))
+    return sorted(year_set, reverse=True)
 
 @router.get("/annual-performance")
 async def get_annual_performance(

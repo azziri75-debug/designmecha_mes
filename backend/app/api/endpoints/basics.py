@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks
-from sqlalchemy import or_, func
+from sqlalchemy import or_, func, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -16,7 +16,9 @@ from fastapi import UploadFile, File
 from app.api import deps
 get_db = deps.get_db
 from app.api.utils.email import send_sysadmin_email
-from app.models.basics import Partner, Staff, Contact, Company, Equipment, EquipmentHistory, FormTemplate, MeasuringInstrument, MeasurementHistory, EmployeeTimeRecord, IgnoredPartnerDuplicate, Department
+from app.models.basics import Partner, Staff, Contact, Company, Equipment, EquipmentHistory, FormTemplate, MeasuringInstrument, MeasurementHistory, EmployeeTimeRecord, IgnoredPartnerDuplicate, Department, AccountingMonthlyRecord, ACCOUNTING_EXPENSE_FIELDS
+from app.models.product import ProductGroup
+from app.core.timezone import now_kst
 from app.schemas.basics import (
     PartnerCreate, PartnerResponse, PartnerUpdate,
     StaffCreate, StaffResponse, StaffUpdate,
@@ -1277,3 +1279,188 @@ async def delete_department(
     await db.delete(dept)
     await db.commit()
     return {"message": "부서가 삭제되었습니다."}
+
+
+# --- 회계자료 (연도별·월별·사업부별 매출/매입) ---
+
+
+class AccountingDivisionRowIn(BaseModel):
+    division_key: str
+    major_group_id: Optional[int] = None
+    division_name: str
+    sales_amount: float = 0.0
+    salary: float = 0.0
+    raw_material: float = 0.0
+    outsourcing: float = 0.0
+    welfare: float = 0.0
+    travel: float = 0.0
+    freight: float = 0.0
+    consumables: float = 0.0
+    commission: float = 0.0
+    other_expense: float = 0.0
+    depreciation: float = 0.0
+
+
+class AccountingMonthSaveRequest(BaseModel):
+    year: int
+    month: int
+    rows: List[AccountingDivisionRowIn]
+
+
+def _serialize_accounting_record(r: AccountingMonthlyRecord) -> dict:
+    data = {
+        "id": r.id,
+        "year": r.year,
+        "month": r.month,
+        "division_key": r.division_key,
+        "major_group_id": r.major_group_id,
+        "division_name": r.division_name,
+        "sales_amount": float(r.sales_amount or 0.0),
+    }
+    for key, _ in ACCOUNTING_EXPENSE_FIELDS:
+        data[key] = float(getattr(r, key, 0.0) or 0.0)
+    return data
+
+
+async def _build_accounting_payload(
+    db: AsyncSession,
+    year: int,
+    month: Optional[int],
+) -> dict:
+    # 해당 연도의 모든 저장 레코드 조회 (입력 월 목록 확인 포함)
+    year_rows = (await db.execute(
+        select(AccountingMonthlyRecord)
+        .where(AccountingMonthlyRecord.year == year)
+        .order_by(AccountingMonthlyRecord.month, AccountingMonthlyRecord.id)
+    )).scalars().all()
+
+    entered_months = sorted({int(r.month) for r in year_rows if r.month})
+
+    # 사업부 목록 구성: 대그룹 전체 + 연구기타(없을 시 기본 추가) + 기존 저장된 기타 key
+    mg_rows = (await db.execute(
+        select(ProductGroup).where(ProductGroup.type == "MAJOR").order_by(ProductGroup.id)
+    )).scalars().all()
+
+    divisions = [
+        {"key": f"group:{g.id}", "major_group_id": g.id, "name": g.name}
+        for g in mg_rows
+    ]
+    seen_keys = {d["key"] for d in divisions}
+    has_rnd = any(d["name"] == "연구기타" for d in divisions)
+    if not has_rnd and "custom:연구기타" not in seen_keys:
+        divisions.append({"key": "custom:연구기타", "major_group_id": None, "name": "연구기타"})
+        seen_keys.add("custom:연구기타")
+
+    for r in year_rows:
+        if r.division_key not in seen_keys:
+            divisions.append({
+                "key": r.division_key,
+                "major_group_id": r.major_group_id,
+                "name": r.division_name,
+            })
+            seen_keys.add(r.division_key)
+
+    filtered_rows = [r for r in year_rows if month is None or int(r.month) == int(month)]
+
+    saved_years_rows = (await db.execute(
+        select(AccountingMonthlyRecord.year).distinct()
+    )).all()
+    cur_y = now_kst().year
+    year_set = set(range(cur_y - 5, cur_y + 2))
+    for (sy,) in saved_years_rows:
+        if sy is not None:
+            year_set.add(int(sy))
+    year_set.add(int(year))
+
+    return {
+        "year": year,
+        "month": month,
+        "divisions": divisions,
+        "expense_fields": [{"key": k, "label": lbl} for k, lbl in ACCOUNTING_EXPENSE_FIELDS],
+        "records": [_serialize_accounting_record(r) for r in filtered_rows],
+        "entered_months": entered_months,
+        "available_years": sorted(year_set, reverse=True),
+    }
+
+
+@router.get("/accounting-records")
+async def get_accounting_records(
+    year: int = Query(...),
+    month: Optional[int] = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """연도별·월별 회계자료 조회 (month 미지정 시 해당 연도 전체 월 반환)"""
+    if month is not None and not (1 <= month <= 12):
+        raise HTTPException(status_code=400, detail="월은 1~12 사이여야 합니다.")
+    return await _build_accounting_payload(db, year, month)
+
+
+@router.put("/accounting-records")
+async def save_accounting_records(
+    payload: AccountingMonthSaveRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """특정 연·월의 회계자료 일괄 저장 (upsert, 전 항목 0인 행은 삭제)"""
+    if not (1 <= payload.month <= 12):
+        raise HTTPException(status_code=400, detail="월은 1~12 사이여야 합니다.")
+
+    existing_rows = (await db.execute(
+        select(AccountingMonthlyRecord).where(
+            AccountingMonthlyRecord.year == payload.year,
+            AccountingMonthlyRecord.month == payload.month,
+        )
+    )).scalars().all()
+    existing_map = {r.division_key: r for r in existing_rows}
+
+    for row in payload.rows:
+        vals = [float(row.sales_amount or 0.0)] + [
+            float(getattr(row, key, 0.0) or 0.0) for key, _ in ACCOUNTING_EXPENSE_FIELDS
+        ]
+        is_all_zero = all(abs(v) == 0.0 for v in vals)
+        existing = existing_map.get(row.division_key)
+
+        if is_all_zero:
+            if existing:
+                await db.delete(existing)
+            continue
+
+        if existing:
+            existing.major_group_id = row.major_group_id
+            existing.division_name = row.division_name
+            existing.sales_amount = float(row.sales_amount or 0.0)
+            for key, _ in ACCOUNTING_EXPENSE_FIELDS:
+                setattr(existing, key, float(getattr(row, key, 0.0) or 0.0))
+            db.add(existing)
+        else:
+            rec = AccountingMonthlyRecord(
+                year=payload.year,
+                month=payload.month,
+                division_key=row.division_key,
+                major_group_id=row.major_group_id,
+                division_name=row.division_name,
+                sales_amount=float(row.sales_amount or 0.0),
+                **{key: float(getattr(row, key, 0.0) or 0.0) for key, _ in ACCOUNTING_EXPENSE_FIELDS},
+            )
+            db.add(rec)
+
+    await db.commit()
+    return await _build_accounting_payload(db, payload.year, payload.month)
+
+
+@router.delete("/accounting-records")
+async def delete_accounting_records(
+    year: int = Query(...),
+    month: int = Query(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """특정 연·월의 회계자료 초기화(삭제)"""
+    if not (1 <= month <= 12):
+        raise HTTPException(status_code=400, detail="월은 1~12 사이여야 합니다.")
+    res = await db.execute(
+        delete(AccountingMonthlyRecord).where(
+            AccountingMonthlyRecord.year == year,
+            AccountingMonthlyRecord.month == month,
+        )
+    )
+    await db.commit()
+    return {"deleted": res.rowcount or 0}

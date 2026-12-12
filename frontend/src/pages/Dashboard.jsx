@@ -52,10 +52,17 @@ const COLOR_MAP = {
 
 /* ─── Sub-components ────────────────────────────────────────── */
 
+const SOURCE_BADGES = {
+    ACCOUNTING: { label: '회계자료 기준', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+    MIXED: { label: '회계+시스템', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
+    SYSTEM: { label: '시스템 기준', cls: 'bg-gray-700/60 text-gray-300 border-gray-600/50' },
+};
+
 const FinancialCard = ({ title, block, icon: Icon, color = 'blue', onClick }) => {
     const c = COLOR_MAP[color] || COLOR_MAP.blue;
     const total = block?.total || 0;
     const byGroup = block?.by_group || [];
+    const srcBadge = block?.source ? SOURCE_BADGES[block.source] : null;
 
     return (
         <div
@@ -67,7 +74,14 @@ const FinancialCard = ({ title, block, icon: Icon, color = 'blue', onClick }) =>
             <div>
                 <div className="flex items-start justify-between gap-2 relative z-10">
                     <div className="min-w-0">
-                        <p className="text-xs font-semibold text-gray-400 tracking-wide">{title}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-semibold text-gray-400 tracking-wide">{title}</p>
+                            {srcBadge && (
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${srcBadge.cls}`}>
+                                    {srcBadge.label}
+                                </span>
+                            )}
+                        </div>
                         <p className="text-2xl xl:text-[26px] font-extrabold text-white tracking-tight mt-1.5 tabular-nums truncate">
                             {fmtWon(total)}
                         </p>
@@ -204,12 +218,15 @@ const CountTooltip = ({ active, payload, label }) => {
 const Dashboard = () => {
     const navigate = useNavigate();
     const currentYear = new Date().getFullYear();
-    const yearOptions = useMemo(() => [currentYear, currentYear - 1, currentYear - 2], [currentYear]);
-
     const [selectedYear, setSelectedYear] = useState(currentYear);
     const [loading, setLoading] = useState(true);
     const [summary, setSummary] = useState(null);
     const [mounted, setMounted] = useState(false);
+
+    const yearOptions = useMemo(() => {
+        if (summary?.available_years?.length > 0) return summary.available_years;
+        return [currentYear, currentYear - 1, currentYear - 2];
+    }, [summary, currentYear]);
 
     // Chart Controls: 'ALL' | 'COMPARE' | String(majorGroupId)
     const [chartGroupFilter, setChartGroupFilter] = useState('ALL');
