@@ -274,11 +274,25 @@ async def get_approval_stats(
         ApprovalDocument.deleted_at.is_(None)
     ))
 
+    # 3. 내가 기안한 대기/반려 건수
+    my_pending = await db.execute(select(func.count(ApprovalDocument.id)).where(
+        ApprovalDocument.author_id == current_user.id,
+        ApprovalDocument.status.in_([ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]),
+        ApprovalDocument.deleted_at.is_(None)
+    ))
+    my_rejected = await db.execute(select(func.count(ApprovalDocument.id)).where(
+        ApprovalDocument.author_id == current_user.id,
+        ApprovalDocument.status == ApprovalStatus.REJECTED,
+        ApprovalDocument.deleted_at.is_(None)
+    ))
+
     return {
         "pending_count": pending.scalar() or 0,
         "completed_count": completed.scalar() or 0,
         "rejected_count": rejected.scalar() or 0,
-        "waiting_for_me_count": waiting.scalar() or 0
+        "waiting_for_me_count": waiting.scalar() or 0,
+        "my_pending_count": my_pending.scalar() or 0,
+        "my_rejected_count": my_rejected.scalar() or 0,
     }
 
 @router.get("/lines", response_model=List[ApprovalLineResponse])

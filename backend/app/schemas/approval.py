@@ -92,3 +92,5 @@ class ApprovalStats(BaseModel):
     completed_count: int
     rejected_count: int
     waiting_for_me_count: int
+    my_pending_count: int = 0
+    my_rejected_count: int = 0
