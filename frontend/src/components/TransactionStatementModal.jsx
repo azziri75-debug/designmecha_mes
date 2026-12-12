@@ -3,12 +3,17 @@ import {
     Modal, Box, Button, IconButton,
     CircularProgress, Alert, Checkbox, FormControlLabel
 } from '@mui/material';
-import { X, Printer, FileDown, CheckCircle2, Plus, FileText, Trash2, RotateCcw } from 'lucide-react';
+import { X, Printer, FileDown, CheckCircle2, Plus, FileText, Trash2, RotateCcw, ArrowLeftRight } from 'lucide-react';
 import { formatNumber, toKoreanCurrency, getImageUrl } from '../lib/utils';
 import html2canvas from 'html2canvas';
 import { printAsImage, generateA4PDF } from '../lib/printUtils';
 import jsPDF from 'jspdf';
 import api from '../lib/api';
+import {
+    computeAutoFitColumnWidths,
+    measureDomColumnWidth,
+    computeRedistributedWidths
+} from '../lib/tableAutoFit';
 
 // ────────────────────────────────────────────
 // A4 Landscape 전용 인쇄 CSS
@@ -416,6 +421,83 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
     const startWidth = useRef(0);
     const startNextWidth = useRef(0);
     const colOrder = ['date', 'name', 'spec', 'qty', 'price', 'supply', 'tax'];
+    const tsmMeasureColumns = [
+        { key: 'date', label: '월/일' },
+        { key: 'name', label: '내역' },
+        { key: 'spec', label: '규격' },
+        { key: 'qty', label: '수량' },
+        { key: 'price', label: '단가' },
+        { key: 'supply', label: '공급가액' },
+        { key: 'tax', label: '세액' },
+    ];
+
+    const computeTsmAutoWidths = useCallback((rowsList) => {
+        const mapped = (rowsList || []).map((it) => {
+            const qty = Number(it.quantity) || 0;
+            const price = Number(it.unit_price) || 0;
+            const supply = Math.round(qty * price);
+            const tax = Math.round(supply * 0.1);
+            return {
+                date: (it.date || '').replace(/^(\d{4})-/, ''),
+                name: it.product_name || '',
+                spec: it.specification || '',
+                qty: qty ? formatNumber(qty) : '',
+                price: price ? formatNumber(price) : '',
+                supply: supply ? formatNumber(supply) : '',
+                tax: tax ? formatNumber(tax) : '',
+            };
+        });
+        const arr = computeAutoFitColumnWidths(tsmMeasureColumns, mapped, {
+            totalWidth: 480,
+            minColWidth: 28,
+            padding: 12
+        });
+        const obj = {};
+        colOrder.forEach((k, i) => {
+            obj[k] = arr[i];
+        });
+        return obj;
+    }, []);
+
+    // 저장된 열 너비가 없을 때 내용 기반으로 최초 자동 맞춤
+    useEffect(() => {
+        if (!open) return;
+        let hasSaved = false;
+        try {
+            hasSaved = !!localStorage.getItem('tsm_col_widths');
+        } catch {}
+        if (!hasSaved && items && items.length > 0) {
+            setColWidths(computeTsmAutoWidths(items));
+        }
+    }, [open, items, computeTsmAutoWidths]);
+
+    const handleAutoFitColumns = () => {
+        try { localStorage.removeItem('tsm_col_widths'); } catch {}
+        setColWidths(computeTsmAutoWidths(items));
+    };
+
+    const onResizerDoubleClick = (col, e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const tableEl = e.currentTarget.closest('table');
+        const idx = colOrder.indexOf(col);
+        if (!tableEl || idx < 0) return;
+
+        const desiredPx = measureDomColumnWidth(tableEl, idx, {
+            padding: 12,
+            minWidth: 28,
+            maxWidth: 260
+        });
+        const tableWidthPx = tableEl.getBoundingClientRect().width || 480;
+        const currentArr = colOrder.map(k => Number(colWidths[k]) || 50);
+        const nextArr = computeRedistributedWidths(currentArr, idx, desiredPx, tableWidthPx, 28);
+        const nextObj = {};
+        colOrder.forEach((k, i) => {
+            nextObj[k] = nextArr[i];
+        });
+        setColWidths(nextObj);
+        try { localStorage.setItem('tsm_col_widths', JSON.stringify(nextObj)); } catch {}
+    };
 
     const onResizerMouseDown = (col, e) => {
         e.preventDefault();
@@ -776,7 +858,13 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                                     <th key={h.key} style={{ ...td(C, { textOverflow: 'ellipsis', whiteSpace: 'nowrap' }), width: colWidths[h.key], textAlign: 'center', fontWeight: '900', fontSize: '12px', borderRight: `1.5px solid ${C}`, position: 'relative', overflow: 'hidden' }}>
                                         {h.label}
                                         {i < 6 && (
-                                            <div onMouseDown={(e) => onResizerMouseDown(h.key, e)} className="tsm-no-print" style={{ position: 'absolute', right: -3, top: 0, bottom: 0, width: 6, cursor: 'col-resize', zIndex: 10 }} />
+                                            <div
+                                                onMouseDown={(e) => onResizerMouseDown(h.key, e)}
+                                                onDoubleClick={(e) => onResizerDoubleClick(h.key, e)}
+                                                title="드래그: 너비 조절 / 더블클릭: 자동 맞춤"
+                                                className="tsm-no-print"
+                                                style={{ position: 'absolute', right: -3, top: 0, bottom: 0, width: 6, cursor: 'col-resize', zIndex: 10 }}
+                                            />
                                         )}
                                     </th>
                                 ))}
@@ -1195,6 +1283,7 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                         {activeTabId === 'original' ? '원본 명세서 저장' : '행정용 명세서 저장'}
                     </Button>
                     <Button variant="contained" size="large" startIcon={isGeneratingPdf ? <CircularProgress size={16} color="inherit" /> : <FileDown />} onClick={handleDownloadPDF} disabled={isGeneratingPdf} sx={{ bgcolor: '#2563eb', fontWeight: 'bold', px: 3, borderRadius: 2 }}>PDF 다운로드</Button>
+                    <Button variant="outlined" size="large" startIcon={<ArrowLeftRight />} onClick={handleAutoFitColumns} title="내용에 맞게 표 칸 너비 자동 맞춤" sx={{ borderColor: '#cbd5e1', color: '#334155', bgcolor: '#ffffff', fontWeight: 'bold', px: 2.5, borderRadius: 2 }}>칸 자동맞춤</Button>
                     <Button variant="contained" size="large" startIcon={<Printer />} onClick={handlePrint} sx={{ bgcolor: '#2563eb', fontWeight: 'bold', px: 3, borderRadius: 2 }}>인쇄</Button>
                     <Button variant="outlined" size="large" onClick={onClose} sx={{ borderColor: '#cbd5e1', color: '#64748b', fontWeight: 'bold', px: 3, borderRadius: 2 }}>닫기</Button>
                 </Box>

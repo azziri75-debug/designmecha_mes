@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { X, Save, Download, Edit2, FileSpreadsheet, Printer } from 'lucide-react';
+import { X, Save, Download, Edit2, FileSpreadsheet, Printer, ArrowLeftRight } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { printAsImage, generateA4PDF } from '../lib/printUtils';
 import jsPDF from 'jspdf';
@@ -8,6 +8,21 @@ import api from '../lib/api';
 import { getImageUrl, safeParseJSON } from '../lib/utils';
 import ApprovalGrid from './ApprovalGrid';
 import { useAuth } from '../contexts/AuthContext';
+import {
+    computeAutoFitColumnWidths,
+    loadSavedDocColWidths,
+    clearSavedDocColWidths
+} from '../lib/tableAutoFit';
+
+const PO_SHEET_STORAGE_KEY = 'purchase_order_sheet';
+const PO_SHEET_COLUMNS = [
+    { key: 'idx', label: '순번', subLabel: 'Order' },
+    { key: 'name', label: '품목', subLabel: 'Description' },
+    { key: 'spec', label: '규격', subLabel: 'Gauge' },
+    { key: 'qty', label: '수량', subLabel: 'Qty' },
+    { key: 'price', label: '단가', subLabel: 'Unit Price' },
+    { key: 'total', label: '금액', subLabel: 'Total Amount' },
+];
 
 const PurchaseOrderSheetModal = ({ isOpen, onClose, order, onSave }) => {
     const [company, setCompany] = useState(null);
@@ -84,8 +99,50 @@ const PurchaseOrderSheetModal = ({ isOpen, onClose, order, onSave }) => {
             const savedMeta = safeParseJSON(order.sheet_metadata, {});
             initialMetadata = { ...initialMetadata, ...savedMeta };
             }
+
+            const hasValidSavedWidths =
+                Array.isArray(initialMetadata.colWidths) &&
+                initialMetadata.colWidths.length === 6 &&
+                initialMetadata.colWidths.every((n) => Number(n) > 0);
+
+            if (!hasValidSavedWidths) {
+                const localWidths = loadSavedDocColWidths(PO_SHEET_STORAGE_KEY, 6);
+                if (localWidths) {
+                    initialMetadata.colWidths = localWidths;
+                } else {
+                    const measureRows = (initialMetadata.items || order.items || []).map((item, idx) => ({
+                        idx: item.idx || idx + 1,
+                        name: item.name || item.product?.name || '',
+                        spec: item.spec || item.product?.specification || '',
+                        qty: item.qty ?? item.quantity ?? '',
+                        price: item.price ?? item.unit_price ?? '',
+                        total: item.total ?? ((item.quantity || 0) * (item.unit_price || 0)),
+                    }));
+                    initialMetadata.colWidths = computeAutoFitColumnWidths(PO_SHEET_COLUMNS, measureRows, {
+                        totalWidth: 580,
+                        minColWidth: 28
+                    });
+                }
+            }
             setMetadata(initialMetadata);
         }
+    };
+
+    const handleAutoFitColumns = () => {
+        const measureRows = (metadata.items || order?.items || []).map((item, idx) => ({
+            idx: item.idx || idx + 1,
+            name: item.name || item.product?.name || '',
+            spec: item.spec || item.product?.specification || '',
+            qty: item.qty ?? item.quantity ?? '',
+            price: item.price ?? item.unit_price ?? '',
+            total: item.total ?? ((item.quantity || 0) * (item.unit_price || 0)),
+        }));
+        const autoWidths = computeAutoFitColumnWidths(PO_SHEET_COLUMNS, measureRows, {
+            totalWidth: 580,
+            minColWidth: 28
+        });
+        clearSavedDocColWidths(PO_SHEET_STORAGE_KEY);
+        handleMetadataChange('colWidths', autoWidths);
     };
 
     const handleMetadataChange = (key, value) => {
@@ -146,6 +203,13 @@ const PurchaseOrderSheetModal = ({ isOpen, onClose, order, onSave }) => {
                 <div className="flex items-center justify-between p-6 border-b border-gray-700 bg-gray-900/50">
                     <h2 className="text-xl font-bold text-white">구매발주서 창</h2>
                     <div className="flex items-center gap-3">
+                        <button
+                            onClick={handleAutoFitColumns}
+                            title="내용에 맞게 표 칸 너비 자동 맞춤"
+                            className="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-xl text-sm font-bold transition-all shadow-lg flex items-center gap-1.5"
+                        >
+                            <ArrowLeftRight className="w-4 h-4" /> 칸 자동맞춤
+                        </button>
                         <button
                             onClick={handlePrintWindow}
                             className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-lg flex items-center gap-2"
@@ -237,6 +301,7 @@ const PurchaseOrderSheetModal = ({ isOpen, onClose, order, onSave }) => {
                             orderId={order.id}
                             purchaseType="PURCHASE"
                             docType="PURCHASE_ORDER"
+                            storageKey={PO_SHEET_STORAGE_KEY}
                             onSubmitApproval={fetchApprovalDoc}
                         />
                     </div>

@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { cn, getImageUrl } from '../lib/utils';
+import {
+    measureDomColumnWidth,
+    computeRedistributedWidths,
+    saveDocColWidths
+} from '../lib/tableAutoFit';
 
 /**
  * Auto-fit Text Logic
@@ -163,11 +168,17 @@ const normalizeWidths = (rawWidths, colCount) => {
     });
 };
 
-export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, onSearchProduct, colWidths: initialWidths, className, isReadOnly = false }) => {
+export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, onSearchProduct, colWidths: initialWidths, storageKey, className, isReadOnly = false }) => {
     const colCount = columns?.length || 0;
     const [widths, setWidths] = useState(() => normalizeWidths(initialWidths, colCount));
     const resizing = useRef(null);
     const widthsRef = useRef(widths);
+    const tableRef = useRef(null);
+    const onUpdateWidthsRef = useRef(onUpdateWidths);
+    const storageKeyRef = useRef(storageKey);
+
+    onUpdateWidthsRef.current = onUpdateWidths;
+    storageKeyRef.current = storageKey;
 
     useEffect(() => {
         const normalized = normalizeWidths(initialWidths, colCount);
@@ -230,12 +241,41 @@ export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, on
     };
 
     const handleMouseUp = () => {
-        if (resizing.current && onUpdateWidths && resizing.current.latestWidths) {
-            onUpdateWidths(resizing.current.latestWidths);
+        if (resizing.current && resizing.current.latestWidths) {
+            if (onUpdateWidthsRef.current) {
+                onUpdateWidthsRef.current(resizing.current.latestWidths);
+            }
+            if (storageKeyRef.current) {
+                saveDocColWidths(storageKeyRef.current, resizing.current.latestWidths);
+            }
         }
         resizing.current = null;
         document.removeEventListener('mousemove', handleMouseMove);
         document.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    const handleDoubleClickResize = (idx, e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!tableRef.current || colCount <= 1) return;
+
+        const desiredPx = measureDomColumnWidth(tableRef.current, idx, {
+            padding: 16,
+            minWidth: 26,
+            maxWidth: 420
+        });
+        const tableWidthPx = tableRef.current.getBoundingClientRect().width || 0;
+        const currentWidths = normalizeWidths(widthsRef.current, colCount);
+        const nextWidths = computeRedistributedWidths(currentWidths, idx, desiredPx, tableWidthPx, 24);
+
+        widthsRef.current = nextWidths;
+        setWidths(nextWidths);
+        if (onUpdateWidthsRef.current) {
+            onUpdateWidthsRef.current(nextWidths);
+        }
+        if (storageKeyRef.current) {
+            saveDocColWidths(storageKeyRef.current, nextWidths);
+        }
     };
 
     const effectiveWidths = normalizeWidths(widths, colCount);
@@ -243,7 +283,7 @@ export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, on
 
     return (
         <div className="w-full max-w-full overflow-hidden border-t-2 border-b-2 border-black">
-            <table className={cn("w-full border-collapse idf-resizable-table", className)} style={{ tableLayout: 'fixed' }}>
+            <table ref={tableRef} className={cn("w-full border-collapse idf-resizable-table", className)} style={{ tableLayout: 'fixed' }}>
             <colgroup>
                 {(columns || []).map((_, idx) => (
                     <col
@@ -273,8 +313,10 @@ export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, on
                                 {col.subLabel && <span className="text-[8px] font-normal uppercase">{col.subLabel}</span>}
                             </div>
                             <div
-                                className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-blue-400 z-10 hidden md:block"
+                                className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-blue-400 z-10 hidden md:block idf-no-print"
                                 onMouseDown={(e) => startResizing(idx, e)}
+                                onDoubleClick={(e) => handleDoubleClickResize(idx, e)}
+                                title="드래그: 너비 조절 / 더블클릭: 자동 맞춤"
                             />
                         </th>
                     ))}

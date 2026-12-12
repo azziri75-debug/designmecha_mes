@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useRef } from 'react';
 import { TableCell } from '@mui/material';
+import { measureDomColumnWidth } from '../lib/tableAutoFit';
 
 /**
  * ResizableTableCell (개선버전)
@@ -67,6 +68,31 @@ const ResizableTableCell = ({ width, minWidth = 50, onResize, children, ...props
         document.addEventListener('mouseup', handleMouseUp);
     }, [minWidth, onResize, width]);
 
+    const handleDoubleClick = useCallback((e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const cell = cellRef.current;
+        if (!cell) return;
+        const row = cell.parentElement;
+        const table = cell.closest('table');
+        const colIdx = row ? Array.from(row.children).indexOf(cell) : -1;
+        if (!table || colIdx < 0) return;
+
+        const desiredW = measureDomColumnWidth(table, colIdx, {
+            padding: 24,
+            minWidth,
+            maxWidth: 520
+        });
+        const widthPx = `${desiredW}px`;
+        cell.style.width = widthPx;
+        cell.style.minWidth = widthPx;
+        cell.style.maxWidth = widthPx;
+
+        if (onResize) {
+            onResize(desiredW);
+        }
+    }, [minWidth, onResize]);
+
     return (
         <TableCell
             ref={cellRef}
@@ -83,6 +109,8 @@ const ResizableTableCell = ({ width, minWidth = 50, onResize, children, ...props
             {children}
             <div
                 onMouseDown={handleMouseDown}
+                onDoubleClick={handleDoubleClick}
+                title="드래그: 너비 조절 / 더블클릭: 자동 맞춤"
                 style={{
                     position: 'absolute',
                     right: 0,

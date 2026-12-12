@@ -1,5 +1,10 @@
 import React, { useRef, useCallback, useEffect } from 'react';
 import { cn } from '../lib/utils';
+import {
+    loadSavedListColWidths,
+    saveListColWidths,
+    measureDomColumnWidth
+} from '../lib/tableAutoFit';
 
 /**
  * ResizableTable
@@ -44,20 +49,35 @@ const ResizableTable = ({
     style,
     tableRef: externalTableRef,
     onResizeEnd, // 추가: 리사이징 완료 시 콜백
+    storageKey,
 }) => {
+    const internalTableRef = useRef(null);
+    const setTableRef = useCallback((el) => {
+        internalTableRef.current = el;
+        if (typeof externalTableRef === 'function') {
+            externalTableRef(el);
+        } else if (externalTableRef && typeof externalTableRef === 'object') {
+            externalTableRef.current = el;
+        }
+    }, [externalTableRef]);
+
+    const effectiveStorageKey = storageKey || (Array.isArray(columns) ? columns.map(c => c.key).join('|') : '');
+
     // 컬럼 너비를 ref로 관리하여 리렌더 없이 DOM을 직접 제어
     const colRefs = useRef({}); // { key: colElement }
     const widthsRef = useRef({}); // { key: number(px) }
 
-    // 초기 및 업데이트 너비 설정
+    // 초기 및 업데이트 너비 설정 (localStorage 저장값 우선 복원)
     useEffect(() => {
+        const saved = loadSavedListColWidths(effectiveStorageKey);
         columns.forEach(col => {
-            widthsRef.current[col.key] = col.width || 120;
+            const w = (!col.noResize && saved && saved[col.key]) ? saved[col.key] : (col.width || 120);
+            widthsRef.current[col.key] = w;
             if (colRefs.current[col.key]) {
-                colRefs.current[col.key].style.width = `${widthsRef.current[col.key]}px`;
+                colRefs.current[col.key].style.width = `${w}px`;
             }
         });
-    }, [columns]);
+    }, [columns, effectiveStorageKey]);
 
     const handleMouseDown = useCallback((leftKey, rightKey) => (e) => {
         e.preventDefault();
@@ -97,6 +117,8 @@ const ResizableTable = ({
             document.removeEventListener('mousemove', onMouseMove);
             document.removeEventListener('mouseup', onMouseUp);
 
+            saveListColWidths(effectiveStorageKey, { ...widthsRef.current });
+
             // 최종 결과를 부모에게 전달 (필요 시)
             if (onResizeEnd) {
                 onResizeEnd({
@@ -110,11 +132,88 @@ const ResizableTable = ({
 
         document.addEventListener('mousemove', onMouseMove);
         document.addEventListener('mouseup', onMouseUp);
-    }, [onResizeEnd]);
+    }, [onResizeEnd, effectiveStorageKey]);
+
+    const handleDoubleClick = useCallback((leftKey, rightKey, colIdx) => (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const tableEl = internalTableRef.current || e.currentTarget.closest('table');
+        if (!tableEl) return;
+
+        const desiredLeft = measureDomColumnWidth(tableEl, colIdx, {
+            padding: 24,
+            minWidth: MIN_WIDTH,
+            maxWidth: 520
+        });
+        const leftStart = widthsRef.current[leftKey] || 120;
+        const rightStart = widthsRef.current[rightKey] || 120;
+        const delta = desiredLeft - leftStart;
+
+        if (delta === 0) return;
+
+        if (delta > 0) {
+            let remaining = delta;
+            // 먼저 우측 인접 컬럼에서 여유 너비를 가져오고, 부족하면 다른 가변 컬럼에서 차감
+            const partnerOrder = [rightKey];
+            for (let j = colIdx + 2; j < columns.length; j++) {
+                if (!columns[j].noResize) partnerOrder.push(columns[j].key);
+            }
+            for (let j = colIdx - 1; j >= 0; j--) {
+                if (!columns[j].noResize) partnerOrder.push(columns[j].key);
+            }
+
+            let absorbed = 0;
+            for (const pKey of partnerOrder) {
+                if (remaining <= 0) break;
+                const pCur = widthsRef.current[pKey] || 120;
+                const slack = Math.max(0, pCur - MIN_WIDTH);
+                const take = Math.min(slack, remaining);
+                if (take > 0) {
+                    const nextP = pCur - take;
+                    widthsRef.current[pKey] = nextP;
+                    if (colRefs.current[pKey]) {
+                        colRefs.current[pKey].style.width = `${nextP}px`;
+                    }
+                    absorbed += take;
+                    remaining -= take;
+                }
+            }
+            const nextLeft = leftStart + absorbed;
+            widthsRef.current[leftKey] = nextLeft;
+            if (colRefs.current[leftKey]) {
+                colRefs.current[leftKey].style.width = `${nextLeft}px`;
+            }
+        } else {
+            const maxShrink = Math.max(0, leftStart - MIN_WIDTH);
+            const shrink = Math.min(maxShrink, -delta);
+            const nextLeft = leftStart - shrink;
+            const nextRight = rightStart + shrink;
+
+            widthsRef.current[leftKey] = nextLeft;
+            widthsRef.current[rightKey] = nextRight;
+            if (colRefs.current[leftKey]) {
+                colRefs.current[leftKey].style.width = `${nextLeft}px`;
+            }
+            if (colRefs.current[rightKey]) {
+                colRefs.current[rightKey].style.width = `${nextRight}px`;
+            }
+        }
+
+        saveListColWidths(effectiveStorageKey, { ...widthsRef.current });
+
+        if (onResizeEnd) {
+            onResizeEnd({
+                leftKey,
+                newLeft: widthsRef.current[leftKey],
+                rightKey,
+                newRight: widthsRef.current[rightKey]
+            });
+        }
+    }, [columns, onResizeEnd, effectiveStorageKey]);
 
     return (
         <table
-            ref={externalTableRef}
+            ref={setTableRef}
             className={cn('w-full', className)}
             style={{ tableLayout: 'fixed', ...style }}
         >
@@ -154,6 +253,7 @@ const ResizableTable = ({
                                 {canResize && (
                                     <div
                                         onMouseDown={handleMouseDown(col.key, nextCol.key)}
+                                        onDoubleClick={handleDoubleClick(col.key, nextCol.key, i)}
                                         style={{
                                             position: 'absolute',
                                             right: 0,
@@ -167,7 +267,7 @@ const ResizableTable = ({
                                         }}
                                         onMouseEnter={ev => { ev.currentTarget.style.background = 'rgba(99,179,237,0.45)'; }}
                                         onMouseLeave={ev => { ev.currentTarget.style.background = 'transparent'; }}
-                                        title="드래그하여 너비 조절"
+                                        title="드래그: 너비 조절 / 더블클릭: 자동 맞춤"
                                     />
                                 )}
                             </th>

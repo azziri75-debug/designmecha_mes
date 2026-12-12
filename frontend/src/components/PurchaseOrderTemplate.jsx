@@ -21,7 +21,8 @@ const PurchaseOrderTemplate = ({
     onSubmitApproval,
     orderId,
     purchaseType = 'PURCHASE', // 'PURCHASE' or 'OUTSOURCING'
-    docType = 'PURCHASE_ORDER'
+    docType = 'PURCHASE_ORDER',
+    storageKey
 }) => {
     const navigate = useNavigate();
     const [company, setCompany] = React.useState(initialCompany);
@@ -341,7 +342,8 @@ const PurchaseOrderTemplate = ({
                     columns={columns}
                     data={formattedItems}
                     colWidths={data.colWidths}
-                    onUpdateWidths={(w) => handleMetaChange('colWidths', w)}
+                    storageKey={storageKey}
+                    onUpdateWidths={(w) => onChange('colWidths', w)}
                     onUpdateData={updateItem}
                     onSearchProduct={onSearchProduct}
                     isReadOnly={isReadOnly}
@@ -349,27 +351,35 @@ const PurchaseOrderTemplate = ({
                 />
                 
                 {/* Summary */}
-                {(!isEstimate) && (
-                    <div className="flex border-2 border-black border-t-0 font-bold text-[10px] h-10 items-center bg-gray-50">
-                        <div className="border-r border-black flex-1 text-center uppercase tracking-widest text-gray-500 flex items-center justify-center gap-2">
-                            합계 (VAT 별도)
-                            {!isReadOnly && onAddItem && (
-                                <button 
-                                    onClick={onAddItem}
-                                    className="bg-blue-600 text-white w-4 h-4 rounded-full flex items-center justify-center hover:bg-blue-500 transition-colors idf-no-print"
-                                    title="품목 추가"
-                                >
-                                    +
-                                </button>
-                            )}
+                {(!isEstimate) && (() => {
+                    const cw = Array.isArray(data.colWidths) && data.colWidths.length === 6 ? data.colWidths.map(Number) : [40, 200, 120, 60, 80, 100];
+                    const cwTotal = cw.reduce((s, n) => s + (n > 0 ? n : 0), 0) || 1;
+                    const leftPct = ((cw[0] + cw[1] + cw[2]) / cwTotal) * 100;
+                    const qtyPct = (cw[3] / cwTotal) * 100;
+                    const pricePct = (cw[4] / cwTotal) * 100;
+                    const totalPct = (cw[5] / cwTotal) * 100;
+                    return (
+                        <div className="flex border-2 border-black border-t-0 font-bold text-[10px] h-10 items-center bg-gray-50">
+                            <div style={{ width: `${leftPct}%` }} className="border-r border-black text-center uppercase tracking-widest text-gray-500 flex items-center justify-center gap-2 shrink-0">
+                                합계 (VAT 별도)
+                                {!isReadOnly && onAddItem && (
+                                    <button 
+                                        onClick={onAddItem}
+                                        className="bg-blue-600 text-white w-4 h-4 rounded-full flex items-center justify-center hover:bg-blue-500 transition-colors idf-no-print"
+                                        title="품목 추가"
+                                    >
+                                        +
+                                    </button>
+                                )}
+                            </div>
+                            <div style={{ width: `${qtyPct}%` }} className="border-r border-black text-center text-gray-700 shrink-0 px-1 truncate">
+                                {fmt(totalQty)}
+                            </div>
+                            <div style={{ width: `${pricePct}%` }} className="border-r border-black h-full shrink-0"></div>
+                            <div style={{ width: `${totalPct}%` }} className="text-right px-2 text-black shrink-0 truncate">{fmt(totalAmount)} 원</div>
                         </div>
-                        <div className="w-[60px] border-r border-black text-center text-gray-700">
-                            {fmt(totalQty)}
-                        </div>
-                        <div className="w-[80px] border-r border-black"></div>
-                        <div className="w-[100px] text-right px-2 text-black">{fmt(totalAmount)} 원</div>
-                    </div>
-                )}
+                    );
+                })()}
             </div>
 
             {/* Dynamic Spacer: Fills the gap to push the footer to bottom (15mm margin) */}

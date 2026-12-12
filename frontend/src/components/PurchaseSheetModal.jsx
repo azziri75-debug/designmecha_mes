@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { X, Download, Save, Printer } from 'lucide-react';
+import { X, Download, Save, Printer, ArrowLeftRight } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { printAsImage, generateA4PDF } from '../lib/printUtils';
 import jsPDF from 'jspdf';
@@ -10,6 +10,11 @@ import ApprovalGrid from './ApprovalGrid';
 import { useAuth } from '../contexts/AuthContext';
 import PurchaseOrderTemplate from './PurchaseOrderTemplate';
 import ImportPurchaseOrderTemplate from './ImportPurchaseOrderTemplate';
+import {
+    computeAutoFitColumnWidths,
+    loadSavedDocColWidths,
+    clearSavedDocColWidths
+} from '../lib/tableAutoFit';
 
 const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_order', orderType = 'purchase', onSave }) => {
     const [company, setCompany] = useState(null);
@@ -22,6 +27,31 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
     const isOutsourcing = orderType === 'outsourcing';
     const poDocLabel = isOutsourcing ? '외주발주서' : '구매발주서';
     const poSpacedTitle = isOutsourcing ? '외 주 발 주 서' : '구 매 발 주 서';
+    const sheetStorageKey = order?.is_import
+        ? (activeTab === 'rfq' ? 'import_rfq_sheet' : 'import_po_sheet')
+        : (isOutsourcing
+            ? (activeTab === 'purchase_order' ? 'outsourcing_po_sheet' : 'outsourcing_rfq_sheet')
+            : (activeTab === 'purchase_order' ? 'purchase_po_sheet' : 'purchase_rfq_sheet'));
+
+    const getPoMeasureColumns = (isImportOrder) => (
+        isImportOrder
+            ? [
+                { key: 'idx', label: 'No.' },
+                { key: 'name', label: 'Description' },
+                { key: 'spec', label: 'Specification' },
+                { key: 'qty', label: 'Qty' },
+                { key: 'price', label: 'Unit Price' },
+                { key: 'total', label: 'Amount' },
+            ]
+            : [
+                { key: 'idx', label: '순번', subLabel: 'Order' },
+                { key: 'name', label: '품목', subLabel: 'Description' },
+                { key: 'spec', label: '규격', subLabel: 'Gauge' },
+                { key: 'qty', label: '수량', subLabel: 'Qty' },
+                { key: 'price', label: '단가', subLabel: 'Unit Price' },
+                { key: 'total', label: '금액', subLabel: 'Total Amount' },
+            ]
+    );
 
     const [metadata, setMetadata] = useState({
         title: activeTab === 'purchase_order' ? poSpacedTitle : "견 적 의 뢰 서",
@@ -118,9 +148,20 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
         } catch (e) { }
 
         const isImportOrder = !!(order.is_import);
-        const defaultWidths = isImportOrder
-            ? [40, 200, 180, 50, 80, 100]
-            : [40, 200, 120, 60, 80, 100];
+        const nonEmptyItems = items
+            .filter(i => i.name || i.spec)
+            .map(i => ({
+                ...i,
+                qty: fmt(i.qty),
+                price: fmt(i.price),
+                total: fmt(i.total),
+            }));
+        const autoWidths = computeAutoFitColumnWidths(
+            getPoMeasureColumns(isImportOrder),
+            nonEmptyItems,
+            { totalWidth: 580, minColWidth: 28 }
+        );
+        const localColWidths = loadSavedDocColWidths(sheetStorageKey, 6);
 
         setMetadata(prev => ({
             ...prev,
@@ -136,9 +177,28 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
             special_notes: order.note || "",
             is_import: isImportOrder,
             purchase_type: isOutsourcing ? 'OUTSOURCING' : (order.purchase_type || 'PURCHASE'),
-            colWidths: savedColWidths || defaultWidths,
+            colWidths: savedColWidths || localColWidths || autoWidths,
             items: items
         }));
+    };
+
+    const handleAutoFitColumns = () => {
+        const isImportOrder = !!(order?.is_import);
+        const nonEmptyItems = (metadata.items || [])
+            .filter(i => i.name || i.spec)
+            .map(i => ({
+                ...i,
+                qty: fmt(i.qty),
+                price: fmt(i.price),
+                total: fmt(i.total),
+            }));
+        const autoWidths = computeAutoFitColumnWidths(
+            getPoMeasureColumns(isImportOrder),
+            nonEmptyItems,
+            { totalWidth: 580, minColWidth: 28 }
+        );
+        clearSavedDocColWidths(sheetStorageKey);
+        handleMetaChange('colWidths', autoWidths);
     };
 
     const handleMetaChange = (key, val) => setMetadata(prev => ({ ...prev, [key]: val }));
@@ -297,6 +357,13 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
                             </span>
                         )}
                         <button
+                            onClick={handleAutoFitColumns}
+                            title="내용에 맞게 표 칸 너비 자동 맞춤"
+                            className="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-lg flex items-center gap-1"
+                        >
+                            <ArrowLeftRight className="w-4 h-4" /> 칸 자동맞춤
+                        </button>
+                        <button
                             onClick={handlePrintWindow}
                             className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-lg flex items-center gap-1"
                         >
@@ -405,6 +472,7 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
                                 orderId={order.id}
                                 isRFQ={activeTab === 'rfq'}
                                 docType="IMPORT_PURCHASE_ORDER"
+                                storageKey={sheetStorageKey}
                                 onSubmitApproval={fetchApprovalDoc}
                             />
                         ) : (
@@ -418,6 +486,7 @@ const PurchaseSheetModal = ({ isOpen, onClose, order, sheetType = 'purchase_orde
                                 orderId={order.id}
                                 purchaseType={orderType === 'outsourcing' ? 'OUTSOURCING' : 'PURCHASE'}
                                 docType={activeTab === 'purchase_order' ? 'PURCHASE_ORDER' : 'ESTIMATE_REQUEST'}
+                                storageKey={sheetStorageKey}
                                 onSubmitApproval={fetchApprovalDoc}
                             />
                         )}

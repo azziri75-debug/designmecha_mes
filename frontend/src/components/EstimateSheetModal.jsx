@@ -1,11 +1,18 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { X, Save, Download, Printer } from 'lucide-react';
+import { X, Save, Download, Printer, ArrowLeftRight } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { printAsImage, generateA4PDF } from '../lib/printUtils';
 import jsPDF from 'jspdf';
 import api from '../lib/api';
 import { EditableText, StampOverlay, ResizableTable } from './DocumentUtils';
 import { cn, safeParseJSON } from '../lib/utils';
+import {
+    computeAutoFitColumnWidths,
+    loadSavedDocColWidths,
+    clearSavedDocColWidths
+} from '../lib/tableAutoFit';
+
+const ESTIMATE_STORAGE_KEY = 'estimate_sheet';
 
 const numberToKorean = (num) => {
     const units = ['', '만', '억', '조'];
@@ -119,7 +126,17 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
                 }
             }
 
-        const defaultWidths = [30, 220, 100, 40, 70, 70, 60];
+        const formattedItems = items.map(i => ({
+            ...i,
+            price: typeof i.price === 'number' ? i.price.toLocaleString() : i.price,
+            total: typeof i.total === 'number' ? i.total.toLocaleString() : i.total
+        }));
+        const nonEmptyItems = formattedItems.filter(i => i.name || i.spec);
+        const autoWidths = computeAutoFitColumnWidths(columns, nonEmptyItems, {
+            totalWidth: 640,
+            minColWidth: 28
+        });
+        const localColWidths = loadSavedDocColWidths(ESTIMATE_STORAGE_KEY, columns.length);
 
         setMetadata(prev => ({
             ...prev,
@@ -133,13 +150,19 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
             company_ceo: comp?.ceo_name || "조인호",
             company_address: (comp?.address || "충남 아산시 음봉면 월암로 336-39") + (comp?.website ? `\n(${comp.website})` : "\n(www.designmecha.co.kr)"),
             company_contact: `TEL : ${comp?.phone || '041-544-6220'}\nFAX : ${comp?.fax || '041-544-6207'}\n(Email : ${comp?.email || 'juno@designmecha.co.kr'})`,
-            colWidths: savedColWidths || defaultWidths,
-            items: items.map(i => ({
-                ...i,
-                price: typeof i.price === 'number' ? i.price.toLocaleString() : i.price,
-                total: typeof i.total === 'number' ? i.total.toLocaleString() : i.total
-            }))
+            colWidths: savedColWidths || localColWidths || autoWidths,
+            items: formattedItems
         }));
+    };
+
+    const handleAutoFitColumns = () => {
+        const nonEmptyItems = (metadata.items || []).filter(i => i.name || i.spec);
+        const autoWidths = computeAutoFitColumnWidths(columns, nonEmptyItems, {
+            totalWidth: 640,
+            minColWidth: 28
+        });
+        clearSavedDocColWidths(ESTIMATE_STORAGE_KEY);
+        handleMetaChange('colWidths', autoWidths);
     };
 
     const handleMetaChange = (key, val) => setMetadata(prev => ({ ...prev, [key]: val }));
@@ -217,6 +240,13 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
                 <div className="flex items-center justify-between p-6 border-b border-gray-700 bg-gray-900/50">
                     <h2 className="text-xl font-bold text-white">견적서 상세</h2>
                     <div className="flex items-center gap-3">
+                        <button
+                            onClick={handleAutoFitColumns}
+                            title="내용에 맞게 표 칸 너비 자동 맞춤"
+                            className="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-xl text-sm font-bold transition-all shadow-lg flex items-center gap-1.5"
+                        >
+                            <ArrowLeftRight className="w-4 h-4" /> 칸 자동맞춤
+                        </button>
                         <button
                             onClick={handlePrintWindow}
                             className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-lg flex items-center gap-2"
@@ -322,6 +352,7 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
                                 columns={columns}
                                 data={metadata.items}
                                 colWidths={metadata.colWidths}
+                                storageKey={ESTIMATE_STORAGE_KEY}
                                 onUpdateWidths={(w) => handleMetaChange('colWidths', w)}
                                 onItemChange={updateItem}
                                 onUpdateData={updateItem}

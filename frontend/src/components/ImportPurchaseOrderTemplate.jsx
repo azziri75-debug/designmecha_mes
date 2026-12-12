@@ -19,6 +19,7 @@ const ImportPurchaseOrderTemplate = ({
     orderId,
     isRFQ = false,
     docType = 'IMPORT_PURCHASE_ORDER',
+    storageKey,
 }) => {
     const navigate = useNavigate();
     const [company, setCompany] = React.useState(initialCompany);
@@ -287,30 +288,41 @@ const ImportPurchaseOrderTemplate = ({
                         columns={columns}
                         data={formattedItems}
                         colWidths={data.colWidths}
-                        onUpdateWidths={(w) => handleMetaChange('colWidths', w)}
+                        storageKey={storageKey}
+                        onUpdateWidths={(w) => onChange('colWidths', w)}
                         onUpdateData={updateItem}
                         isReadOnly={isRFQ ? true : isReadOnly}
                         className="text-[10px]"
                     />
 
                     {/* Total Amount */}
-                    <div className="flex border-2 border-black border-t-0 font-bold text-[12px] h-10 items-center bg-gray-50">
-                        <div className="border-r border-black flex-1 text-center uppercase tracking-widest text-gray-600 flex items-center justify-center gap-2" style={{ fontSize: '12px' }}>
-                            TOTAL AMOUNT
-                            {!isReadOnly && onAddItem && (
-                                <button
-                                    onClick={onAddItem}
-                                    className="bg-blue-600 text-white w-4 h-4 rounded-full flex items-center justify-center hover:bg-blue-500 transition-colors idf-no-print"
-                                    title="Add item"
-                                >+</button>
-                            )}
-                        </div>
-                        <div className="w-[60px] border-r border-black" />
-                        <div className="w-[80px] border-r border-black" />
-                        <div className="w-[100px] text-right px-2 text-black" style={{ fontSize: '12px' }}>
-                            {isRFQ ? '' : `${fmt(totalAmount)} $`}
-                        </div>
-                    </div>
+                    {(() => {
+                        const cw = Array.isArray(data.colWidths) && data.colWidths.length === 6 ? data.colWidths.map(Number) : [40, 200, 180, 50, 80, 100];
+                        const cwTotal = cw.reduce((s, n) => s + (n > 0 ? n : 0), 0) || 1;
+                        const leftPct = ((cw[0] + cw[1] + cw[2]) / cwTotal) * 100;
+                        const qtyPct = (cw[3] / cwTotal) * 100;
+                        const pricePct = (cw[4] / cwTotal) * 100;
+                        const totalPct = (cw[5] / cwTotal) * 100;
+                        return (
+                            <div className="flex border-2 border-black border-t-0 font-bold text-[12px] h-10 items-center bg-gray-50">
+                                <div style={{ width: `${leftPct}%`, fontSize: '12px' }} className="border-r border-black text-center uppercase tracking-widest text-gray-600 flex items-center justify-center gap-2 shrink-0">
+                                    TOTAL AMOUNT
+                                    {!isReadOnly && onAddItem && (
+                                        <button
+                                            onClick={onAddItem}
+                                            className="bg-blue-600 text-white w-4 h-4 rounded-full flex items-center justify-center hover:bg-blue-500 transition-colors idf-no-print"
+                                            title="Add item"
+                                        >+</button>
+                                    )}
+                                </div>
+                                <div style={{ width: `${qtyPct}%` }} className="border-r border-black h-full shrink-0" />
+                                <div style={{ width: `${pricePct}%` }} className="border-r border-black h-full shrink-0" />
+                                <div style={{ width: `${totalPct}%`, fontSize: '12px' }} className="text-right px-2 text-black shrink-0 truncate">
+                                    {isRFQ ? '' : `${fmt(totalAmount)} $`}
+                                </div>
+                            </div>
+                        );
+                    })()}
                 </div>
 
                 {/* Spacer */}

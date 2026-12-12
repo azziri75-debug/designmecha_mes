@@ -1,27 +1,35 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
-import { X, FileText, Printer, Save, Download } from 'lucide-react';
+import { X, FileText, Printer, Save, Download, ArrowLeftRight } from 'lucide-react';
 import api from '../lib/api';
 import { printMultiPageAsImage, generateMultiPageA4PDF } from '../lib/printUtils';
 import { EditableText, StampOverlay, ResizableTable } from './DocumentUtils';
 import { cn, safeParseJSON } from '../lib/utils';
+import {
+    computeAutoFitColumnWidths,
+    loadSavedDocColWidths,
+    clearSavedDocColWidths
+} from '../lib/tableAutoFit';
+
+const PRODUCTION_STORAGE_KEY = 'production_sheet';
+const PRODUCTION_COLUMNS = [
+    { key: 'idx', label: 'NO', align: 'center' },
+    { key: 'name', label: '공정명', align: 'left' },
+    { key: 'course_label', label: '구분', align: 'center' },
+    { key: 'partner_worker', label: '외주.구매/작업자', align: 'center' },
+    { key: 'equipment', label: '배정장비', align: 'center' },
+    { key: 'detail', label: '작업내용', align: 'left' },
+    { key: 'start_date', label: '시작일', align: 'center' },
+    { key: 'end_date', label: '종료일', align: 'center' },
+    { key: 'note', label: '비고', align: 'left' },
+];
 
 /**
  * Production Page Component (A4 single page)
  */
 const PageFrame = React.forwardRef(({ metadata, group, company, pageNum, totalPages, colWidths, onUpdateWidths, onUpdateData, groupIdx }, ref) => {
-    const columns = [
-        { key: 'idx', label: 'NO', align: 'center' },
-        { key: 'name', label: '공정명', align: 'left' },
-        { key: 'course_label', label: '구분', align: 'center' },
-        { key: 'partner_worker', label: '외주.구매/작업자', align: 'center' },
-        { key: 'equipment', label: '배정장비', align: 'center' },
-        { key: 'detail', label: '작업내용', align: 'left' },
-        { key: 'start_date', label: '시작일', align: 'center' },
-        { key: 'end_date', label: '종료일', align: 'center' },
-        { key: 'note', label: '비고', align: 'left' },
-    ];
+    const columns = PRODUCTION_COLUMNS;
 
     const tableData = (group.processes || []).map((proc, pIdx) => ({
         ...proc,
@@ -55,9 +63,9 @@ const PageFrame = React.forwardRef(({ metadata, group, company, pageNum, totalPa
             }}
         >
             {/* Header Area */}
-            <div className="text-center py-4 border-b-2 border-black mb-6">
-                <h1 className="text-4xl font-bold tracking-[1em] indent-[1em]">
-                    생 산 관 리 시 트
+            <div className="flex justify-center py-4 border-b-2 border-black mb-6">
+                <h1 className="text-3xl font-bold tracking-[0.5em] pl-[0.5em] text-center whitespace-nowrap">
+                    생산관리시트
                 </h1>
             </div>
 
@@ -89,6 +97,7 @@ const PageFrame = React.forwardRef(({ metadata, group, company, pageNum, totalPa
                     columns={columns}
                     data={tableData}
                     colWidths={colWidths}
+                    storageKey={PRODUCTION_STORAGE_KEY}
                     onUpdateWidths={onUpdateWidths}
                     onUpdateData={(rIdx, key, val) => onUpdateData(groupIdx, rIdx, key, val)}
                     className="text-[9px]"
@@ -197,10 +206,25 @@ const ProductionSheetModal = ({ isOpen, onClose, plan, onSave }) => {
             }
         } catch (e) { }
 
+        const allRows = groups.flatMap(g =>
+            (g.processes || []).map((proc, pIdx) => ({
+                ...proc,
+                idx: pIdx + 1,
+                course_label: proc.course === 'INTERNAL' ? '사내' : '사외'
+            }))
+        );
+        const autoWidths = computeAutoFitColumnWidths(PRODUCTION_COLUMNS, allRows, {
+            totalWidth: 710,
+            minColWidth: 26
+        });
+        const localColWidths = loadSavedDocColWidths(PRODUCTION_STORAGE_KEY, PRODUCTION_COLUMNS.length);
+
         if (savedColWidths) {
             setColWidths(savedColWidths);
+        } else if (localColWidths) {
+            setColWidths(localColWidths);
         } else {
-            setColWidths([30, 80, 40, 110, 80, 150, 70, 70, 80]); // default
+            setColWidths(autoWidths);
         }
 
         setMetadata(prev => ({
@@ -211,6 +235,22 @@ const ProductionSheetModal = ({ isOpen, onClose, plan, onSave }) => {
             delivery_date: plan.order?.delivery_date || plan.target_date || "-",
             groups: groups
         }));
+    };
+
+    const handleAutoFitColumns = () => {
+        const allRows = (metadata.groups || []).flatMap(g =>
+            (g.processes || []).map((proc, pIdx) => ({
+                ...proc,
+                idx: pIdx + 1,
+                course_label: proc.course === 'INTERNAL' ? '사내' : '사외'
+            }))
+        );
+        const autoWidths = computeAutoFitColumnWidths(PRODUCTION_COLUMNS, allRows, {
+            totalWidth: 710,
+            minColWidth: 26
+        });
+        clearSavedDocColWidths(PRODUCTION_STORAGE_KEY);
+        setColWidths(autoWidths);
     };
 
     const handleUpdateData = (gIdx, rIdx, key, val) => {
@@ -277,9 +317,10 @@ const ProductionSheetModal = ({ isOpen, onClose, plan, onSave }) => {
                 <div className="flex items-center justify-between p-4 border-b border-gray-700">
                     <h3 className="text-white font-bold flex items-center gap-2">생산관리시트 편집 ({metadata.groups.length} 페이지)</h3>
                     <div className="flex items-center gap-2 text-[11px] text-gray-400 mr-4 italic">
-                        * 표 선을 드래그하여 간격을 조절할 수 있습니다.
+                        * 표 선을 드래그하거나 더블클릭하여 간격을 조절할 수 있습니다.
                     </div>
                     <div className="flex items-center gap-2">
+                        <button onClick={handleAutoFitColumns} title="내용에 맞게 표 칸 너비 자동 맞춤" className="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-lg flex items-center gap-1.5"><ArrowLeftRight className="w-4 h-4" /> 칸 자동맞춤</button>
                         <button onClick={handlePrintWindow} className="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-lg flex items-center gap-1"><Printer className="w-4 h-4" /> 인쇄</button>
                         <button onClick={() => generatePDF('save')} disabled={saving} className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-1.5 rounded-lg text-sm font-medium transition-colors shadow-lg flex items-center gap-1"><Save className="w-4 h-4" /> {saving ? '처리 중...' : 'PDF 저장 및 첨부'}</button>
                         <button onClick={onClose} className="text-gray-400 hover:text-white p-2 flex items-center justify-center"><X className="w-6 h-6" /></button>
