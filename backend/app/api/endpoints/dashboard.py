@@ -126,9 +126,10 @@ async def get_dashboard_summary(
     monthly_sales: Dict[int, Dict[Optional[int], float]] = {m: {} for m in range(1, 13)}
 
     # 2. 수주금액 집계 (월 x 품목그룹, 취소 제외, SalesOrderItem 단가*수량 기준)
+    order_month_expr = extract("month", SalesOrder.order_date)
     order_agg_stmt = (
         select(
-            extract("month", SalesOrder.order_date).label("m"),
+            order_month_expr.label("m"),
             Product.group_id.label("group_id"),
             func.coalesce(func.sum(SalesOrderItem.quantity * SalesOrderItem.unit_price), 0.0).label("amt"),
         )
@@ -141,7 +142,7 @@ async def get_dashboard_summary(
             SalesOrder.order_date >= year_start,
             SalesOrder.order_date <= year_end,
         )
-        .group_by(extract("month", SalesOrder.order_date), Product.group_id)
+        .group_by(order_month_expr, Product.group_id)
     )
     for m_val, gid, amt in (await db.execute(order_agg_stmt)).all():
         if not m_val:
@@ -151,9 +152,10 @@ async def get_dashboard_summary(
         monthly_order[m_int][major_id] = monthly_order[m_int].get(major_id, 0.0) + float(amt or 0.0)
 
     # 3. 매출액 집계 (settlement.py 기준: 납품완료 + 명세서 발행 부분납품, 세금계산서 발행일 우선)
+    sales_month_expr = extract("month", EFFECTIVE_SALES_DATE)
     sales_comp_stmt = (
         select(
-            extract("month", EFFECTIVE_SALES_DATE).label("m"),
+            sales_month_expr.label("m"),
             Product.group_id.label("group_id"),
             func.coalesce(func.sum(DeliveryHistoryItem.quantity * SalesOrderItem.unit_price), 0.0).label("amt"),
         )
@@ -168,7 +170,7 @@ async def get_dashboard_summary(
             EFFECTIVE_SALES_DATE >= year_start,
             EFFECTIVE_SALES_DATE <= year_end,
         )
-        .group_by(extract("month", EFFECTIVE_SALES_DATE), Product.group_id)
+        .group_by(sales_month_expr, Product.group_id)
     )
     for m_val, gid, amt in (await db.execute(sales_comp_stmt)).all():
         if not m_val:
@@ -438,13 +440,13 @@ async def get_dashboard_summary(
 
     # 6. 입고대기건수 (자재구매, 소모품구매, 외주발주)
     waiting_po_rows = (await db.execute(
-        select(func.coalesce(PurchaseOrder.purchase_type, "PART"), func.count(PurchaseOrder.id))
+        select(PurchaseOrder.purchase_type, func.count(PurchaseOrder.id))
         .where(cast(PurchaseOrder.status, String).in_([
             PurchaseStatus.PENDING.value,
             PurchaseStatus.ORDERED.value,
             PurchaseStatus.PARTIAL.value,
         ]))
-        .group_by(func.coalesce(PurchaseOrder.purchase_type, "PART"))
+        .group_by(PurchaseOrder.purchase_type)
     )).all()
     rec_wait_material = 0
     rec_wait_consumable = 0
