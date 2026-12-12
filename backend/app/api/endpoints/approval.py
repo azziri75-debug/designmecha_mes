@@ -442,7 +442,52 @@ async def list_documents(
         query = query.limit(limit)
 
     result = await db.execute(query)
-    return result.scalars().all()
+    docs = result.scalars().all()
+    if lite:
+        serialized = []
+        for doc in docs:
+            author = doc.author
+            serialized.append({
+                "id": doc.id,
+                "author_id": doc.author_id,
+                "author": {
+                    "id": author.id,
+                    "name": author.name,
+                    "role": author.role,
+                    "main_duty": author.main_duty,
+                    "phone": author.phone,
+                    "is_active": author.is_active if author.is_active is not None else True,
+                    "user_type": author.user_type or "USER",
+                    "login_id": author.login_id,
+                    "department": author.department,
+                    "email": author.email,
+                    "join_date": author.join_date,
+                    "menu_permissions": author.menu_permissions if author.menu_permissions is not None else [],
+                    "stamp_image": author.stamp_image,
+                    "is_sysadmin": author.is_sysadmin or False,
+                    "can_access_external": author.can_access_external or False,
+                    "can_view_others": author.can_view_others or False,
+                    "staff_no": author.staff_no,
+                    "is_accounting": author.is_accounting or False,
+                    "department_id": author.department_id,
+                    "extension": author.extension,
+                } if author else None,
+                "doc_type": doc.doc_type,
+                "title": doc.title,
+                "content": doc.content if isinstance(doc.content, dict) else {},
+                "attachment_file": doc.attachment_file,
+                "reference_id": doc.reference_id,
+                "reference_type": doc.reference_type,
+                "status": doc.status,
+                "current_sequence": doc.current_sequence,
+                "rejection_reason": doc.rejection_reason,
+                "created_at": doc.created_at,
+                "updated_at": doc.updated_at,
+                "steps": [],
+                "attachments": [],
+            })
+        return serialized
+    return docs
 
 @router.get("/debug_pending")
 async def debug_pending_approvals(db: AsyncSession = Depends(deps.get_db)):
