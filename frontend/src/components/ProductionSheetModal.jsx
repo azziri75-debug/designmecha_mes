@@ -42,11 +42,15 @@ const PageFrame = React.forwardRef(({ metadata, group, company, pageNum, totalPa
                 fontFamily: '"Malgun Gothic", sans-serif', 
                 border: '1px solid #e5e7eb',
                 width: '210mm',
+                maxWidth: '210mm',
+                minWidth: '210mm',
                 minHeight: '297mm',
                 margin: '0 auto',
                 background: 'white',
                 boxSizing: 'border-box',
-                overflow: 'visible',
+                flexShrink: 0,
+                overflowX: 'hidden',
+                overflowY: 'visible',
                 padding: '15mm'
             }}
         >
@@ -276,7 +280,7 @@ const ProductionSheetModal = ({ isOpen, onClose, plan, onSave }) => {
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-auto bg-[#525659] p-8 flex flex-col items-center gap-8">
+                <div className="flex-1 overflow-auto bg-[#525659] p-8 space-y-8">
                     {(metadata.groups || []).map((group, idx) => (
                         <PageFrame
                             key={idx}

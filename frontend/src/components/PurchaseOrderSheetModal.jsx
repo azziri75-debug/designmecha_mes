@@ -220,10 +220,10 @@ const PurchaseOrderSheetModal = ({ isOpen, onClose, order, onSave }) => {
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-auto bg-gray-100 p-8 flex justify-center no-print">
+                <div className="flex-1 overflow-auto bg-gray-100 p-8 no-print">
                     <div 
                         ref={sheetRef} 
-                        className="bg-white shadow-xl min-w-[794px] min-h-[1123px] flex flex-col a4-paper-root"
+                        className="bg-white shadow-xl w-[210mm] max-w-[210mm] min-w-[210mm] min-h-[297mm] shrink-0 mx-auto overflow-x-hidden flex flex-col a4-paper-root"
                         style={{ padding: '15mm', boxSizing: 'border-box' }}
                     >
                         <PurchaseOrderTemplate

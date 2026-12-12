@@ -65,11 +65,11 @@ export const EditableText = ({
         return (
             <div
                 className={cn(
-                    "min-h-[1.5em] flex items-center w-full",
-                    autoFit ? "whitespace-pre-wrap break-all overflow-wrap-anywhere" : "whitespace-nowrap overflow-hidden text-ellipsis",
+                    "min-h-[1.5em] flex items-center w-full min-w-0",
+                    autoFit ? "whitespace-pre-wrap break-words" : "whitespace-nowrap overflow-hidden text-ellipsis",
                     className
                 )}
-                style={{ fontSize: fittedSize, ...style }}
+                style={{ fontSize: fittedSize, ...(autoFit ? { overflowWrap: 'anywhere' } : {}), ...style }}
             >
                 {value || ""}
             </div>
@@ -80,7 +80,7 @@ export const EditableText = ({
         return (
             <textarea
                 autoFocus
-                className={cn("bg-blue-50 border border-blue-300 outline-none p-1 w-full min-h-[1.5em] resize-none overflow-hidden block", className)}
+                className={cn("bg-blue-50 border border-blue-300 outline-none p-1 w-full min-w-0 min-h-[1.5em] resize-none overflow-hidden block", className)}
                 value={text}
                 onChange={(e) => {
                     setText(e.target.value);
@@ -98,12 +98,13 @@ export const EditableText = ({
         <div
             onClick={(e) => { e.stopPropagation(); setIsEditing(true); }}
             className={cn(
-                "cursor-text transition-colors min-h-[1.5em] flex items-center w-full",
-                autoFit ? "whitespace-pre-wrap break-all overflow-wrap-anywhere" : "whitespace-nowrap overflow-hidden text-ellipsis",
+                "cursor-text transition-colors min-h-[1.5em] flex items-center w-full min-w-0",
+                autoFit ? "whitespace-pre-wrap break-words" : "whitespace-nowrap overflow-hidden text-ellipsis",
                 className
             )}
             style={{
                 fontSize: fittedSize,
+                ...(autoFit ? { overflowWrap: 'anywhere' } : {}),
                 ...(isEditing ? {} : { cursor: 'pointer' }),
                 ...(!value ? { color: '#d1d5db', fontStyle: 'italic' } : {}),
                 ...style
@@ -228,19 +229,29 @@ export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, on
         document.removeEventListener('mouseup', handleMouseUp);
     };
 
+    const totalWidth = (widths || []).reduce((sum, w) => sum + (Number(w) || 0), 0);
+
     return (
         <div className="w-full max-w-full overflow-hidden border-t-2 border-b-2 border-black">
-            <table className={cn("w-full border-collapse idf-resizable-table", className)} style={{ tableLayout: 'auto' }}>
+            <table className={cn("w-full border-collapse idf-resizable-table", className)} style={{ tableLayout: 'fixed' }}>
+            <colgroup>
+                {(columns || []).map((_, idx) => (
+                    <col
+                        key={idx}
+                        style={{
+                            width: totalWidth > 0 && widths?.[idx]
+                                ? `${((Number(widths[idx]) || 0) / totalWidth) * 100}%`
+                                : undefined
+                        }}
+                    />
+                ))}
+            </colgroup>
             <thead>
                 <tr className="font-bold border-b border-black" style={{ backgroundColor: '#f9fafb' }}>
                     {(columns || []).map((col, idx) => (
                         <th
                             key={idx}
-                            className={cn(
-                                "border-r border-black last:border-0 relative p-1 text-xs",
-                                col.key === 'idx' && "w-[40px] md:w-auto"
-                            )}
-                            style={{ width: (widths || [])[idx] }}
+                            className="border-r border-black last:border-0 relative p-1 text-xs break-words"
                         >
                             <div className="flex flex-col items-center justify-center leading-tight">
                                 <span>{col.label}</span>
@@ -258,7 +269,7 @@ export const ResizableTable = ({ columns, data, onUpdateWidths, onUpdateData, on
                 {(data || []).map((row, rIdx) => (
                     <tr key={rIdx} className="min-h-[2rem] h-auto border-b border-gray-100 last:border-0 hover:bg-[#f9fafb] idf-stack-row">
                         {columns.map((col, cIdx) => (
-                            <td key={cIdx} data-label={col.label} className="border-r border-black last:border-0 p-0 text-center h-full relative group">
+                            <td key={cIdx} data-label={col.label} className="border-r border-black last:border-0 p-0 text-center h-full relative group align-middle overflow-hidden">
                                 <EditableText
                                     value={row[col.key]}
                                     onChange={(v) => onUpdateData(rIdx, col.key, v)}

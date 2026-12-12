@@ -233,14 +233,14 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-auto bg-[#525659] p-8 flex justify-center">
-                    <div ref={sheetRef} className="bg-white shadow-2xl px-[20mm] py-[15mm] w-[210mm] min-h-[297mm] flex flex-col text-black font-['Malgun_Gothic']">
+                <div className="flex-1 overflow-auto bg-[#525659] p-8">
+                    <div ref={sheetRef} className="bg-white shadow-2xl px-[20mm] py-[15mm] w-[210mm] max-w-[210mm] min-w-[210mm] min-h-[297mm] shrink-0 mx-auto overflow-x-hidden flex flex-col text-black font-['Malgun_Gothic'] a4-paper-root">
                         {/* Header Section */}
                         <div className="flex flex-col items-center mb-10 w-full">
                             <h1 className="text-3xl font-extrabold tracking-[0.5em] mb-12 text-center border-b-[6px] border-black pb-4 w-full">견 적 서</h1>
                             
-                            <div className="flex justify-between items-start w-full">
-                                <div className="flex-1">
+                            <div className="flex justify-between items-start w-full gap-3">
+                                <div className="flex-1 min-w-0">
                                     <div className="flex items-end gap-4 border-b-2 border-black pb-1 w-fit whitespace-nowrap">
                                         <EditableText 
                                             value={metadata.recipient} 
@@ -260,7 +260,7 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
                                     </div>
                                 </div>
 
-                                <div className="w-[340px] border-2 border-black flex">
+                                <div className="w-[340px] shrink-0 border-2 border-black flex">
                                     <div className="w-8 bg-gray-50 border-r-2 border-black flex items-center justify-center text-[10px] font-bold p-1 leading-tight text-center [writing-mode:vertical-rl] tracking-widest uppercase">
                                         공급자
                                     </div>

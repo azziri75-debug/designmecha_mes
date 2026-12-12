@@ -91,6 +91,24 @@ body.resizing {
     flex-direction: column;
 }
 
+/* A4 Paper Root for Screen View (matches print/capture A4 width without clipping vertically) */
+.a4-paper-root {
+    width: 210mm;
+    max-width: 210mm;
+    min-width: 210mm;
+    min-height: 297mm;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    overflow-x: hidden;
+}
+
+.a4-paper-root.landscape {
+    width: 297mm;
+    max-width: 297mm;
+    min-width: 297mm;
+    min-height: 210mm;
+}
+
 /* [FINAL] Print Rules */
 @media print {
     @page {
