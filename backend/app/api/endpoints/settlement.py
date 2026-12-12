@@ -870,7 +870,7 @@ async def get_chart_summary(
         "complaints":       row2(r_complaints),
         "sales_ranking":    sales_ranking,
         "purchase_ranking": purchase_ranking,
-        "accounting":       await _aggregate_accounting(db, year, month, None),
+        "accounting":       await _aggregate_accounting(db, year, month, None, exchange_rate),
     }
 
 
@@ -879,54 +879,94 @@ async def _aggregate_accounting(
     year: Optional[int],
     month: Optional[int] = None,
     major_group_id: Optional[int] = None,
+    exchange_rate: float = 1350.0,
 ) -> Dict[str, Any]:
-    """회계자료 테이블 집계 (사업부별 매출/매입/손익 + 비용항목별 + 월별)"""
+    """회계자료 테이블 집계 (사업부별 매출/매입/손익 + 비용항목별 + 월별, 연구소 시스템 매출 자동 차감 분리 포함)"""
+    empty_res = {
+        "has_data": False,
+        "total_sales": 0.0,
+        "total_purchase": 0.0,
+        "profit": 0.0,
+        "cost_rate": 0.0,
+        "profit_rate": 0.0,
+        "rnd_deducted_total": 0.0,
+        "purchase_merged": False,
+        "by_division": [],
+        "by_expense": [],
+        "by_month": [],
+    }
+
+    all_pg_rows = (await db.execute(
+        select(ProductGroup.id, ProductGroup.name, ProductGroup.type, ProductGroup.parent_id)
+        .order_by(ProductGroup.id)
+    )).all()
+    bearing_major_id: Optional[int] = None
+    rnd_major_id: Optional[int] = None
+    rnd_name: str = "연구소"
+    for gid, gname, gtype, _ in all_pg_rows:
+        if gtype == "MAJOR":
+            if bearing_major_id is None and "베어링" in (gname or ""):
+                bearing_major_id = gid
+            if rnd_major_id is None and "연구소" in (gname or ""):
+                rnd_major_id = gid
+                rnd_name = gname or "연구소"
+
     stmt = select(AccountingMonthlyRecord)
     if year:
         stmt = stmt.where(AccountingMonthlyRecord.year == year)
     if month:
         stmt = stmt.where(AccountingMonthlyRecord.month == month)
-    if major_group_id:
-        stmt = stmt.where(AccountingMonthlyRecord.major_group_id == major_group_id)
 
-    rows = (await db.execute(stmt.order_by(AccountingMonthlyRecord.month, AccountingMonthlyRecord.id))).scalars().all()
+    rows = (await db.execute(stmt.order_by(AccountingMonthlyRecord.year, AccountingMonthlyRecord.month, AccountingMonthlyRecord.id))).scalars().all()
     if not rows:
-        return {
-            "has_data": False,
-            "total_sales": 0.0,
-            "total_purchase": 0.0,
-            "profit": 0.0,
-            "cost_rate": 0.0,
-            "profit_rate": 0.0,
-            "by_division": [],
-            "by_expense": [],
-            "by_month": [],
-        }
+        return empty_res
 
     div_map: Dict[str, Dict[str, Any]] = {}
-    exp_totals: Dict[str, float] = {k: 0.0 for k, _ in ACCOUNTING_EXPENSE_FIELDS}
     month_map: Dict[int, Dict[str, float]] = {}
+    bearing_ym_sales: Dict[tuple, float] = {}
+    bearing_div_key: Optional[str] = None
 
     for r in rows:
-        dkey = r.division_key
+        raw_name = r.division_name or ""
+        if "연구소" in raw_name and r.division_key != "custom:연구기타":
+            # 연구소는 회계자료 입력에서 제외되므로 레거시 행 무시
+            continue
+
+        if r.division_key == "custom:연구기타" or raw_name in ("연구기타", "사업부외(연구기타)"):
+            dkey = "custom:연구기타"
+            dname = "사업부외(연구기타)"
+            dmg_id = None
+        else:
+            dkey = r.division_key
+            dname = raw_name
+            dmg_id = r.major_group_id
+
         if dkey not in div_map:
             div_map[dkey] = {
                 "key": dkey,
-                "major_group_id": r.major_group_id,
-                "name": r.division_name,
+                "major_group_id": dmg_id,
+                "name": dname,
                 "sales_amount": 0.0,
                 "purchase_total": 0.0,
                 "expenses": {k: 0.0 for k, _ in ACCOUNTING_EXPENSE_FIELDS},
+                "is_rnd_deducted": False,
+                "rnd_deducted_amount": 0.0,
+                "purchase_note": None,
             }
         entry = div_map[dkey]
         s_amt = float(r.sales_amount or 0.0)
         entry["sales_amount"] += s_amt
 
+        is_bearing = (bearing_major_id is not None and dmg_id == bearing_major_id) or ("베어링" in dname)
+        if is_bearing:
+            bearing_div_key = dkey
+            ym = (int(r.year), int(r.month))
+            bearing_ym_sales[ym] = bearing_ym_sales.get(ym, 0.0) + s_amt
+
         row_pur = 0.0
         for k, _ in ACCOUNTING_EXPENSE_FIELDS:
             v = float(getattr(r, k, 0.0) or 0.0)
             entry["expenses"][k] += v
-            exp_totals[k] += v
             row_pur += v
         entry["purchase_total"] += row_pur
 
@@ -937,24 +977,131 @@ async def _aggregate_accounting(
             month_map[m_int]["sales_amount"] += s_amt
             month_map[m_int]["purchase_total"] += row_pur
 
-    total_sales = sum(d["sales_amount"] for d in div_map.values())
-    total_purchase = sum(d["purchase_total"] for d in div_map.values())
-    profit = total_sales - total_purchase
-    cost_rate = round((total_purchase / total_sales) * 100, 1) if total_sales > 0 else 0.0
-    profit_rate = round((profit / total_sales) * 100, 1) if total_sales > 0 else 0.0
+    # 베어링 회계 매출에서 시스템 연구소 매출 차감 분리
+    rnd_alloc_total = 0.0
+    if bearing_div_key and rnd_major_id is not None and any(v > 0 for v in bearing_ym_sales.values()):
+        rnd_grp_ids = [
+            gid for gid, _, _, parent_id in all_pg_rows
+            if gid == rnd_major_id or parent_id == rnd_major_id
+        ]
+        rnd_sys_ym: Dict[tuple, float] = {}
+        if rnd_grp_ids:
+            dhi_amt = DeliveryHistoryItem.quantity * SalesOrderItem.unit_price
+            krw_val = case(
+                (SalesOrderItem.currency == "USD", dhi_amt * exchange_rate),
+                else_=dhi_amt,
+            )
+            q_rnd_full = (
+                select(
+                    extract("year", EFFECTIVE_SALES_DATE).label("yy"),
+                    extract("month", EFFECTIVE_SALES_DATE).label("mm"),
+                    func.coalesce(func.sum(krw_val), 0.0).label("v"),
+                )
+                .select_from(DeliveryHistory)
+                .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+                .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+                .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+                .join(Product, SalesOrderItem.product_id == Product.id)
+                .where(
+                    SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
+                    Product.group_id.in_(rnd_grp_ids),
+                    EFFECTIVE_SALES_DATE.is_not(None),
+                )
+                .group_by(extract("year", EFFECTIVE_SALES_DATE), extract("month", EFFECTIVE_SALES_DATE))
+            )
+            q_rnd_part = (
+                select(
+                    extract("year", EFFECTIVE_SALES_DATE).label("yy"),
+                    extract("month", EFFECTIVE_SALES_DATE).label("mm"),
+                    krw_val.label("v"),
+                    DeliveryHistory.statement_json.label("stmt_json"),
+                )
+                .select_from(DeliveryHistory)
+                .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+                .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+                .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+                .join(Product, SalesOrderItem.product_id == Product.id)
+                .where(
+                    SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
+                    DeliveryHistory.statement_json.isnot(None),
+                    Product.group_id.in_(rnd_grp_ids),
+                    EFFECTIVE_SALES_DATE.is_not(None),
+                )
+            )
+            if year:
+                q_rnd_full = q_rnd_full.where(extract("year", EFFECTIVE_SALES_DATE) == year)
+                q_rnd_part = q_rnd_part.where(extract("year", EFFECTIVE_SALES_DATE) == year)
+            if month:
+                q_rnd_full = q_rnd_full.where(extract("month", EFFECTIVE_SALES_DATE) == month)
+                q_rnd_part = q_rnd_part.where(extract("month", EFFECTIVE_SALES_DATE) == month)
+
+            for yy, mm, v in (await db.execute(q_rnd_full)).all():
+                if yy and mm:
+                    key_ym = (int(yy), int(mm))
+                    rnd_sys_ym[key_ym] = rnd_sys_ym.get(key_ym, 0.0) + float(v or 0.0)
+            for yy, mm, v, stmt_j in (await db.execute(q_rnd_part)).all():
+                if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
+                    continue
+                if yy and mm:
+                    key_ym = (int(yy), int(mm))
+                    rnd_sys_ym[key_ym] = rnd_sys_ym.get(key_ym, 0.0) + float(v or 0.0)
+
+        for key_ym, b_amt in bearing_ym_sales.items():
+            r_sys = rnd_sys_ym.get(key_ym, 0.0)
+            if b_amt > 0 and r_sys > 0:
+                alloc = min(r_sys, b_amt)
+                div_map[bearing_div_key]["sales_amount"] -= alloc
+                rnd_alloc_total += alloc
+
+        if rnd_alloc_total > 0:
+            div_map[bearing_div_key]["rnd_deducted_amount"] = round(rnd_alloc_total, 2)
+            div_map[bearing_div_key]["purchase_note"] = "연구소 매입 포함"
+            rnd_key = f"group:{rnd_major_id}"
+            div_map[rnd_key] = {
+                "key": rnd_key,
+                "major_group_id": rnd_major_id,
+                "name": rnd_name,
+                "sales_amount": rnd_alloc_total,
+                "purchase_total": 0.0,
+                "expenses": {k: 0.0 for k, _ in ACCOUNTING_EXPENSE_FIELDS},
+                "is_rnd_deducted": True,
+                "rnd_deducted_amount": 0.0,
+                "purchase_note": "베어링에 통합",
+            }
+
+    target_divs = (
+        [d for d in div_map.values() if d.get("major_group_id") == major_group_id]
+        if major_group_id is not None
+        else list(div_map.values())
+    )
+    if not target_divs:
+        return empty_res
+
+    exp_totals: Dict[str, float] = {k: 0.0 for k, _ in ACCOUNTING_EXPENSE_FIELDS}
+    for d in target_divs:
+        for k, _ in ACCOUNTING_EXPENSE_FIELDS:
+            exp_totals[k] += d["expenses"].get(k, 0.0)
+
+    total_sales = sum(d["sales_amount"] for d in target_divs)
+    total_purchase = sum(d["purchase_total"] for d in target_divs)
+    purchase_merged = len(target_divs) == 1 and bool(target_divs[0].get("is_rnd_deducted"))
+    profit = 0.0 if purchase_merged else (total_sales - total_purchase)
+    cost_rate = round((total_purchase / total_sales) * 100, 1) if (total_sales > 0 and not purchase_merged) else 0.0
+    profit_rate = round((profit / total_sales) * 100, 1) if (total_sales > 0 and not purchase_merged) else 0.0
 
     by_division = []
-    for d in div_map.values():
+    for d in target_divs:
         d_sales = d["sales_amount"]
         d_pur = d["purchase_total"]
-        d_profit = d_sales - d_pur
+        is_rnd = bool(d.get("is_rnd_deducted"))
+        d_profit = 0.0 if is_rnd else (d_sales - d_pur)
         by_division.append({
             **d,
             "sales_amount": round(d_sales, 2),
             "purchase_total": round(d_pur, 2),
             "profit": round(d_profit, 2),
-            "cost_rate": round((d_pur / d_sales) * 100, 1) if d_sales > 0 else 0.0,
-            "profit_rate": round((d_profit / d_sales) * 100, 1) if d_sales > 0 else 0.0,
+            "cost_rate": round((d_pur / d_sales) * 100, 1) if (d_sales > 0 and not is_rnd) else 0.0,
+            "profit_rate": round((d_profit / d_sales) * 100, 1) if (d_sales > 0 and not is_rnd) else 0.0,
         })
 
     by_expense = [
@@ -985,6 +1132,8 @@ async def _aggregate_accounting(
         "profit": round(profit, 2),
         "cost_rate": cost_rate,
         "profit_rate": profit_rate,
+        "rnd_deducted_total": round(rnd_alloc_total, 2),
+        "purchase_merged": purchase_merged,
         "by_division": by_division,
         "by_expense": by_expense,
         "by_month": by_month,
@@ -996,10 +1145,11 @@ async def get_settlement_accounting_summary(
     year: int = Query(...),
     month: Optional[int] = Query(None),
     major_group_id: Optional[int] = Query(None),
+    exchange_rate: float = Query(default=1350.0),
     db: AsyncSession = Depends(get_db),
 ):
     """결산관리 매출내역 탭용 회계자료 별도 집계 조회"""
-    return await _aggregate_accounting(db, year, month, major_group_id)
+    return await _aggregate_accounting(db, year, month, major_group_id, exchange_rate)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

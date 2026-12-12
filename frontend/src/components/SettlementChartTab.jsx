@@ -245,7 +245,7 @@ const SettlementChartTab = ({ year, month, exchangeRate }) => {
                     gap: 18,
                 }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
                             <span style={{
                                 padding: '3px 10px',
                                 borderRadius: 6,
@@ -260,6 +260,18 @@ const SettlementChartTab = ({ year, month, exchangeRate }) => {
                             <span style={{ color: '#ffffff', fontWeight: 700, fontSize: 15 }}>
                                 {year || '전체'}년 {month ? `${month}월` : '전체'} 사업부별 회계 손익 · 비용 분석
                             </span>
+                            {acc.rnd_deducted_total > 0 && (
+                                <span style={{
+                                    padding: '2px 8px',
+                                    borderRadius: 6,
+                                    fontSize: 11,
+                                    background: 'rgba(59, 130, 246, 0.15)',
+                                    color: '#93c5fd',
+                                    border: '1px solid rgba(59, 130, 246, 0.35)',
+                                }}>
+                                    베어링 회계 매출에서 연구소 시스템 매출 {fmt(acc.rnd_deducted_total)}원 자동 차감 분리
+                                </span>
+                            )}
                         </div>
                         <span style={{ color: '#9ca3af', fontSize: 12 }}>
                             기초정보 &gt; 회계자료 입력값 기준 (하단 시스템 집계와 분리 표시)
@@ -320,13 +332,36 @@ const SettlementChartTab = ({ year, month, exchangeRate }) => {
                                 <tbody>
                                     {acc.by_division.map(d => (
                                         <tr key={d.key} style={{ borderBottom: '1px solid #1e293b' }}>
-                                            <td style={{ padding: '8px 12px', fontWeight: 600 }}>{d.name}</td>
-                                            <td style={{ padding: '8px 12px', textAlign: 'right', color: '#fcd34d' }}>{fmt(d.sales_amount)}원</td>
-                                            <td style={{ padding: '8px 12px', textAlign: 'right' }}>{fmt(d.purchase_total)}원</td>
-                                            <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700, color: d.profit >= 0 ? '#34d399' : '#f87171' }}>
-                                                {fmt(d.profit)}원
+                                            <td style={{ padding: '8px 12px', fontWeight: 600 }}>
+                                                {d.name}
+                                                {d.purchase_note && (
+                                                    <span style={{
+                                                        marginLeft: 6,
+                                                        fontSize: 10,
+                                                        padding: '1px 6px',
+                                                        borderRadius: 4,
+                                                        background: '#1e293b',
+                                                        color: '#94a3b8',
+                                                        border: '1px solid #334155',
+                                                    }}>
+                                                        {d.purchase_note}
+                                                    </span>
+                                                )}
                                             </td>
-                                            <td style={{ padding: '8px 12px', textAlign: 'right', color: '#94a3b8' }}>{d.cost_rate}%</td>
+                                            <td style={{ padding: '8px 12px', textAlign: 'right', color: '#fcd34d' }}>{fmt(d.sales_amount)}원</td>
+                                            {d.is_rnd_deducted ? (
+                                                <td colSpan={3} style={{ padding: '8px 12px', textAlign: 'center', color: '#64748b' }}>
+                                                    매입·손익은 베어링 사업부에 통합 집계
+                                                </td>
+                                            ) : (
+                                                <>
+                                                    <td style={{ padding: '8px 12px', textAlign: 'right' }}>{fmt(d.purchase_total)}원</td>
+                                                    <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 700, color: d.profit >= 0 ? '#34d399' : '#f87171' }}>
+                                                        {fmt(d.profit)}원
+                                                    </td>
+                                                    <td style={{ padding: '8px 12px', textAlign: 'right', color: '#94a3b8' }}>{d.cost_rate}%</td>
+                                                </>
+                                            )}
                                         </tr>
                                     ))}
                                 </tbody>

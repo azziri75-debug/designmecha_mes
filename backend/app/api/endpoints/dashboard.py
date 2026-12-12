@@ -112,10 +112,16 @@ async def get_dashboard_summary(
     )).all()
     major_groups: List[Dict[str, Any]] = []
     group_to_major: Dict[int, Optional[int]] = {}
+    bearing_major_id: Optional[int] = None
+    rnd_major_id: Optional[int] = None
     for gid, gname, gtype, parent_id in pg_rows:
         if gtype == "MAJOR":
             major_groups.append({"id": gid, "name": gname})
             group_to_major[gid] = gid
+            if bearing_major_id is None and "베어링" in (gname or ""):
+                bearing_major_id = gid
+            if rnd_major_id is None and "연구소" in (gname or ""):
+                rnd_major_id = gid
         elif parent_id:
             group_to_major[gid] = parent_id
         else:
@@ -209,6 +215,7 @@ async def get_dashboard_summary(
         monthly_sales[m_int][major_id] = monthly_sales[m_int].get(major_id, 0.0) + float(amt or 0.0)
 
     # 3-2. 회계자료 매출 조회 (해당 월에 회계 매출 합계 > 0 이면 시스템 매출 대신 표시)
+    # 베어링 회계매출에 연구소가 통합되어 있으므로 시스템에 연구소 매출이 있으면 베어링에서 차감해 분리 표시
     acc_rows = (await db.execute(
         select(AccountingMonthlyRecord).where(AccountingMonthlyRecord.year == target_year)
     )).scalars().all()
@@ -220,14 +227,23 @@ async def get_dashboard_summary(
         if not (1 <= m_int <= 12):
             continue
         amt = float(ar.sales_amount or 0.0)
-        if ar.major_group_id and ar.major_group_id in seen_major_ids:
-            div_id: Any = ar.major_group_id
-        elif ar.division_name in name_to_major:
-            div_id = name_to_major[ar.division_name]
-        else:
-            div_id = f"custom:{ar.division_name}"
+        ar_name = ar.division_name or ""
+        if ar.division_key == "custom:연구기타" or ar_name in ("연구기타", "사업부외(연구기타)"):
+            div_id: Any = "custom:연구기타"
             if amt > 0 and div_id not in seen_major_ids:
-                major_groups.append({"id": div_id, "name": ar.division_name})
+                major_groups.append({"id": div_id, "name": "사업부외(연구기타)"})
+                seen_major_ids.add(div_id)
+        elif "연구소" in ar_name:
+            # 연구소는 회계자료 입력 대상에서 제외되므로 레거시 행 무시
+            continue
+        elif ar.major_group_id and ar.major_group_id in seen_major_ids:
+            div_id = ar.major_group_id
+        elif ar_name in name_to_major:
+            div_id = name_to_major[ar_name]
+        else:
+            div_id = f"custom:{ar_name}"
+            if amt > 0 and div_id not in seen_major_ids:
+                major_groups.append({"id": div_id, "name": ar_name})
                 seen_major_ids.add(div_id)
         if amt != 0.0:
             acc_sales_by_month[m_int][div_id] = acc_sales_by_month[m_int].get(div_id, 0.0) + amt
@@ -237,7 +253,15 @@ async def get_dashboard_summary(
     used_sys_months = set()
     for m_int in range(1, 13):
         if sum(acc_sales_by_month[m_int].values()) > 0:
-            effective_monthly_sales[m_int] = acc_sales_by_month[m_int]
+            month_acc = dict(acc_sales_by_month[m_int])
+            if bearing_major_id is not None and rnd_major_id is not None:
+                rnd_sys = float(monthly_sales[m_int].get(rnd_major_id, 0.0))
+                acc_bearing = float(month_acc.get(bearing_major_id, 0.0))
+                if rnd_sys > 0 and acc_bearing > 0:
+                    rnd_alloc = min(rnd_sys, acc_bearing)
+                    month_acc[bearing_major_id] = acc_bearing - rnd_alloc
+                    month_acc[rnd_major_id] = month_acc.get(rnd_major_id, 0.0) + rnd_alloc
+            effective_monthly_sales[m_int] = month_acc
             used_acc_months.add(m_int)
         else:
             effective_monthly_sales[m_int] = monthly_sales[m_int]
