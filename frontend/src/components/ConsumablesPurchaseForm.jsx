@@ -32,6 +32,7 @@ const ProductNameAutocomplete = ({ value, onChange, isReadOnly, consumableProduc
             <Box sx={{ display: 'flex', alignItems: 'center' }}>
                 <InputBase
                     multiline
+                    minRows={1}
                     value={inputVal}
                     onChange={e => {
                         setInputVal(e.target.value);
@@ -41,7 +42,7 @@ const ProductNameAutocomplete = ({ value, onChange, isReadOnly, consumableProduc
                     onFocus={() => { if (inputVal.length > 0) setOpen(true); }}
                     onBlur={() => setTimeout(() => setOpen(false), 200)}
                     placeholder="검색..."
-                    sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4' } }}
+                    sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4', overflow: 'hidden' } }}
                 />
                 {inputVal && (
                     <IconButton size="small" onMouseDown={() => { setInputVal(''); setOpen(false); onChange(null); }} sx={{ p: 0.2, flexShrink: 0 }}>
@@ -178,8 +179,8 @@ const ConsumablesPurchaseForm = ({ data = {}, onChange, isReadOnly, currentUser,
             </Table>
 
             {/* 데스크탑 테이블 */}
-            <Box sx={{ display: { xs: 'none', md: 'block' }, width: '100%', overflowX: 'auto' }}>
-                <Table size="small" sx={{ width: '100%', mb: 1, tableLayout: 'fixed', borderCollapse: 'collapse', '& td, & th': { border: '1px solid #000', p: 0.8, fontSize: '11px', textAlign: 'center' } }}>
+            <Box sx={{ display: { xs: 'none', md: 'block' }, width: '100%', overflow: 'visible' }}>
+                <Table size="small" data-no-auto-fit="true" sx={{ width: '100%', mb: 1, tableLayout: 'fixed', borderCollapse: 'collapse', '& td, & th': { border: '1px solid #000', p: 0.8, fontSize: '11px', textAlign: 'center' } }}>
                     <thead>
                         <TableRow sx={{ bgcolor: '#f5f5f5' }}>
                             <th style={{ width: '30px' }}>순</th>
@@ -200,12 +201,12 @@ const ConsumablesPurchaseForm = ({ data = {}, onChange, isReadOnly, currentUser,
                                 <td style={{ position: 'relative' }}>
                                     <ProductNameAutocomplete value={item.product_name} onChange={(p) => handleProductSelect(idx, p)} isReadOnly={isReadOnly} consumableProducts={consumableProducts} />
                                 </td>
-                                <td><InputBase multiline value={item.manufacturer || ''} onChange={(e) => handleItemChange(idx, 'manufacturer', e.target.value)} readOnly={isReadOnly} sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4' } }} /></td>
-                                <td><InputBase multiline value={item.spec || ''} onChange={(e) => handleItemChange(idx, 'spec', e.target.value)} readOnly={isReadOnly} sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4' } }} /></td>
+                                <td><InputBase multiline minRows={1} value={item.manufacturer || ''} onChange={(e) => handleItemChange(idx, 'manufacturer', e.target.value)} readOnly={isReadOnly} sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4', overflow: 'hidden' } }} /></td>
+                                <td><InputBase multiline minRows={1} value={item.spec || ''} onChange={(e) => handleItemChange(idx, 'spec', e.target.value)} readOnly={isReadOnly} sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4', overflow: 'hidden' } }} /></td>
                                 <td><InputBase value={item.unit || 'EA'} onChange={(e) => handleItemChange(idx, 'unit', e.target.value)} readOnly={isReadOnly} sx={{ width: '100%', p: 0, '& input': { textAlign: 'center', fontSize: '13px' } }} /></td>
                                 <td><InputBase type="number" value={item.quantity} onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)} readOnly={isReadOnly} sx={{ width: '100%', p: 0, '& input': { textAlign: 'center', fontSize: '13px' } }} /></td>
-                                <td><InputBase multiline value={item.partner_name || ''} onChange={(e) => handleItemChange(idx, 'partner_name', e.target.value)} readOnly={isReadOnly} placeholder="공급사 이름" sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4' } }} /></td>
-                                <td><InputBase multiline value={item.remarks || ''} onChange={(e) => handleItemChange(idx, 'remarks', e.target.value)} readOnly={isReadOnly} sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4' } }} /></td>
+                                <td><InputBase multiline minRows={1} value={item.partner_name || ''} onChange={(e) => handleItemChange(idx, 'partner_name', e.target.value)} readOnly={isReadOnly} placeholder="공급사 이름" sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4', overflow: 'hidden' } }} /></td>
+                                <td><InputBase multiline minRows={1} value={item.remarks || ''} onChange={(e) => handleItemChange(idx, 'remarks', e.target.value)} readOnly={isReadOnly} sx={{ width: '100%', p: 0, '& textarea': { textAlign: 'center', fontSize: '13px', lineHeight: '1.4', overflow: 'hidden' } }} /></td>
                                 {!isReadOnly && (<td className="idf-no-print"><IconButton size="small" color="error" onClick={() => removeItem(idx)}><Trash2 size={14} /></IconButton></td>)}
                             </TableRow>
                         ))}
