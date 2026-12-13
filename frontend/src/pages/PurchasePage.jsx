@@ -1245,16 +1245,18 @@ const PurchaseOrderRow = ({ order, type, expanded, onToggle, onEdit, onDelete, o
                                 rawCode.startsWith('[') ? rawCode : (rawCode.includes('SP') ? `[재고] ${rawCode}` : `[수주] ${rawCode}`)
                             ) : null;
                             return displayCode ? (
-                                <Typography variant="body2" sx={{ color: displayCode.includes('재고') ? '#66bb6a' : '#42a5f5', fontWeight: 'bold' }}>
+                                <div className={cn("text-sm font-bold", displayCode.includes('재고') ? "text-emerald-400" : "text-blue-400")}>
                                     {displayCode}
-                                </Typography>
+                                </div>
                             ) : (
-                                <Typography variant="body2" sx={{ color: '#757575' }}>
+                                <div className="text-sm text-gray-400">
                                     {type === 'CONSUMABLE' ? '소모품' : '재고용'}
-                                </Typography>
+                                </div>
                             );
                         })()}
-                        <Typography variant="caption" color="textSecondary">{order.order?.partner?.name || order.related_customer_names || '-'}</Typography>
+                        <div className="text-xs text-gray-300 mt-0.5 truncate" title={order.order?.partner?.name || order.related_customer_names || ''}>
+                            {order.order?.partner?.name || order.related_customer_names || '-'}
+                        </div>
                     </Box>
 
                 </td>

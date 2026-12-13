@@ -896,23 +896,25 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                 <td className="px-4 py-4">{order.order_no}</td>
                 <td className="px-4 py-4">
                     <Box>
-                        <Typography variant="body2" sx={{ color: 'primary.main', fontWeight: 'bold' }}>
+                        <div className="text-sm font-bold text-blue-400">
                             {order.order ? (
-                                <span style={{ color: '#1976d2' }}>[수주] {order.order.order_no}</span>
+                                <span className="text-blue-400">[수주] {order.order.order_no}</span>
                             ) : order.related_sales_order_info ? (
                                 <>
                                     {order.related_sales_order_info.includes('PO') || order.related_sales_order_info.includes('OS') ? (
-                                        <span style={{ color: '#2e7d32' }}>[재고] </span>
+                                        <span className="text-emerald-400">[재고] </span>
                                     ) : (
-                                        <span style={{ color: '#1976d2' }}>[수주] </span>
+                                        <span className="text-blue-400">[수주] </span>
                                     )}
-                                    {order.related_sales_order_info}
+                                    <span className="text-blue-400">{order.related_sales_order_info}</span>
                                 </>
                             ) : (
-                                <span style={{ color: '#757575' }}>재고용</span>
+                                <span className="text-gray-400 font-normal">재고용</span>
                             )}
-                        </Typography>
-                        <Typography variant="caption" color="textSecondary">{order.order?.partner?.name || order.related_customer_names || '-'}</Typography>
+                        </div>
+                        <div className="text-xs text-gray-300 mt-0.5 truncate" title={order.order?.partner?.name || order.related_customer_names || ''}>
+                            {order.order?.partner?.name || order.related_customer_names || '-'}
+                        </div>
                     </Box>
                 </td>
                 <td className="px-4 py-4">{order.order_date}</td>
