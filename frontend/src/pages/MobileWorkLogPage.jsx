@@ -61,6 +61,7 @@ import {
     Close as CloseIcon,
     CheckCircle as CheckCircleIcon,
     DeleteOutline as DeleteOutlineIcon,
+    Edit as EditIcon,
     BuildCircle as WorkOrderIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../contexts/AuthContext';
@@ -194,6 +195,10 @@ const MobileWorkLogPage = () => {
     const [internalWorkWorker, setInternalWorkWorker] = useState(''); // ADMIN용 작업자 선택
     const [internalWorkSaving, setInternalWorkSaving] = useState(false);
 
+    // 실적 항목 수정 모달 state
+    const [editingPerfItem, setEditingPerfItem] = useState(null);
+    const [savingPerfEdit, setSavingPerfEdit] = useState(false);
+
     // 작업지시 탭 state
     const [myWorkOrders, setMyWorkOrders] = useState([]);
     const [workOrderLoading, setWorkOrderLoading] = useState(false);
@@ -204,6 +209,9 @@ const MobileWorkLogPage = () => {
     useOverlayBack(internalWorkModalOpen, () => {
         if (!internalWorkSaving) setInternalWorkModalOpen(false);
     }, 'worklog-internal-modal');
+    useOverlayBack(Boolean(editingPerfItem), () => {
+        if (!savingPerfEdit) setEditingPerfItem(null);
+    }, 'worklog-edit-perf-modal');
     useOverlayBack(conflictOpen, () => setConflictOpen(false), 'worklog-conflict-modal');
 
     useEffect(() => {
@@ -739,10 +747,30 @@ const MobileWorkLogPage = () => {
         }
     });
 
+    const isVirtualAdmin = useMemo(() => (
+        user?.user_type === 'ADMIN' && (
+            Number(user?.id) === 9999
+            || (staffList.length > 0 && !staffList.some(s => Number(s.id) === Number(user?.id)))
+        )
+    ), [user, staffList]);
+
+    const openInternalWorkModal = () => {
+        setInternalWorkDate(new Date().toISOString().split('T')[0]);
+        setInternalWorkContent('');
+        setInternalWorkQty(1);
+        setInternalWorkWorker('');
+        if (user?.user_type === 'ADMIN') fetchStaffList();
+        setInternalWorkModalOpen(true);
+    };
+
     // 내부작업 실적 저장
     const handleSaveInternalWork = async () => {
         if (!internalWorkContent.trim()) {
             alert('작업내용을 입력해주세요.');
+            return;
+        }
+        if (isVirtualAdmin && !internalWorkWorker) {
+            alert('관리자 계정은 실제 작업자를 선택한 후 등록해주세요.');
             return;
         }
         setInternalWorkSaving(true);
@@ -766,7 +794,36 @@ const MobileWorkLogPage = () => {
         }
     };
 
-    // 내부작업 실적 삭제
+    // 실적 단건 수정 저장
+    const handleSavePerfEdit = async () => {
+        if (!editingPerfItem) return;
+        if (editingPerfItem.isInternal && !String(editingPerfItem.note || '').trim()) {
+            alert('작업내용을 입력해주세요.');
+            return;
+        }
+        setSavingPerfEdit(true);
+        try {
+            const payload = {
+                good_quantity: Math.max(0, parseInt(editingPerfItem.good_quantity) || 0),
+                note: editingPerfItem.note ?? '',
+            };
+            if (!editingPerfItem.isInternal) {
+                payload.bad_quantity = Math.max(0, parseInt(editingPerfItem.bad_quantity) || 0);
+            }
+            await api.patch(`/production/work-log-items/${editingPerfItem.id}`, payload);
+            setEditingPerfItem(null);
+            invalidateCache('perf:');
+            invalidateCache('plans:');
+            invalidateCache('planDetail:');
+            fetchPerformance({ force: true });
+        } catch (err) {
+            alert('수정 실패: ' + (err.response?.data?.detail || err.message));
+        } finally {
+            setSavingPerfEdit(false);
+        }
+    };
+
+    // 실적 단건 삭제
     const handleDeleteWorkLogItem = async (itemId) => {
         if (!window.confirm('이 실적을 삭제하시겠습니까?')) return;
         try {
@@ -1501,7 +1558,7 @@ const MobileWorkLogPage = () => {
                             /* Step 2: Select Process from Plan */
                             <Box sx={{ pb: 8 }}>
                                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, px: 1 }}>
-                                    <Typography variant="subtitle2" sx={{ color: 'textSecondary' }}>
+                                    <Typography variant="subtitle2" sx={{ color: '#475569', fontWeight: 600 }}>
                                         {selectedPlan.order?.order_no || selectedPlan.stock_production?.production_no} 상세 공정
                                     </Typography>
                                     <Button 
@@ -1651,11 +1708,11 @@ const MobileWorkLogPage = () => {
                                                 setShowForm(false);
                                             }
                                         }}
-                                        sx={{ mr: 1, ml: -1.5 }}
+                                        sx={{ mr: 1, ml: -1.5, color: '#111827' }}
                                     >
                                         <ArrowBackIcon />
                                     </IconButton>
-                                    <Typography variant="subtitle1" fontWeight="bold">실적 등록 ({selectedItems.length}개 공정)</Typography>
+                                    <Typography variant="subtitle1" fontWeight="bold" sx={{ color: '#111827' }}>실적 등록 ({selectedItems.length}개 공정)</Typography>
                                 </Box>
 
                                 <Stack spacing={3}>
@@ -1860,8 +1917,16 @@ const MobileWorkLogPage = () => {
                     {/* Tab 1: 작업지시 */}
                     {tab === 1 && (
                     <Box sx={{ p: 2 }}>
-                        {/* 헤더: 새로고침 버튼 */}
-                        <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1 }}>
+                        {/* 헤더: 내부작업 추가 & 새로고침 버튼 */}
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                            <Button
+                                size="small"
+                                variant="contained"
+                                onClick={openInternalWorkModal}
+                                sx={{ bgcolor: '#4caf50', '&:hover': { bgcolor: '#388e3c' }, borderRadius: 2, fontSize: '0.75rem', px: 1.5 }}
+                            >
+                                + 내부작업
+                            </Button>
                             <Button
                                 size="small"
                                 variant="outlined"
@@ -1877,12 +1942,20 @@ const MobileWorkLogPage = () => {
                         {workOrderLoading ? (
                             <Box sx={{ textAlign: 'center', mt: 4 }}><CircularProgress size={28} /></Box>
                         ) : myWorkOrders.length === 0 ? (
-                            <Box sx={{ textAlign: 'center', mt: 6, color: '#94a3b8' }}>
+                            <Box sx={{ textAlign: 'center', mt: 6, color: '#64748b' }}>
                                 <WorkOrderIcon sx={{ fontSize: 52, opacity: 0.25, mb: 1 }} />
-                                <Typography variant="body2">배정된 작업지시가 없습니다.</Typography>
-                                <Typography variant="caption" color="textSecondary">
+                                <Typography variant="body2" fontWeight={600}>배정된 작업지시가 없습니다.</Typography>
+                                <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mb: 2 }}>
                                     완료되지 않은 사내 공정이 배정되면 여기에 표시됩니다.
                                 </Typography>
+                                <Button
+                                    size="small"
+                                    variant="contained"
+                                    onClick={openInternalWorkModal}
+                                    sx={{ bgcolor: '#4caf50', '&:hover': { bgcolor: '#388e3c' }, borderRadius: 2, fontSize: '0.8rem', px: 2.5 }}
+                                >
+                                    + 내부작업 등록하기
+                                </Button>
                             </Box>
                         ) : (
                             <Stack spacing={1.5}>
@@ -2080,13 +2153,7 @@ const MobileWorkLogPage = () => {
                                         <Button
                                             size="small"
                                             variant="contained"
-                                            onClick={() => {
-                                                setInternalWorkDate(new Date().toISOString().split('T')[0]);
-                                                setInternalWorkContent('');
-                                                setInternalWorkQty(1);
-                                                setInternalWorkWorker('');
-                                                setInternalWorkModalOpen(true);
-                                            }}
+                                            onClick={openInternalWorkModal}
                                             sx={{ bgcolor: '#4caf50', '&:hover': { bgcolor: '#388e3c' }, borderRadius: 2, fontSize: '0.75rem', px: 1.5 }}
                                         >
                                             + 내부작업
@@ -2101,13 +2168,7 @@ const MobileWorkLogPage = () => {
                                         <Button
                                             size="small"
                                             variant="contained"
-                                            onClick={() => {
-                                                setInternalWorkDate(new Date().toISOString().split('T')[0]);
-                                                setInternalWorkContent('');
-                                                setInternalWorkQty(1);
-                                                setInternalWorkWorker('');
-                                                setInternalWorkModalOpen(true);
-                                            }}
+                                            onClick={openInternalWorkModal}
                                             sx={{ bgcolor: '#4caf50', '&:hover': { bgcolor: '#388e3c' }, borderRadius: 2, fontSize: '0.75rem', px: 1.5 }}
                                         >
                                             + 내부작업
@@ -2183,20 +2244,56 @@ const MobileWorkLogPage = () => {
                                                                     .filter(item => item.worker_id === agg.id)
                                                                     .map((item, idx) => {
                                                                         const isInternal = !item.plan_item_id && !item.plan_item;
+                                                                        const canModify = user.user_type === 'ADMIN' || Number(item.worker_id) === Number(user?.id);
                                                                         return (
-                                                                            <Box key={idx} sx={{ pl: 1, borderLeft: isInternal ? '2px solid #4caf50' : '2px solid #cbd5e1', bgcolor: isInternal ? '#f1f8e9' : 'transparent', borderRadius: '0 2px 2px 0', py: 0.2 }}>
-                                                                                <Typography variant="caption" display="block" sx={{ fontSize: '0.75rem', color: isInternal ? '#2e7d32' : 'inherit', fontWeight: isInternal ? 'bold' : 'normal' }}>
-                                                                                    {isInternal ? '🔧 내부작업' : item.plan_item?.process_name}
-                                                                                </Typography>
-                                                                                <Typography variant="caption" color="textSecondary" sx={{ fontSize: '0.7rem' }}>
-                                                                                    {isInternal ? (item.note || '-') : (
-                                                                                        <>
-                                                                                            {item.plan_item?.product?.name}
-                                                                                            {item.plan_item?.product?.specification && ` (${item.plan_item.product.specification})`}
-                                                                                        </>
+                                                                            <Box key={item.id || idx} sx={{ pl: 1, borderLeft: isInternal ? '2px solid #4caf50' : '2px solid #cbd5e1', bgcolor: isInternal ? '#f1f8e9' : 'transparent', borderRadius: '0 2px 2px 0', py: 0.2 }}>
+                                                                                <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                                                                                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                                                                                        <Typography variant="caption" display="block" sx={{ fontSize: '0.75rem', color: isInternal ? '#2e7d32' : 'inherit', fontWeight: isInternal ? 'bold' : 'normal' }}>
+                                                                                            {isInternal ? '🔧 내부작업' : item.plan_item?.process_name}
+                                                                                        </Typography>
+                                                                                        <Typography variant="caption" color="textSecondary" sx={{ fontSize: '0.7rem' }}>
+                                                                                            {isInternal ? (item.note || '-') : (
+                                                                                                <>
+                                                                                                    {item.plan_item?.product?.name}
+                                                                                                    {item.plan_item?.product?.specification && ` (${item.plan_item.product.specification})`}
+                                                                                                </>
+                                                                                            )}
+                                                                                            {' '}• {item.good_quantity}개
+                                                                                        </Typography>
+                                                                                    </Box>
+                                                                                    {canModify && item.id && (
+                                                                                        <Stack direction="row" spacing={0.25} sx={{ ml: 0.5, flexShrink: 0 }}>
+                                                                                            <IconButton
+                                                                                                size="small"
+                                                                                                aria-label="수정"
+                                                                                                onClick={(e) => {
+                                                                                                    e.stopPropagation();
+                                                                                                    setEditingPerfItem({
+                                                                                                        id: item.id,
+                                                                                                        isInternal,
+                                                                                                        good_quantity: item.good_quantity ?? 0,
+                                                                                                        bad_quantity: item.bad_quantity ?? 0,
+                                                                                                        note: item.note || '',
+                                                                                                        title: isInternal ? '내부작업' : (item.plan_item?.process_name || '생산실적'),
+                                                                                                    });
+                                                                                                }}
+                                                                                                sx={{ p: 0.3, color: '#2563eb' }}
+                                                                                            >
+                                                                                                <EditIcon sx={{ fontSize: 16 }} />
+                                                                                            </IconButton>
+                                                                                            <IconButton
+                                                                                                size="small"
+                                                                                                aria-label="삭제"
+                                                                                                color="error"
+                                                                                                onClick={(e) => { e.stopPropagation(); handleDeleteWorkLogItem(item.id); }}
+                                                                                                sx={{ p: 0.3 }}
+                                                                                            >
+                                                                                                <DeleteOutlineIcon sx={{ fontSize: 16 }} />
+                                                                                            </IconButton>
+                                                                                        </Stack>
                                                                                     )}
-                                                                                    {' '}• {item.good_quantity}개
-                                                                                </Typography>
+                                                                                </Stack>
                                                                             </Box>
                                                                         );
                                                                     })}
@@ -2251,6 +2348,7 @@ const MobileWorkLogPage = () => {
                                                         <Box sx={{ width: '100%', mt: 2, pt: 2, borderTop: '1px solid #eee' }}>
                                                         {group.items.map(item => {
                                                                 const isInternal = !item.plan_item_id && !item.plan_item;
+                                                                const canModify = user.user_type === 'ADMIN' || Number(item.worker_id) === Number(user?.id);
                                                                 return (
                                                                     <Box key={item.id} sx={{
                                                                         mb: 1.5, p: 1,
@@ -2266,7 +2364,7 @@ const MobileWorkLogPage = () => {
                                                                                             🔧 내부작업
                                                                                         </Typography>
                                                                                         <Typography variant="caption" display="block" color="textSecondary">
-                                                                                            {item.note || '-'}
+                                                                                            {item.note || '-'} • {item.good_quantity}개
                                                                                         </Typography>
                                                                                     </>
                                                                                 ) : (
@@ -2289,15 +2387,36 @@ const MobileWorkLogPage = () => {
                                                                                     </>
                                                                                 )}
                                                                             </Box>
-                                                                            {isInternal && (
-                                                                                <IconButton
-                                                                                    size="small"
-                                                                                    color="error"
-                                                                                    onClick={(e) => { e.stopPropagation(); handleDeleteWorkLogItem(item.id); }}
-                                                                                    sx={{ ml: 1, p: 0.3 }}
-                                                                                >
-                                                                                    <DeleteOutlineIcon fontSize="small" />
-                                                                                </IconButton>
+                                                                            {canModify && item.id && (
+                                                                                <Stack direction="row" spacing={0.25} sx={{ ml: 1, flexShrink: 0 }}>
+                                                                                    <IconButton
+                                                                                        size="small"
+                                                                                        aria-label="수정"
+                                                                                        onClick={(e) => {
+                                                                                            e.stopPropagation();
+                                                                                            setEditingPerfItem({
+                                                                                                id: item.id,
+                                                                                                isInternal,
+                                                                                                good_quantity: item.good_quantity ?? 0,
+                                                                                                bad_quantity: item.bad_quantity ?? 0,
+                                                                                                note: item.note || '',
+                                                                                                title: isInternal ? '내부작업' : (item.plan_item?.process_name || '생산실적'),
+                                                                                            });
+                                                                                        }}
+                                                                                        sx={{ p: 0.3, color: '#2563eb' }}
+                                                                                    >
+                                                                                        <EditIcon fontSize="small" />
+                                                                                    </IconButton>
+                                                                                    <IconButton
+                                                                                        size="small"
+                                                                                        aria-label="삭제"
+                                                                                        color="error"
+                                                                                        onClick={(e) => { e.stopPropagation(); handleDeleteWorkLogItem(item.id); }}
+                                                                                        sx={{ p: 0.3 }}
+                                                                                    >
+                                                                                        <DeleteOutlineIcon fontSize="small" />
+                                                                                    </IconButton>
+                                                                                </Stack>
                                                                             )}
                                                                         </Stack>
                                                                     </Box>
@@ -3206,14 +3325,17 @@ const MobileWorkLogPage = () => {
                         {/* ADMIN: 작업자 선택 */}
                         {user.user_type === 'ADMIN' && (
                             <FormControl size="small" fullWidth>
-                                <InputLabel>작업자 선택</InputLabel>
+                                <InputLabel shrink>작업자 선택</InputLabel>
                                 <Select
                                     value={internalWorkWorker}
                                     onChange={e => setInternalWorkWorker(e.target.value)}
                                     label="작업자 선택"
+                                    notched
                                     displayEmpty
                                 >
-                                    <MenuItem value=""><em>직접 등록 (본인)</em></MenuItem>
+                                    <MenuItem value="">
+                                        <em>{isVirtualAdmin ? '작업자를 선택하세요' : '직접 등록 (본인)'}</em>
+                                    </MenuItem>
                                     {staffList.map(s => (
                                         <MenuItem key={s.id} value={s.id}>{s.name} {s.role ? `(${s.role})` : ''}</MenuItem>
                                     ))}
@@ -3255,10 +3377,74 @@ const MobileWorkLogPage = () => {
                         fullWidth
                         variant="contained"
                         onClick={handleSaveInternalWork}
-                        disabled={internalWorkSaving || !internalWorkContent.trim()}
+                        disabled={internalWorkSaving || !internalWorkContent.trim() || (isVirtualAdmin && !internalWorkWorker)}
                         sx={{ bgcolor: '#4caf50', '&:hover': { bgcolor: '#388e3c' } }}
                     >
                         {internalWorkSaving ? '저장 중...' : '저장'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* 실적 항목 수정 모달 */}
+            <Dialog
+                open={Boolean(editingPerfItem)}
+                onClose={() => !savingPerfEdit && setEditingPerfItem(null)}
+                fullWidth
+                maxWidth="xs"
+                PaperProps={{ sx: { borderRadius: 3, mx: 2 } }}
+            >
+                <DialogTitle sx={{ pb: 1, fontWeight: 'bold' }}>
+                    {editingPerfItem?.isInternal ? '🔧 내부작업 실적 수정' : `✏️ 실적 수정 (${editingPerfItem?.title || ''})`}
+                </DialogTitle>
+                <DialogContent>
+                    <Stack spacing={2} sx={{ mt: 1 }}>
+                        <TextField
+                            label={editingPerfItem?.isInternal ? '작업내용' : '비고'}
+                            multiline
+                            rows={2}
+                            fullWidth
+                            size="small"
+                            value={editingPerfItem?.note ?? ''}
+                            onChange={e => setEditingPerfItem(prev => prev ? { ...prev, note: e.target.value } : prev)}
+                        />
+                        <TextField
+                            label={editingPerfItem?.isInternal ? '수량' : '양품 수량'}
+                            type="number"
+                            fullWidth
+                            size="small"
+                            value={editingPerfItem?.good_quantity ?? 0}
+                            onChange={e => setEditingPerfItem(prev => prev ? { ...prev, good_quantity: Math.max(0, parseInt(e.target.value) || 0) } : prev)}
+                            inputProps={{ min: 0 }}
+                        />
+                        {!editingPerfItem?.isInternal && (
+                            <TextField
+                                label="불량 수량"
+                                type="number"
+                                fullWidth
+                                size="small"
+                                value={editingPerfItem?.bad_quantity ?? 0}
+                                onChange={e => setEditingPerfItem(prev => prev ? { ...prev, bad_quantity: Math.max(0, parseInt(e.target.value) || 0) } : prev)}
+                                inputProps={{ min: 0 }}
+                            />
+                        )}
+                    </Stack>
+                </DialogContent>
+                <DialogActions sx={{ px: 3, pb: 2, gap: 1 }}>
+                    <Button
+                        fullWidth
+                        variant="outlined"
+                        onClick={() => setEditingPerfItem(null)}
+                        disabled={savingPerfEdit}
+                    >
+                        취소
+                    </Button>
+                    <Button
+                        fullWidth
+                        variant="contained"
+                        onClick={handleSavePerfEdit}
+                        disabled={savingPerfEdit}
+                    >
+                        {savingPerfEdit ? '저장 중...' : '저장'}
                     </Button>
                 </DialogActions>
             </Dialog>

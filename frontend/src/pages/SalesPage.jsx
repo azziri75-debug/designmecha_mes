@@ -471,13 +471,13 @@ const SalesPage = () => {
                                             onDoubleClick={() => handleEdit(est)}
                                         >
                                             <td className="px-2 py-4 text-center">{expandedEstimates.has(est.id) ? '▼' : '▶'}</td>
-                                            <td className="px-4 py-4 truncate">{est.estimate_date}</td>
+                                            <td className="px-4 py-4 whitespace-nowrap">{est.estimate_date}</td>
                                             <td className="px-4 py-4 font-medium text-white truncate">{est.partner?.name}</td>
                                             <td className="px-4 py-4 truncate text-gray-300">
                                                 {est.items?.[0]?.product?.name || est.items?.[0]?.product_name || est.items?.[0]?.name}
                                                 {est.items?.length > 1 ? ` 외 ${est.items.length - 1}건` : ''}
                                             </td>
-                                            <td className="px-4 py-4 truncate">{formatCurrency(est.total_amount, est.items?.[0]?.currency || 'KRW')}</td>
+                                            <td className="px-4 py-4 whitespace-nowrap">{formatCurrency(est.total_amount, est.items?.[0]?.currency || 'KRW')}</td>
                                             <td className="px-4 py-4 truncate">
                                                 {est.is_export ? (
                                                     <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 border border-emerald-700/50">
@@ -559,10 +559,10 @@ const SalesPage = () => {
                                             onDoubleClick={() => handleEditOrder(ord)}
                                         >
                                             <td className="px-2 py-4 text-center">{expandedOrders.has(ord.id) ? '▼' : '▶'}</td>
-                                            <td className="px-4 py-4 font-mono text-xs text-gray-300 truncate">{ord.order_no}</td>
-                                            <td className="px-4 py-4 truncate">{ord.order_date}</td>
-                                            <td className="px-4 py-4 text-orange-400 truncate">{ord.delivery_date || '-'}</td>
-                                            <td className="px-4 py-4 text-emerald-400 truncate">{ord.actual_delivery_date || '-'}</td>
+                                            <td className="px-4 py-4 font-mono text-xs text-gray-300 whitespace-nowrap">{ord.order_no}</td>
+                                            <td className="px-4 py-4 whitespace-nowrap">{ord.order_date}</td>
+                                            <td className="px-4 py-4 text-orange-400 whitespace-nowrap">{ord.delivery_date || '-'}</td>
+                                            <td className="px-4 py-4 text-emerald-400 whitespace-nowrap">{ord.actual_delivery_date || '-'}</td>
                                             <td className="px-4 py-4 font-medium text-white truncate">{ord.partner?.name}</td>
                                             <td className="px-4 py-4 truncate text-gray-300">
                                                 {ord.items?.[0]?.product?.name || ord.items?.[0]?.product_name || ord.items?.[0]?.name}
@@ -620,7 +620,7 @@ const SalesPage = () => {
                                                     );
                                                 })()}
                                             </td>
-                                            <td className="px-4 py-4 truncate">{formatCurrency(ord.total_amount, ord.items?.[0]?.currency || 'KRW')}</td>
+                                            <td className="px-4 py-4 whitespace-nowrap">{formatCurrency(ord.total_amount, ord.items?.[0]?.currency || 'KRW')}</td>
                                             <td className="px-4 py-4 truncate">{ord.items?.length || 0} 건</td>
                                             <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
                                                 {(() => {

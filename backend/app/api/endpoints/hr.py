@@ -169,6 +169,20 @@ async def get_attendance_summary(
     staff_res = await db.execute(select(Staff).where(Staff.id == target_id))
     target_staff = staff_res.scalar_one_or_none()
     if not target_staff:
+        if target_id == current_user.id:
+            return AttendanceSummaryResponse(
+                year=year,
+                user_id=target_id,
+                user_name=current_user.name,
+                total_vacation_days=0.0,
+                total_sick_leave_days=0.0,
+                total_event_leave_days=0.0,
+                total_leave_outing_hours=0.0,
+                total_overtime_hours=0.0,
+                total_annual_days=0.0,
+                remaining_annual_days=0.0,
+                documents=[],
+            )
         raise HTTPException(status_code=404, detail="사원을 찾을 수 없습니다.")
 
     # 회사 근무 종료 시간 조회
@@ -574,6 +588,17 @@ async def get_monthly_attendance(
     staff_res = await db.execute(select(Staff).where(Staff.id == staff_id))
     target_staff = staff_res.scalar_one_or_none()
     if not target_staff:
+        if staff_id == current_user.id:
+            return AttendanceMonthlyResponse(
+                staff_id=staff_id,
+                staff_name=current_user.name or "관리자",
+                year=year,
+                month=month,
+                records=[],
+                approval_items=[],
+                duties=[],
+                holidays={},
+            )
         raise HTTPException(status_code=404, detail="사원을 찾을 수 없습니다.")
 
     # 해당 월의 시작일과 종료일 계산

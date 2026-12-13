@@ -277,21 +277,21 @@ const EstimateSheetModal = ({ isOpen, onClose, estimate, onSave }) => {
                             
                             <div className="flex justify-between items-start w-full gap-3">
                                 <div className="flex-1 min-w-0">
-                                    <div className="flex items-end gap-4 border-b-2 border-black pb-1 w-fit whitespace-nowrap">
+                                    <div className="flex items-end gap-2 border-b-2 border-black pb-1 max-w-full w-fit">
                                         <EditableText 
                                             value={metadata.recipient} 
                                             onChange={(v) => handleMetaChange('recipient', v)}
-                                            style={{ fontSize: '1.875rem' }}
-                                            className="font-extrabold leading-none"
+                                            style={{ fontSize: (metadata.recipient || '').length > 12 ? '1.35rem' : '1.75rem' }}
+                                            className="font-extrabold leading-tight break-words min-w-0"
                                         />
-                                        <span className="text-sm font-normal pb-4 text-black">귀하</span>
+                                        <span className="text-sm font-normal pb-1 text-black shrink-0 whitespace-nowrap">귀하</span>
                                     </div>
                                     <div className="mt-6 text-xs space-y-2">
                                         <p className="flex items-center gap-2">
                                             <span className="font-bold">견적일자:</span> <EditableText value={metadata.estimate_date} onChange={(v) => handleMetaChange('estimate_date', v)} className="w-32" />
                                         </p>
-                                        <p className="flex items-center gap-2 whitespace-nowrap">
-                                            <span className="font-bold">합계금액:</span> <span className="font-bold underline text-base whitespace-nowrap">{metadata.total_amount_text}</span>
+                                        <p className="flex items-center gap-2 flex-wrap">
+                                            <span className="font-bold shrink-0">합계금액:</span> <span className="font-bold underline text-base break-words">{metadata.total_amount_text}</span>
                                         </p>
                                     </div>
                                 </div>

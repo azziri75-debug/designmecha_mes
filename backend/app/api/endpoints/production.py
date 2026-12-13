@@ -3354,6 +3354,7 @@ async def update_work_log_item(
     item_id: int,
     item_in: schemas.WorkLogItemPatch,  # 모든 필드 선택적 - plan_item_id 불필요
     db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
 ) -> Any:
     """
     Update a single work log item (price, quantity, worker, etc).
@@ -3367,10 +3368,16 @@ async def update_work_log_item(
     if not item:
         raise HTTPException(status_code=404, detail="Work Log Item not found")
 
+    if current_user.user_type != "ADMIN" and item.worker_id != current_user.id:
+        raise HTTPException(status_code=403, detail="수정 권한이 없습니다.")
+
     update_data = item_in.model_dump(exclude_unset=True)
 
     # Identify if quantity or price changed to sync plan item status/cost
-    qty_changed = "good_quantity" in update_data and update_data["good_quantity"] != item.good_quantity
+    qty_changed = (
+        ("good_quantity" in update_data and update_data["good_quantity"] != item.good_quantity)
+        or ("bad_quantity" in update_data and update_data["bad_quantity"] != item.bad_quantity)
+    )
 
     old_good_qty = item.good_quantity
 
@@ -3385,9 +3392,15 @@ async def update_work_log_item(
         await sync_plan_item_status(db, item.plan_item_id)
         await db.commit()
 
-
     # 단순 성공 응답 반환 (response_model 직렬화 오류 방지)
-    return {"ok": True, "id": item.id, "good_quantity": item.good_quantity, "unit_price": item.unit_price}
+    return {
+        "ok": True,
+        "id": item.id,
+        "good_quantity": item.good_quantity,
+        "bad_quantity": item.bad_quantity,
+        "unit_price": item.unit_price,
+        "note": item.note,
+    }
 
 
 # ─── 내부작업 실적 빠른 등록 ────────────────────────────────────────────────
@@ -3410,7 +3423,18 @@ async def create_internal_work_log_item(
     해당 날짜의 WorkLog가 없으면 자동 생성하고, plan_item_id=None WorkLogItem을 추가한다.
     ADMIN은 worker_id를 직접 지정할 수 있다.
     """
+    content = (data.content or "").strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="작업내용을 입력해주세요.")
+
     worker_id = data.worker_id if (data.worker_id and current_user.user_type == "ADMIN") else current_user.id
+
+    staff_check = (await db.execute(select(Staff.id).where(Staff.id == worker_id))).scalar_one_or_none()
+    if staff_check is None:
+        raise HTTPException(
+            status_code=400,
+            detail="유효한 작업자 계정이 아닙니다. 실제 작업자를 선택한 후 다시 등록해주세요.",
+        )
 
     # 해당 날짜 + 작업자의 WorkLog 조회 또는 생성
     result = await db.execute(
@@ -3433,7 +3457,7 @@ async def create_internal_work_log_item(
         good_quantity=max(1, data.good_quantity),
         bad_quantity=0,
         unit_price=0.0,
-        note=data.content,
+        note=content,
     )
     db.add(item)
     await db.commit()

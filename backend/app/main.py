@@ -102,7 +102,10 @@ async def global_exception_handler(request: Request, exc: Exception):
     
     return JSONResponse(
         status_code=500,
-        content={"message": "Internal Server Error", "detail": str(exc), "trace": error_details.splitlines()[-1]},
+        content={
+            "message": "Internal Server Error",
+            "detail": "요청 처리 중 서버 오류가 발생했습니다. 잠시 후 다시 시도하거나 관리자에게 문의해주세요.",
+        },
         headers=headers
     )
 

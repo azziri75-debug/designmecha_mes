@@ -297,11 +297,14 @@ const ResizableTable = ({
         }
     }, [columns, onResizeEnd, effectiveStorageKey]);
 
+    const lastCol = columns?.[columns.length - 1];
+    const hasStickyAction = Boolean(lastCol && (lastCol.key === 'actions' || lastCol.label === '관리'));
+
     return (
         <table
             ref={setTableRef}
             data-mes-resizable="react"
-            className={cn('w-full', className)}
+            className={cn('w-full', className, hasStickyAction && 'mes-sticky-actions')}
             style={{ tableLayout: 'fixed', ...style }}
         >
             <colgroup>
@@ -323,8 +326,12 @@ const ResizableTable = ({
                         return (
                             <th
                                 key={col.key}
-                                className={cn(thClassName, col.thClassName)}
-                                style={{ position: 'relative', overflow: 'hidden', ...col.thStyle }}
+                                className={cn(thClassName, col.thClassName, isLast && hasStickyAction && 'mes-sticky-action-col')}
+                                style={{
+                                    position: (isLast && hasStickyAction) ? 'sticky' : 'relative',
+                                    overflow: 'hidden',
+                                    ...col.thStyle,
+                                }}
                             >
                                 <span
                                     style={{

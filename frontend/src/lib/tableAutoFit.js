@@ -427,7 +427,8 @@ export function measureAllDomColumnWidths(tableEl, options = {}) {
         }
     }
 
-    const containerW = targetTotalWidth || tableEl.getBoundingClientRect().width || 0;
+    const parentW = tableEl.parentElement?.clientWidth || 0;
+    const containerW = targetTotalWidth || (parentW > 0 ? parentW : tableEl.getBoundingClientRect().width) || 0;
     if (containerW <= 0) return rawDesired;
 
     let fixedSum = 0;

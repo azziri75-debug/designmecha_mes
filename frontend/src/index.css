@@ -426,3 +426,42 @@ html.light-mode .mes-chatbot-root textarea {
     color: #ffffff !important;
     border-color: #374151 !important;
 }
+
+/* ═══════════════════════════════════════════════════════════
+   리스트 테이블 우측 관리(액션) 컬럼 고정 (Sticky Actions)
+   ═══════════════════════════════════════════════════════════ */
+@media screen {
+    table.mes-sticky-actions thead th.mes-sticky-action-col {
+        position: sticky !important;
+        right: 0;
+        z-index: 12;
+        background-color: #1f2937;
+        box-shadow: -4px 0 8px -2px rgba(0, 0, 0, 0.25);
+    }
+    table.mes-sticky-actions tbody tr > td:last-child {
+        position: sticky;
+        right: 0;
+        z-index: 5;
+        background-color: #111827;
+        box-shadow: -4px 0 8px -2px rgba(0, 0, 0, 0.2);
+    }
+    table.mes-sticky-actions tbody tr:hover > td:last-child {
+        background-color: #1e293b;
+    }
+    table.mes-sticky-actions tbody tr > td[colspan] {
+        position: static !important;
+        box-shadow: none !important;
+        background-color: transparent !important;
+    }
+    html.light-mode table.mes-sticky-actions thead th.mes-sticky-action-col {
+        background-color: #f1f5f9 !important;
+        box-shadow: -4px 0 8px -2px rgba(15, 23, 42, 0.08);
+    }
+    html.light-mode table.mes-sticky-actions tbody tr > td:last-child {
+        background-color: #ffffff !important;
+        box-shadow: -4px 0 8px -2px rgba(15, 23, 42, 0.08);
+    }
+    html.light-mode table.mes-sticky-actions tbody tr:hover > td:last-child {
+        background-color: #f8fafc !important;
+    }
+}

@@ -348,32 +348,32 @@ const DeliveryPage = () => {
     };
 
     return (
-        <div className="min-h-screen bg-gray-900 text-gray-100 p-8">
-            <div className="w-full space-y-8">
+        <div className="min-h-screen bg-gray-900 text-gray-100 p-4 md:p-6">
+            <div className="w-full space-y-6">
                 {/* Header Section */}
-                <div className="flex justify-between items-end">
-                    <div className="space-y-2">
+                <div className="flex flex-wrap justify-between items-center gap-4">
+                    <div className="space-y-1 min-w-0">
                         <div className="flex items-center gap-3">
-                            <div className="p-2 bg-blue-500/20 rounded-lg">
-                                <Truck className="w-8 h-8 text-blue-500" />
+                            <div className="p-2 bg-blue-500/20 rounded-lg shrink-0">
+                                <Truck className="w-7 h-7 text-blue-500" />
                             </div>
-                            <h1 className="text-4xl font-black tracking-tight text-white uppercase italic">
+                            <h1 className="text-2xl lg:text-3xl font-black tracking-tight text-white whitespace-nowrap">
                                 납품현황 및 관리
                             </h1>
                         </div>
-                        <p className="text-gray-500 font-medium">Delivery & Shipments Management System</p>
+                        <p className="text-sm text-gray-500 font-medium">Delivery & Shipments Management System</p>
                     </div>
 
                     {/* Stats Cards */}
-                    <div className="flex gap-4">
-                        <div className="bg-gray-900 border border-gray-800 p-4 rounded-2xl min-w-[200px]">
+                    <div className="flex flex-wrap gap-3 shrink-0">
+                        <div className="bg-gray-900 border border-gray-800 p-3.5 rounded-2xl min-w-[165px]">
                             <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1">Total Active Orders</p>
                             <div className="flex items-center justify-between">
                                 <span className="text-2xl font-black text-white">{totalCount ?? displayedOrders.length}</span>
                                 <Package className="w-5 h-5 text-blue-500" />
                             </div>
                         </div>
-                        <div className="bg-gray-900 border border-gray-800 p-4 rounded-2xl min-w-[200px]">
+                        <div className="bg-gray-900 border border-gray-800 p-3.5 rounded-2xl min-w-[165px]">
                             <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1">Delivered Today</p>
                             <div className="flex items-center justify-between">
                                 <span className="text-2xl font-black text-green-500">0</span>
@@ -528,9 +528,9 @@ const DeliveryPage = () => {
                                                         return cnt > 0 ? `${first} 외 ${cnt}건` : first;
                                                     })()}
                                                 </td>
-                                                <td className="px-6 py-5 text-sm font-mono text-gray-400">{ord.order_date}</td>
-                                                <td className="px-6 py-5 text-sm font-mono text-blue-400 font-bold">{ord.delivery_date || '-'}</td>
-                                                <td className="px-6 py-5 text-sm font-mono font-bold">
+                                                <td className="px-6 py-5 text-sm font-mono text-gray-400 whitespace-nowrap">{ord.order_date}</td>
+                                                <td className="px-6 py-5 text-sm font-mono text-blue-400 font-bold whitespace-nowrap">{ord.delivery_date || '-'}</td>
+                                                <td className="px-6 py-5 text-sm font-mono font-bold whitespace-nowrap">
                                                     {(() => {
                                                         // 납품이력 중 가장 최신 delivery_date 표시
                                                         const histories = ord.delivery_histories || [];
@@ -542,11 +542,11 @@ const DeliveryPage = () => {
                                                     })()}
                                                 </td>
                                                 <td className="px-6 py-5 text-sm max-w-[150px] truncate text-gray-400" title={ord.note}>{ord.note || '-'}</td>
-                                                <td className="px-6 py-5 text-sm text-gray-400">{ord.items?.length || 0}</td>
-                                                <td className="px-6 py-5">
+                                                <td className="px-6 py-5 text-sm text-gray-400 whitespace-nowrap">{ord.items?.length || 0}</td>
+                                                <td className="px-6 py-5 whitespace-nowrap">
                                                     <span className="text-sm font-black text-white">{formatCurrency(ord.total_amount || 0, ord.items?.[0]?.currency || 'KRW')}</span>
                                                 </td>
-                                                <td className="px-6 py-5">
+                                                <td className="px-6 py-5 whitespace-nowrap">
                                                     <span className="text-sm font-black text-blue-400">{formatCurrency(ord.total_delivered_amount || 0, ord.items?.[0]?.currency || 'KRW')}</span>
                                                 </td>
                                                 <td className="px-6 py-5">

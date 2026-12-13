@@ -389,17 +389,17 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
     };
 
     return (
-        <Box sx={{ bgcolor: '#525659', minHeight: '100vh', py: 4, display: 'flex', flexDirection: 'column', alignItems: 'center', overflow: 'auto' }}>
+        <Box sx={{ bgcolor: '#525659', minHeight: '100vh', py: 4, px: { xs: 1, sm: 2, md: 3 }, width: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', overflow: 'auto' }}>
             {/* Header / Tabs Container */}
             <Paper elevation={1} sx={{ width: '100%', maxWidth: '1100px', mb: 3, borderBottom: '1px solid #e5e7eb', position: 'sticky', top: 0, zIndex: 100, bgcolor: 'white' }}>
-                <div className="flex items-center justify-between p-5 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 bg-white">
                     <div>
-                        <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                            <FileText className="w-5 h-5 text-blue-500" />
+                        <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2 whitespace-nowrap shrink-0">
+                            <FileText className="w-5 h-5 text-blue-500 shrink-0" />
                             {documentData?.id ? '문서 상세 보기' : '결재 문서 기안'}
                         </h3>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                         {/* ADMIN 전용: 결제완료 문서 수정 토글 */}
                         {isAdmin && documentData?.id && (
                             <>
@@ -411,14 +411,14 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                                                 <button
                                                     onClick={handleAdminSaveContent}
                                                     disabled={isSaving}
-                                                    className="bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2"
+                                                    className="bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
                                                 >
                                                     <CheckCircle2 className="w-4 h-4" />
                                                     {isSaving ? '저장 중...' : '관리자 수정 저장'}
                                                 </button>
                                                 <button
                                                     onClick={() => { setAdminEditMode(false); setFormContent(documentData.content || {}); }}
-                                                    className="bg-gray-200 hover:bg-gray-300 text-gray-700 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm"
+                                                    className="bg-gray-200 hover:bg-gray-300 text-gray-700 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm whitespace-nowrap shrink-0"
                                                 >
                                                     취소
                                                 </button>
@@ -426,7 +426,7 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                                         ) : (
                                             <button
                                                 onClick={() => setAdminEditMode(true)}
-                                                className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-600 border border-amber-400/40 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2"
+                                                className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-600 border border-amber-400/40 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
                                             >
                                                 내용 수정 (관리자)
                                             </button>
@@ -437,7 +437,7 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                                 {!adminEditMode && (
                                     <button
                                         onClick={handleAdminDelete}
-                                        className="bg-red-500/10 hover:bg-red-500/20 text-red-600 border border-red-400/40 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2"
+                                        className="bg-red-500/10 hover:bg-red-500/20 text-red-600 border border-red-400/40 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
                                     >
                                         문서 삭제 (관리자)
                                     </button>
@@ -448,7 +448,7 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                             <button 
                                 onClick={handleSubmit} 
                                 disabled={isSaving}
-                                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2"
+                                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
                             >
                                 <Send className="w-4 h-4" />
                                 {documentData?.id ? '다시 제출하기' : '기안 제출하기'}
@@ -457,24 +457,24 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                         {!isReadOnly && (
                             <button 
                                 onClick={() => setShowApproverSelector(true)}
-                                className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2"
+                                className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
                             >
                                 <UserCheck className="w-4 h-4" /> 결재자 지정
                             </button>
                         )}
                         <button
                             onClick={handlePrint}
-                            className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2"
+                            className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
                         >
                             <Printer className="w-4 h-4" /> 인쇄
                         </button>
                         <button
                             onClick={handleDownloadPDF}
-                            className="bg-white hover:bg-gray-50 text-blue-600 border border-blue-200 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2"
+                            className="bg-white hover:bg-gray-50 text-blue-600 border border-blue-200 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
                         >
                             <FileDown className="w-4 h-4" /> PDF 저장
                         </button>
-                        <button onClick={() => navigate('/approval')} className="text-gray-400 hover:text-gray-600 transition-colors ml-2">
+                        <button onClick={() => navigate('/approval')} aria-label="닫기" className="text-gray-400 hover:text-gray-600 transition-colors ml-1 shrink-0">
                             <X className="w-6 h-6" />
                         </button>
                     </div>
@@ -549,43 +549,46 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                 </Box>
             )}
 
-            <Paper
-                ref={printRef}
-                className="a4-paper-root print-safe-area"
-                elevation={10}
-                sx={{
-                    width: '210mm',
-                    height: '297mm',
-                    minHeight: '297mm',
-                    maxHeight: '297mm',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    p: 0,
-                    mb: 4,
-                    bgcolor: 'white',
-                    fontFamily: '"Malgun Gothic", "Dotum", sans-serif',
-                    position: 'relative',
-                    color: '#000000',
-                    boxSizing: 'border-box',
-                    overflow: 'hidden', // A4 영역 밖으로 나가지 않게 고정
-                    flexShrink: 0,
-                    '& *': { color: '#000000 !important', borderColor: '#000000 !important' } 
-                }}
-            >
-                {/* 캡처 시 여백 소실 방지를 위한 내부 패딩 레이어 */}
-                <Box sx={{ 
-                    flex: 1, 
-                    p: '15mm', 
-                    display: 'flex', 
-                    flexDirection: 'column', 
-                    width: '100%', 
-                    height: '100%', 
-                    boxSizing: 'border-box',
-                    overflow: 'hidden'
-                }}>
-                    {renderFormBody()}
-                </Box>
-            </Paper>
+            <Box sx={{ width: '100%', overflowX: 'auto', pb: 4, display: 'block' }}>
+                <Paper
+                    ref={printRef}
+                    className="a4-paper-root print-safe-area"
+                    elevation={10}
+                    sx={{
+                        width: '210mm',
+                        height: '297mm',
+                        minHeight: '297mm',
+                        maxHeight: '297mm',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        p: 0,
+                        mx: 'auto',
+                        mb: 0,
+                        bgcolor: 'white',
+                        fontFamily: '"Malgun Gothic", "Dotum", sans-serif',
+                        position: 'relative',
+                        color: '#000000',
+                        boxSizing: 'border-box',
+                        overflow: 'hidden', // A4 영역 밖으로 나가지 않게 고정
+                        flexShrink: 0,
+                        '& *': { color: '#000000 !important', borderColor: '#000000 !important' } 
+                    }}
+                >
+                    {/* 캡처 시 여백 소실 방지를 위한 내부 패딩 레이어 */}
+                    <Box sx={{ 
+                        flex: 1, 
+                        p: '15mm', 
+                        display: 'flex', 
+                        flexDirection: 'column', 
+                        width: '100%', 
+                        height: '100%', 
+                        boxSizing: 'border-box',
+                        overflow: 'hidden'
+                    }}>
+                        {renderFormBody()}
+                    </Box>
+                </Paper>
+            </Box>
 
             <style>{`
                 @media (max-width: 768px) {

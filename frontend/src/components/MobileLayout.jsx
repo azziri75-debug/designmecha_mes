@@ -312,17 +312,17 @@ const MobileLayout = () => {
     };
 
     return (
-        <Box sx={{ bgcolor: '#f8f9fa', width: '100%', maxWidth: '100vw', overflowX: 'hidden' }}>
+        <Box sx={{ bgcolor: '#f8f9fa', color: '#111827', width: '100%', maxWidth: '100vw', overflowX: 'hidden' }}>
             {/* Unified Mobile Header - Fixed at Top */}
-            <AppBar position="fixed" color="inherit" elevation={0} sx={{ borderBottom: '1px solid #eee', zIndex: 1100 }}>
-                <Toolbar variant="dense" sx={{ justifyContent: 'space-between' }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center' }}>
+            <AppBar position="fixed" elevation={0} sx={{ bgcolor: '#ffffff', color: '#111827', borderBottom: '1px solid #e5e7eb', zIndex: 1100 }}>
+                <Toolbar variant="dense" sx={{ justifyContent: 'space-between', color: '#111827' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
                         {(isSubView || location.pathname !== '/mobile/work-logs') && (
-                            <IconButton edge="start" color="inherit" onClick={handleHeaderBack} sx={{ mr: 1 }}>
+                            <IconButton edge="start" aria-label="뒤로가기" onClick={handleHeaderBack} sx={{ mr: 1, color: '#111827' }}>
                                 <ArrowBackIcon />
                             </IconButton>
                         )}
-                        <Typography variant="h6" sx={{ fontWeight: 'bold', fontSize: '1.1rem' }}>
+                        <Typography variant="h6" sx={{ fontWeight: 'bold', fontSize: '1.1rem', color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {(() => {
                                 const tab = getActiveTab();
                                 switch(tab) {
@@ -412,37 +412,45 @@ const MobileLayout = () => {
                 </Fab>
             </Zoom>
 
-            {/* Global Bottom Navigation - Fixed at Bottom (가로 스크롤) */}
+            {/* Global Bottom Navigation - Fixed at Bottom (6개 탭 360px+ 화면 전체 맞춤) */}
             <Paper sx={{ 
                 position: 'fixed', 
                 bottom: 0, 
                 left: 0, 
                 right: 0, 
                 flexShrink: 0, 
-                boxShadow: '0 -2px 10px rgba(0,0,0,0.05)',
+                bgcolor: '#ffffff',
+                borderTop: '1px solid #e5e7eb',
+                boxShadow: '0 -2px 10px rgba(0,0,0,0.06)',
                 zIndex: 1100,
-                overflowX: 'auto',
-                // 스크롤바 숨김 (모바일)
-                '&::-webkit-scrollbar': { display: 'none' },
-                scrollbarWidth: 'none',
+                overflow: 'hidden',
             }} elevation={3}>
                 <BottomNavigation
                     showLabels
                     value={getActiveTab()}
                     onChange={handleTabChange}
                     sx={{
-                        // 6개 탭 기준 72px × 6 = 432px — 화면보다 넓으면 가로 스크롤
-                        minWidth: '432px',
                         width: '100%',
-                        height: 64,
+                        minWidth: 0,
+                        height: 62,
+                        bgcolor: '#ffffff',
                         '& .MuiBottomNavigationAction-root': {
-                            minWidth: 72,
-                            maxWidth: 96,
-                            px: 0.5,
+                            flex: 1,
+                            minWidth: 0,
+                            maxWidth: 'none',
+                            px: 0.25,
+                            py: 0.5,
+                            color: '#64748b',
+                            '&.Mui-selected': { color: '#2563eb' },
                         },
                         '& .MuiBottomNavigationAction-label': {
-                            fontSize: '0.7rem !important',
+                            fontSize: '0.64rem !important',
+                            lineHeight: 1.2,
                             whiteSpace: 'nowrap',
+                            mt: '2px',
+                        },
+                        '& .MuiSvgIcon-root': {
+                            fontSize: '1.25rem',
                         },
                     }}
                 >
