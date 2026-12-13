@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import delete, or_
+from sqlalchemy import delete, or_, func
 from sqlalchemy.orm import selectinload, joinedload, noload
 from typing import List, Optional, Any
 
@@ -200,32 +200,41 @@ async def read_products(
     partner_id: Optional[int] = None,
     group_id: Optional[int] = None,
     major_group_id: Optional[int] = None,
+    search: Optional[str] = None,
+    exact_partner: bool = False,
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     """
     Retrieve products.
     """
-    query = select(Product).options(
-        selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-        selectinload(Product.bom_items).selectinload(BOM.child_product).options(
-            noload(Product.standard_processes),
-            noload(Product.bom_items),
-            noload(Product.price_history)
-        ),
-        selectinload(Product.partner)
+    query = (
+        select(Product)
+        .outerjoin(Partner, Product.partner_id == Partner.id)
+        .outerjoin(ProductGroup, Product.group_id == ProductGroup.id)
+        .options(
+            selectinload(Product.standard_processes).selectinload(ProductProcess.process),
+            selectinload(Product.bom_items).selectinload(BOM.child_product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history)
+            ),
+            selectinload(Product.partner).options(noload(Partner.contacts))
+        )
     )
     
     if major_group_id:
-        query = query.join(ProductGroup, Product.group_id == ProductGroup.id)\
-                     .where(or_(ProductGroup.id == major_group_id, ProductGroup.parent_id == major_group_id))
+        query = query.where(or_(ProductGroup.id == major_group_id, ProductGroup.parent_id == major_group_id))
     elif group_id:
         query = query.where(Product.group_id == group_id)
     
     if partner_id:
-        # 해당 거래처 제품 + 공용 제품(partner_id 없음) 모두 포함
-        query = query.where(
-            or_(Product.partner_id == partner_id, Product.partner_id == None)
-        )
+        if exact_partner:
+            query = query.where(Product.partner_id == partner_id)
+        else:
+            # 해당 거래처 제품 + 공용 제품(partner_id 없음) 모두 포함
+            query = query.where(
+                or_(Product.partner_id == partner_id, Product.partner_id == None)
+            )
     
     if item_type:
         # 지원하는 경우 콤마로 구분된 여러 타입을 받을 수 있도록 처리
@@ -234,8 +243,21 @@ async def read_products(
             query = query.where(Product.item_type.in_(types))
         else:
             query = query.where(Product.item_type == item_type)
+
+    if search and search.strip():
+        like_q = f"%{search.strip()}%"
+        query = query.where(or_(
+            Product.name.ilike(like_q),
+            Product.specification.ilike(like_q),
+            Partner.name.ilike(like_q),
+        ))
         
-    
+    query = query.order_by(
+        func.coalesce(Partner.name, "").asc(),
+        func.coalesce(ProductGroup.name, "").asc(),
+        Product.name.asc(),
+        Product.id.asc(),
+    )
     result = await db.execute(query.offset(skip).limit(limit))
     products = result.unique().scalars().all()
     if not products:

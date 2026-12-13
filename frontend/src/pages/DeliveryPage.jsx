@@ -13,7 +13,10 @@ import DeliveryModal from '../components/DeliveryModal';
 import FileViewerModal from '../components/FileViewerModal';
 import TransactionStatementModal from '../components/TransactionStatementModal';
 import CommercialInvoiceModal from '../components/CommercialInvoiceModal';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { formatCurrency } from '../utils/currency';
+
+const DELIVERY_PAGE_SIZE = 50;
 
 const DELIVERY_COLS = [
     { key: 'customer',     label: '고객사',     width: 150 },
@@ -34,7 +37,11 @@ const DeliveryPage = () => {
     const { isDark } = useTheme();
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
+    const [hasMoreOrders, setHasMoreOrders] = useState(false);
+    const [totalCount, setTotalCount] = useState(null);
     const [hideCompleted, setHideCompleted] = useState(false);
+    const fetchAbortRef = useRef(null);
 
     // 👇 [수정할 코드] 상태값을 DELIVERY_COMPLETED 로 정확히 타겟팅 👇
     const displayedOrders = hideCompleted 
@@ -76,29 +83,57 @@ const DeliveryPage = () => {
     const [dateRange, setDateRange] = useState({ start: '', end: '' });
     const [dateType, setDateType] = useState('order'); // 'order' or 'delivery'
     const [partnerFilter, setPartnerFilter] = useState('');
+    const [debouncedPartnerFilter, setDebouncedPartnerFilter] = useState('');
     const [statusFilter, setStatusFilter] = useState('ALL');
     const [selectedMajorGroupId, setSelectedMajorGroupId] = useState('');
     const [groups, setGroups] = useState([]);
 
-    const fetchOrders = async () => {
-        setLoading(true);
+    const fetchOrders = useCallback(async ({ append = false } = {}) => {
+        if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        const controller = new AbortController();
+        fetchAbortRef.current = controller;
+
+        const skip = append ? orders.length : 0;
+        if (append) setLoadingMoreOrders(true);
+        else setLoading(true);
         try {
             const params = new URLSearchParams();
             if (dateRange.start) params.append('start_date', dateRange.start);
             if (dateRange.end) params.append('end_date', dateRange.end);
             params.append('date_type', dateType);
-            if (partnerFilter) params.append('partner_name', partnerFilter);
+            if (debouncedPartnerFilter) params.append('partner_name', debouncedPartnerFilter);
             if (statusFilter !== 'ALL') params.append('status', statusFilter);
             if (selectedMajorGroupId) params.append('major_group_id', selectedMajorGroupId);
+            if (hideCompleted) params.append('hide_completed', 'true');
+            params.append('skip', String(skip));
+            params.append('limit', String(DELIVERY_PAGE_SIZE));
 
-            const response = await api.get(`/sales/delivery-status?${params.toString()}`);
-            setOrders(response.data);
+            const response = await api.get(`/sales/delivery-status?${params.toString()}`, {
+                signal: controller.signal,
+            });
+            const list = Array.isArray(response.data) ? response.data : [];
+            const headerTotal = response.headers?.['x-total-count'];
+            if (headerTotal !== undefined) {
+                const parsed = Number(headerTotal);
+                if (!Number.isNaN(parsed)) setTotalCount(parsed);
+            }
+            setHasMoreOrders(list.length === DELIVERY_PAGE_SIZE);
+            if (append) {
+                setOrders(prev => {
+                    const seen = new Set(prev.map(o => o.id));
+                    return [...prev, ...list.filter(o => !seen.has(o.id))];
+                });
+            } else {
+                setOrders(list);
+            }
         } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
             console.error("Failed to fetch orders", error);
         } finally {
-            setLoading(false);
+            if (append) setLoadingMoreOrders(false);
+            else setLoading(false);
         }
-    };
+    }, [dateRange.start, dateRange.end, dateType, debouncedPartnerFilter, statusFilter, selectedMajorGroupId, hideCompleted, orders.length]);
 
     const fetchGroups = async () => {
         try {
@@ -109,22 +144,48 @@ const DeliveryPage = () => {
         }
     };
 
-    // 고객사 필터: 입력 즉시 검색 (400ms debounce)
+    useEffect(() => {
+        fetchGroups();
+        return () => {
+            if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        };
+    }, []);
+
+    // 고객사 필터: 400ms debounce
     useEffect(() => {
         const timer = setTimeout(() => {
-            fetchOrders();
+            setDebouncedPartnerFilter(partnerFilter);
         }, 400);
         return () => clearTimeout(timer);
     }, [partnerFilter]);
 
-    // 나머지 필터(날짜, 상태, 사업부) 변경 시 즉시 검색
+    // 필터 변경 시 1페이지 재조회
     useEffect(() => {
-        fetchOrders();
-        fetchGroups();
-    }, [selectedMajorGroupId, dateRange.start, dateRange.end, dateType, statusFilter]);
+        fetchOrders({ append: false });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [debouncedPartnerFilter, selectedMajorGroupId, dateRange.start, dateRange.end, dateType, statusFilter, hideCompleted]);
 
-    const handleDownloadExcel = () => {
-        if (displayedOrders.length === 0) {
+    const handleDownloadExcel = async () => {
+        let exportOrders = displayedOrders;
+        try {
+            const params = new URLSearchParams();
+            if (dateRange.start) params.append('start_date', dateRange.start);
+            if (dateRange.end) params.append('end_date', dateRange.end);
+            params.append('date_type', dateType);
+            if (debouncedPartnerFilter) params.append('partner_name', debouncedPartnerFilter);
+            if (statusFilter !== 'ALL') params.append('status', statusFilter);
+            if (selectedMajorGroupId) params.append('major_group_id', selectedMajorGroupId);
+            if (hideCompleted) params.append('hide_completed', 'true');
+            const res = await api.get(`/sales/delivery-status?${params.toString()}`);
+            if (Array.isArray(res.data)) {
+                exportOrders = hideCompleted
+                    ? res.data.filter(o => o.status !== 'DELIVERY_COMPLETED' && o.status !== 'DELIVERED' && o.status !== 'COMPLETED')
+                    : res.data;
+            }
+        } catch (error) {
+            console.error("Failed to fetch full delivery list for excel", error);
+        }
+        if (exportOrders.length === 0) {
             alert('다운로드할 데이터가 없습니다.');
             return;
         }
@@ -154,7 +215,7 @@ const DeliveryPage = () => {
 
         const body = [];
         let no = 1;
-        for (const ord of displayedOrders) {
+        for (const ord of exportOrders) {
             const sLabel = statusLabel(ord.status);
             const latestDH = (ord.delivery_histories || []).reduce(
                 (a, b) => ((a.delivery_date || '') > (b.delivery_date || '') ? a : b), {}
@@ -250,7 +311,7 @@ const DeliveryPage = () => {
         if (!window.confirm('이 납품 이력을 삭제하시겠습니까?\n\n삭제하면 수주의 납품 수량이 원래대로 복원됩니다.')) return;
         try {
             await api.delete(`/sales/delivery-histories/${dhId}`);
-            fetchOrders();
+            fetchOrders({ append: false });
         } catch (err) {
             alert('삭제 실패: ' + (err?.response?.data?.detail || err.message));
         }
@@ -261,7 +322,7 @@ const DeliveryPage = () => {
         if (!window.confirm(msg)) return;
         try {
             await api.patch(`/sales/orders/${ord.id}/status`, { status: 'DELIVERY_COMPLETED' });
-            fetchOrders();
+            fetchOrders({ append: false });
         } catch (err) {
             alert('처리 실패: ' + (err?.response?.data?.detail || err.message));
         }
@@ -280,7 +341,7 @@ const DeliveryPage = () => {
                 }))
             });
             setEditHistoryModal(null);
-            fetchOrders();
+            fetchOrders({ append: false });
         } catch (err) {
             alert('수정 실패: ' + (err?.response?.data?.detail || err.message));
         }
@@ -308,7 +369,7 @@ const DeliveryPage = () => {
                         <div className="bg-gray-900 border border-gray-800 p-4 rounded-2xl min-w-[200px]">
                             <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1">Total Active Orders</p>
                             <div className="flex items-center justify-between">
-                                <span className="text-2xl font-black text-white">{orders.length}</span>
+                                <span className="text-2xl font-black text-white">{totalCount ?? displayedOrders.length}</span>
                                 <Package className="w-5 h-5 text-blue-500" />
                             </div>
                         </div>
@@ -412,7 +473,7 @@ const DeliveryPage = () => {
                             
                             <Button
                                 variant="contained"
-                                onClick={fetchOrders}
+                                onClick={() => fetchOrders({ append: false })}
                                 startIcon={<Search className="w-4 h-4" />}
                                 sx={{ bgcolor: '#3b82f6', '&:hover': { bgcolor: '#2563eb' }, borderRadius: '0.75rem', px: 4, py: 1 }}
                             >
@@ -724,6 +785,12 @@ const DeliveryPage = () => {
                                         </tr>
                                     )}
                             </ResizableTable>
+                            <LoadMoreFooter
+                                hasMore={hasMoreOrders}
+                                loadingMore={loadingMoreOrders}
+                                onLoadMore={() => fetchOrders({ append: true })}
+                                loadedCount={displayedOrders.length}
+                            />
                         </div>
                     )}
                 </Card>
@@ -736,7 +803,7 @@ const DeliveryPage = () => {
                         setShowDeliveryModal(false);
                         setSelectedOrder(null);
                     }}
-                    onSuccess={fetchOrders}
+                    onSuccess={() => fetchOrders({ append: false })}
                     order={selectedOrder}
                 />
             )}
@@ -758,7 +825,7 @@ const DeliveryPage = () => {
                     }}
                     data={statementData}
                     onSuccess={() => {
-                        fetchOrders();
+                        fetchOrders({ append: false });
                     }}
                 />
             )}
@@ -770,7 +837,7 @@ const DeliveryPage = () => {
                     deliveryId={ciModalDeliveryId}
                     deliveryDate={ciModalDeliveryDate}
                     initialInvoiceNo={ciModalInvoiceNo}
-                    onSaved={fetchOrders}
+                    onSaved={() => fetchOrders({ append: false })}
                 />
             )}
             {/* Delivery History Edit Modal */}

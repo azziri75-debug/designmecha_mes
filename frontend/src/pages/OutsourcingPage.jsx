@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     Box, Typography, Button, Paper, Table, TableBody, TableCell,
@@ -24,6 +24,9 @@ import FileViewerModal from '../components/FileViewerModal';
 import OrderModal from '../components/OrderModal';
 import StockProductionModal from '../components/StockProductionModal';
 import OrderReceiveModal from '../components/OrderReceiveModal';
+import LoadMoreFooter from '../components/LoadMoreFooter';
+
+const ORDERS_PAGE_SIZE = 50;
 
 
 
@@ -92,6 +95,10 @@ const OutsourcingPage = () => {
 
     // Filter states
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+    const [hasMoreOrders, setHasMoreOrders] = useState(false);
+    const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
+    const ordersAbortRef = useRef(null);
     const [selectedPartnerId, setSelectedPartnerId] = useState(null);
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
@@ -104,18 +111,17 @@ const OutsourcingPage = () => {
     useEffect(() => {
         fetchPartners();
         fetchGroups();
+        return () => {
+            if (ordersAbortRef.current) ordersAbortRef.current.abort();
+        };
     }, []);
 
     useEffect(() => {
-        if (tabValue === 0) {
-            fetchPendingItems();
-        } else if (tabValue === 1) {
-            fetchOrders();
-        } else {
-            fetchCompletedOrders();
-        }
-    }, [tabValue, searchQuery, selectedPartnerId, startDate, endDate, selectedMajorGroupId]);
-
+        const timer = setTimeout(() => {
+            setDebouncedSearchQuery(searchQuery);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
 
     const fetchGroups = async () => {
         try {
@@ -135,46 +141,96 @@ const OutsourcingPage = () => {
         }
     };
 
-    const fetchOrders = async () => {
-        setLoading(true);
+    const fetchOrders = useCallback(async ({ append = false } = {}) => {
+        if (ordersAbortRef.current) ordersAbortRef.current.abort();
+        const controller = new AbortController();
+        ordersAbortRef.current = controller;
+
+        const skip = append ? orders.length : 0;
+        if (append) setLoadingMoreOrders(true);
+        else setLoading(true);
         try {
             const params = {
-                product_name: searchQuery || undefined,
+                exclude_completed: true,
+                skip,
+                limit: ORDERS_PAGE_SIZE,
+                product_name: debouncedSearchQuery || undefined,
                 partner_id: selectedPartnerId || undefined,
                 start_date: startDate || undefined,
                 end_date: endDate || undefined,
                 major_group_id: selectedMajorGroupId || undefined
             };
 
-            const response = await api.get('/purchasing/outsourcing/orders/', { params });
-            setOrders(response.data.filter(o => o.status !== 'COMPLETED' && o.status !== 'QUOTATION_COMPLETE'));
+            const response = await api.get('/purchasing/outsourcing/orders/', { params, signal: controller.signal });
+            const list = Array.isArray(response.data) ? response.data : [];
+            setHasMoreOrders(list.length === ORDERS_PAGE_SIZE);
+            if (append) {
+                setOrders(prev => {
+                    const seen = new Set(prev.map(o => o.id));
+                    return [...prev, ...list.filter(o => !seen.has(o.id))];
+                });
+            } else {
+                setOrders(list);
+            }
         } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
             console.error("Failed to fetch outsourcing orders", error);
         } finally {
-            setLoading(false);
+            if (append) setLoadingMoreOrders(false);
+            else setLoading(false);
         }
-    };
+    }, [debouncedSearchQuery, selectedPartnerId, startDate, endDate, selectedMajorGroupId, orders.length]);
 
-    const fetchCompletedOrders = async () => {
-        setLoading(true);
+    const fetchCompletedOrders = useCallback(async ({ append = false } = {}) => {
+        if (ordersAbortRef.current) ordersAbortRef.current.abort();
+        const controller = new AbortController();
+        ordersAbortRef.current = controller;
+
+        const skip = append ? orders.length : 0;
+        if (append) setLoadingMoreOrders(true);
+        else setLoading(true);
         try {
             const params = {
                 status: 'COMPLETED',
-                product_name: searchQuery || undefined,
+                skip,
+                limit: ORDERS_PAGE_SIZE,
+                product_name: debouncedSearchQuery || undefined,
                 partner_id: selectedPartnerId || undefined,
                 start_date: startDate || undefined,
                 end_date: endDate || undefined,
                 major_group_id: selectedMajorGroupId || undefined
             };
 
-            const response = await api.get('/purchasing/outsourcing/orders/', { params });
-            setOrders(response.data);
+            const response = await api.get('/purchasing/outsourcing/orders/', { params, signal: controller.signal });
+            const list = Array.isArray(response.data) ? response.data : [];
+            setHasMoreOrders(list.length === ORDERS_PAGE_SIZE);
+            if (append) {
+                setOrders(prev => {
+                    const seen = new Set(prev.map(o => o.id));
+                    return [...prev, ...list.filter(o => !seen.has(o.id))];
+                });
+            } else {
+                setOrders(list);
+            }
         } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
             console.error("Failed to fetch completed outsourcing orders", error);
         } finally {
-            setLoading(false);
+            if (append) setLoadingMoreOrders(false);
+            else setLoading(false);
         }
-    };
+    }, [debouncedSearchQuery, selectedPartnerId, startDate, endDate, selectedMajorGroupId, orders.length]);
+
+    useEffect(() => {
+        if (tabValue === 0) {
+            fetchPendingItems();
+        } else if (tabValue === 1) {
+            fetchOrders({ append: false });
+        } else {
+            fetchCompletedOrders({ append: false });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tabValue, debouncedSearchQuery, selectedPartnerId, startDate, endDate, selectedMajorGroupId]);
 
 
     const handleApprovalSubmit = async (order) => {
@@ -667,6 +723,17 @@ const OutsourcingPage = () => {
                             ))
                         )}
                     </ResizableTable>
+                    {!loading && (
+                        <LoadMoreFooter
+                            hasMore={hasMoreOrders}
+                            loadingMore={loadingMoreOrders}
+                            onLoadMore={() => {
+                                if (tabValue === 1) fetchOrders({ append: true });
+                                else fetchCompletedOrders({ append: true });
+                            }}
+                            loadedCount={orders.length}
+                        />
+                    )}
                 </>
             )}
 
@@ -722,6 +789,17 @@ const OutsourcingPage = () => {
                             ))
                         )}
                     </ResizableTable>
+                    {!loading && (
+                        <LoadMoreFooter
+                            hasMore={hasMoreOrders}
+                            loadingMore={loadingMoreOrders}
+                            onLoadMore={() => {
+                                if (tabValue === 1) fetchOrders({ append: true });
+                                else fetchCompletedOrders({ append: true });
+                            }}
+                            loadedCount={orders.length}
+                        />
+                    )}
                 </>
             )}
 

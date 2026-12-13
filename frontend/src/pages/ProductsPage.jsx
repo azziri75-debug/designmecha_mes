@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import api from '../lib/api';
 import { Plus, Search, Package, MoreHorizontal, X, Upload, FileText, Filter, Settings, Trash2, Edit2, Save, History, Bolt, Copy, Printer } from 'lucide-react';
 import CreatableSelect from 'react-select/creatable';
@@ -10,8 +10,11 @@ import ProcessGroupManager from '../components/ProcessGroupManager';
 import ResizableTh from '../components/ResizableTh';
 import ProcessChartTemplate from '../components/ProcessChartTemplate';
 import ProductModal from '../components/ProductModal';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { formatCurrency } from '../utils/currency';
 import { CurrencySelect } from '../components/CurrencySelect';
+
+const PRODUCTS_PAGE_SIZE = 50;
 
 
 const Card = ({ children, className }) => (
@@ -28,7 +31,11 @@ const ProductsPage = ({ type }) => {
     const [partners, setPartners] = useState([]);
     const [groups, setGroups] = useState([]); // Product Groups
     const [loading, setLoading] = useState(true);
+    const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
+    const [hasMoreProducts, setHasMoreProducts] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+    const productsAbortRef = useRef(null);
 
     // Product Modal State
     const [showProductModal, setShowProductModal] = useState(false);
@@ -128,10 +135,24 @@ const ProductsPage = ({ type }) => {
     }, [activeTab, type]);
 
     useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearchQuery(searchQuery);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
+
+    useEffect(() => {
+        return () => {
+            if (productsAbortRef.current) productsAbortRef.current.abort();
+        };
+    }, []);
+
+    useEffect(() => {
         if (activeTab === 'products') {
-            fetchProducts();
+            fetchProducts({ append: false });
         }
-    }, [activeTab, selectedPartnerId, selectedMajorGroupId, type]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, selectedPartnerId, selectedMajorGroupId, debouncedSearchQuery, type]);
 
     // [Fix] Sync price history and lazy-load BOM parts for expanded row / modal
     useEffect(() => {
@@ -182,24 +203,57 @@ const ProductsPage = ({ type }) => {
         }
     }, [showProductModal, productFormData.id, detailSubTab]);
 
-    const fetchProducts = async () => {
-        setLoading(true);
+    const fetchProducts = useCallback(async ({ append = false } = {}) => {
+        if (productsAbortRef.current) productsAbortRef.current.abort();
+        const controller = new AbortController();
+        productsAbortRef.current = controller;
+
+        const skip = append ? products.length : 0;
+        if (append) setLoadingMoreProducts(true);
+        else setLoading(true);
         try {
-            const params = { 
+            const params = {
+                skip,
+                limit: PRODUCTS_PAGE_SIZE,
                 partner_id: selectedPartnerId || undefined,
-                major_group_id: selectedMajorGroupId || undefined
+                exact_partner: selectedPartnerId ? true : undefined,
+                major_group_id: selectedMajorGroupId || undefined,
+                search: debouncedSearchQuery || undefined,
             };
             if (type && type !== 'PROCESSES') {
                 params.item_type = type;
             }
-            const res = await api.get('/product/products/', { params });
-            setProducts(res.data);
+            const res = await api.get('/product/products/', { params, signal: controller.signal });
+            const list = Array.isArray(res.data) ? res.data : [];
+            setHasMoreProducts(list.length === PRODUCTS_PAGE_SIZE);
+            if (append) {
+                setProducts(prev => {
+                    const seen = new Set(prev.map(p => p.id));
+                    return [...prev, ...list.filter(p => !seen.has(p.id))];
+                });
+            } else {
+                setProducts(list);
+            }
         } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
             console.error("Failed to fetch products", error);
         } finally {
-            setLoading(false);
+            if (append) setLoadingMoreProducts(false);
+            else setLoading(false);
         }
-    };
+    }, [selectedPartnerId, selectedMajorGroupId, debouncedSearchQuery, type, products.length]);
+
+    const partnerMap = useMemo(() => {
+        const map = new Map();
+        partners.forEach(p => map.set(p.id, p.name));
+        return map;
+    }, [partners]);
+
+    const groupMap = useMemo(() => {
+        const map = new Map();
+        groups.forEach(g => map.set(g.id, g));
+        return map;
+    }, [groups]);
 
     const fetchAllParts = async () => {
         try {
@@ -374,7 +428,7 @@ const ProductsPage = ({ type }) => {
 
             setShowProductModal(false);
             setProductFormData({});
-            fetchProducts();
+            fetchProducts({ append: false });
         } catch (error) {
             console.error("Failed to save product", error);
             alert("저장 실패: " + (error.response?.data?.detail || error.message));
@@ -456,7 +510,7 @@ const ProductsPage = ({ type }) => {
                 alert('성공적으로 공정과 BOM이 덮어씌워졌습니다.');
                 setIsCloneMode(false);
                 setTargetProductIds([]);
-                fetchProducts();
+                fetchProducts({ append: false });
             } catch (e) {
                 alert('복제 중 오류가 발생했습니다: ' + (e.response?.data?.detail || e.message));
             }
@@ -467,7 +521,7 @@ const ProductsPage = ({ type }) => {
         if (!window.confirm("정말 삭제하시겠습니까? 관련 재고나 공정 정보도 모두 삭제될 수 있습니다.")) return;
         try {
             await api.delete(`/product/products/${id}`);
-            fetchProducts();
+            fetchProducts({ append: false });
         } catch (error) {
             console.error("Failed to delete product", error);
             alert("삭제 실패: " + (error.response?.data?.detail || error.message));
@@ -604,7 +658,7 @@ const ProductsPage = ({ type }) => {
             await api.put(`/product/products/${selectedProduct.id}`, payload);
             alert("공정 설정이 저장되었습니다.");
             setShowProductModal(false);
-            fetchProducts();
+            fetchProducts({ append: false });
         } catch (error) {
             console.error("Failed to save routing", error);
             alert("저장 실패: " + (error.response?.data?.detail || error.message));
@@ -1002,32 +1056,7 @@ const ProductsPage = ({ type }) => {
                             <tbody className="divide-y divide-gray-700">
                                 {loading ? (
                                     <tr><td colSpan="9" className="text-center py-8">Loading...</td></tr>
-                                ) : (() => {
-                                    const q = searchQuery.toLowerCase();
-                                    const sorted = [...products]
-                                        .filter(p => {
-                                            // Search Query Filter
-                                            const matchesSearch = !q || (
-                                                (p.name || '').toLowerCase().includes(q) ||
-                                                (p.specification || '').toLowerCase().includes(q) ||
-                                                (partners.find(pt => pt.id === p.partner_id)?.name || '').toLowerCase().includes(q)
-                                            );
-
-                                            // Partner Selector Filter
-                                            const matchesPartner = !selectedPartnerId || p.partner_id === selectedPartnerId;
-
-                                            return matchesSearch && matchesPartner;
-                                        })
-                                        .sort((a, b) => {
-                                            const pa = partners.find(pt => pt.id === a.partner_id)?.name || '';
-                                            const pb = partners.find(pt => pt.id === b.partner_id)?.name || '';
-                                            if (pa !== pb) return pa.localeCompare(pb);
-                                            const ga = a.group_id ? (groups.find(g => g.id === a.group_id)?.name || '') : '';
-                                            const gb = b.group_id ? (groups.find(g => g.id === b.group_id)?.name || '') : '';
-                                            if (ga !== gb) return ga.localeCompare(gb);
-                                            return (a.name || '').localeCompare(b.name || '');
-                                        });
-                                    return sorted.length > 0 ? sorted.map((product) => (
+                                ) : products.length > 0 ? products.map((product) => (
                                         <React.Fragment key={product.id}>
                                             <tr
                                                 className={cn("hover:bg-gray-800/40 transition-colors border-b border-gray-800 text-gray-300 cursor-pointer group", isCloneMode && targetProductIds.includes(product.id) ? "bg-blue-900/30" : "")}
@@ -1048,14 +1077,14 @@ const ProductsPage = ({ type }) => {
                                                     </td>
                                                 )}
                                                 <td className="px-6 py-4">
-                                                    {partners.find(p => p.id === product.partner_id)?.name || '-'}
+                                                    {partnerMap.get(product.partner_id) || product.partner_name || '-'}
                                                 </td>
                                                 {type !== 'CONSUMABLE' && (
                                                     <td className="px-6 py-4 text-xs font-medium">
                                                         {(() => {
                                                             if (!product.group_id) return <span className="text-gray-600">-</span>;
-                                                            const minor = groups.find(g => g.id === product.group_id);
-                                                            const major = minor ? groups.find(g => g.id === minor.parent_id) : null;
+                                                            const minor = groupMap.get(product.group_id);
+                                                            const major = minor ? groupMap.get(minor.parent_id) : null;
                                                             if (major && minor) return <span className="text-blue-300">{major.name} &gt; {minor.name}</span>;
                                                             if (minor) return <span className="text-blue-300">{minor.name}</span>;
                                                             return <span className="text-gray-600">-</span>;
@@ -1390,11 +1419,18 @@ const ProductsPage = ({ type }) => {
                                         </React.Fragment>
                                     )) : (
                                         <tr><td colSpan={getColCount()} className="text-center py-8 text-gray-500">등록된 항목이 없습니다.</td></tr>
-                                    );
-                                })()
+                                    )
                                 }
                             </tbody>
                         </table>
+                        {!loading && (
+                            <LoadMoreFooter
+                                hasMore={hasMoreProducts}
+                                loadingMore={loadingMoreProducts}
+                                onLoadMore={() => fetchProducts({ append: true })}
+                                loadedCount={products.length}
+                            />
+                        )}
                     </div>
                 </Card>
             )}

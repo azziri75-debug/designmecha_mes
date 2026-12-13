@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 import shutil
 import os
 import uuid
@@ -11,7 +11,7 @@ import uuid
 from app.api import deps
 from app.models.quality import CustomerComplaint, ComplaintStatus, QualityDefect
 from app.schemas import quality as schemas
-from datetime import datetime
+from datetime import datetime, date
 from app.core.timezone import now_kst
 
 router = APIRouter()
@@ -28,6 +28,9 @@ if not os.path.exists(UPLOAD_DIR):
 async def read_defects(
     skip: int = 0,
     limit: int = 100,
+    status: Optional[str] = None,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     major_group_id: Optional[int] = None,
     db: AsyncSession = Depends(deps.get_db)
 ):
@@ -37,6 +40,13 @@ async def read_defects(
         selectinload(QualityDefect.plan_item)
     )
     
+    if status:
+        query = query.where(QualityDefect.status == status)
+    if start_date:
+        query = query.where(func.date(QualityDefect.defect_date) >= start_date)
+    if end_date:
+        query = query.where(func.date(QualityDefect.defect_date) <= end_date)
+
     if major_group_id:
         from app.models.product import Product, ProductGroup
         from app.models.production import ProductionPlanItem
@@ -47,7 +57,7 @@ async def read_defects(
                      .where(or_(ProductGroup.id == major_group_id, ProductGroup.parent_id == major_group_id))
         query = query.where(QualityDefect.id.in_(subquery))
 
-    query = query.order_by(desc(QualityDefect.defect_date)).offset(skip).limit(limit)
+    query = query.order_by(desc(QualityDefect.defect_date), desc(QualityDefect.id)).offset(skip).limit(limit)
     res = await db.execute(query)
     return res.scalars().all()
 

@@ -1755,8 +1755,10 @@ async def read_purchase_orders(
     skip: int = 0,
     limit: int = 5000,
     status: Optional[str] = None,
+    exclude_status: Optional[str] = None,
     purchase_type: Optional[str] = None,
     partner_id: Optional[int] = None,
+    product_name: Optional[str] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     customer_id: Optional[int] = None,
@@ -1791,10 +1793,23 @@ async def read_purchase_orders(
     )
     if status:
         query = query.where(PurchaseOrder.status == status)
+    if exclude_status:
+        query = query.where(PurchaseOrder.status != exclude_status)
     if purchase_type:
         query = query.where(PurchaseOrder.purchase_type == purchase_type)
     if partner_id:
         query = query.where(PurchaseOrder.partner_id == partner_id)
+    if product_name and product_name.strip():
+        like_q = f"%{product_name.strip()}%"
+        prod_subq = select(PurchaseOrderItem.purchase_order_id).join(Product).where(
+            or_(Product.name.ilike(like_q), Product.specification.ilike(like_q))
+        )
+        partner_subq = select(Partner.id).where(Partner.name.ilike(like_q))
+        query = query.where(or_(
+            PurchaseOrder.id.in_(prod_subq),
+            PurchaseOrder.order_no.ilike(like_q),
+            PurchaseOrder.partner_id.in_(partner_subq),
+        ))
     if start_date:
         if status == PurchaseStatus.COMPLETED or status == "COMPLETED":
             query = query.where(PurchaseOrder.actual_delivery_date >= start_date)
@@ -1816,7 +1831,7 @@ async def read_purchase_orders(
                      .where(or_(ProductGroup.id == major_group_id_int, ProductGroup.parent_id == major_group_id_int))
         query = query.where(PurchaseOrder.id.in_(subquery))
 
-    query = query.order_by(desc(PurchaseOrder.order_date)).offset(skip).limit(limit or 2000)
+    query = query.order_by(desc(PurchaseOrder.order_date), desc(PurchaseOrder.id)).offset(skip).limit(limit or 2000)
 
     result = await db.execute(query)
     pos = result.unique().scalars().all()
@@ -2176,7 +2191,9 @@ async def read_outsourcing_orders(
     skip: int = 0,
     limit: int = 5000,
     status: Optional[str] = None,
+    exclude_completed: bool = False,
     partner_id: Optional[int] = None,
+    product_name: Optional[str] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     customer_id: Optional[int] = None,
@@ -2208,8 +2225,25 @@ async def read_outsourcing_orders(
                 query = query.where(OutsourcingOrder.status.in_(["COMPLETED", "QUOTATION_COMPLETE"]))
             else:
                 query = query.where(OutsourcingOrder.status == status)
+        if exclude_completed:
+            query = query.where(OutsourcingOrder.status.not_in(["COMPLETED", "QUOTATION_COMPLETE"]))
         if partner_id:
             query = query.where(OutsourcingOrder.partner_id == partner_id)
+        if product_name and product_name.strip():
+            like_q = f"%{product_name.strip()}%"
+            item_subq = select(OutsourcingOrderItem.outsourcing_order_id).outerjoin(Product).where(
+                or_(
+                    Product.name.ilike(like_q),
+                    Product.specification.ilike(like_q),
+                    OutsourcingOrderItem.process_name.ilike(like_q),
+                )
+            )
+            partner_subq = select(Partner.id).where(Partner.name.ilike(like_q))
+            query = query.where(or_(
+                OutsourcingOrder.id.in_(item_subq),
+                OutsourcingOrder.order_no.ilike(like_q),
+                OutsourcingOrder.partner_id.in_(partner_subq),
+            ))
         if start_date:
             if status == OutsourcingStatus.COMPLETED or status == "COMPLETED":
                 query = query.where(OutsourcingOrder.actual_delivery_date >= start_date)
@@ -2231,7 +2265,7 @@ async def read_outsourcing_orders(
                          .where(or_(ProductGroup.id == major_group_id_int, ProductGroup.parent_id == major_group_id_int))
             query = query.where(OutsourcingOrder.id.in_(subquery))
 
-        query = query.order_by(desc(OutsourcingOrder.order_date)).offset(skip).limit(limit or 2000)
+        query = query.order_by(desc(OutsourcingOrder.order_date), desc(OutsourcingOrder.id)).offset(skip).limit(limit or 2000)
 
         result = await db.execute(query)
         oos = result.unique().scalars().all()

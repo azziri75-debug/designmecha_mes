@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../lib/api';
 import { Plus, Search, Calendar, AlertTriangle, CheckCircle, MoreHorizontal, Edit, Trash2 } from 'lucide-react';
 import { cn } from '../lib/utils';
@@ -6,6 +6,9 @@ import { Card } from '../components/ui/card';
 import DefectRegistrationModal from '../components/DefectRegistrationModal';
 import DefectDetailModal from '../components/DefectDetailModal';
 import ResizableTable from '../components/ResizableTable';
+import LoadMoreFooter from '../components/LoadMoreFooter';
+
+const DEFECTS_PAGE_SIZE = 50;
 
 const QUALITY_COLS_OCCURRED = [
     { key: 'date',     label: '발생일시',   width: 150 },
@@ -31,6 +34,9 @@ const QualityPage = () => {
     const [activeTab, setActiveTab] = useState('occurred'); // occurred, resolved
     const [defects, setDefects] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadingMoreDefects, setLoadingMoreDefects] = useState(false);
+    const [hasMoreDefects, setHasMoreDefects] = useState(false);
+    const defectsAbortRef = useRef(null);
     // Modals
     const [showRegModal, setShowRegModal] = useState(false);
     const [showDetailModal, setShowDetailModal] = useState(false);
@@ -42,12 +48,51 @@ const QualityPage = () => {
     const [selectedMajorGroupId, setSelectedMajorGroupId] = useState('');
     const [groups, setGroups] = useState([]);
 
+    const fetchDefects = useCallback(async ({ append = false } = {}) => {
+        if (defectsAbortRef.current) defectsAbortRef.current.abort();
+        const controller = new AbortController();
+        defectsAbortRef.current = controller;
+
+        const skip = append ? defects.length : 0;
+        if (append) setLoadingMoreDefects(true);
+        else setLoading(true);
+        try {
+            const status = activeTab === 'occurred' ? 'OCCURRED' : 'RESOLVED';
+            const params = { status, skip, limit: DEFECTS_PAGE_SIZE };
+            if (startDate) params.start_date = startDate;
+            if (endDate) params.end_date = endDate;
+            if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
+
+            const res = await api.get('/quality/defects/', { params, signal: controller.signal });
+            const list = Array.isArray(res.data) ? res.data : [];
+            setHasMoreDefects(list.length === DEFECTS_PAGE_SIZE);
+            if (append) {
+                setDefects(prev => {
+                    const seen = new Set(prev.map(d => d.id));
+                    return [...prev, ...list.filter(d => !seen.has(d.id))];
+                });
+            } else {
+                setDefects(list);
+            }
+        } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+            console.error("Failed to fetch defects", error);
+        } finally {
+            if (append) setLoadingMoreDefects(false);
+            else setLoading(false);
+        }
+    }, [activeTab, startDate, endDate, selectedMajorGroupId, defects.length]);
+
     useEffect(() => {
         fetchGroups();
+        return () => {
+            if (defectsAbortRef.current) defectsAbortRef.current.abort();
+        };
     }, []);
 
     useEffect(() => {
-        fetchDefects();
+        fetchDefects({ append: false });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTab, startDate, endDate, selectedMajorGroupId]);
 
     const fetchGroups = async () => {
@@ -59,30 +104,12 @@ const QualityPage = () => {
         }
     };
 
-    const fetchDefects = async () => {
-        setLoading(true);
-        try {
-            const status = activeTab === 'occurred' ? 'OCCURRED' : 'RESOLVED';
-            const params = { status };
-            if (startDate) params.start_date = startDate;
-            if (endDate) params.end_date = endDate;
-            if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
-
-            const res = await api.get('/quality/defects/', { params });
-            setDefects(res.data);
-        } catch (error) {
-            console.error("Failed to fetch defects", error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
     const handleDelete = async (id) => {
         if (!window.confirm("정말로 삭제하시겠습니까?")) return;
         try {
             await api.delete(`/quality/defects/${id}`);
             alert("삭제되었습니다.");
-            fetchDefects();
+            fetchDefects({ append: false });
         } catch (error) {
             console.error("Delete failed", error);
             alert("삭제 실패");
@@ -164,7 +191,7 @@ const QualityPage = () => {
                     />
                 </div>
                 <button
-                    onClick={() => fetchDefects()}
+                    onClick={() => fetchDefects({ append: false })}
                     className="px-4 py-2 bg-gray-700 text-white rounded hover:bg-gray-600 text-sm flex items-center gap-2"
                 >
                     <Search className="w-4 h-4" />
@@ -234,6 +261,14 @@ const QualityPage = () => {
                                 ))
                         )}
                     </ResizableTable>
+                    {!loading && (
+                        <LoadMoreFooter
+                            hasMore={hasMoreDefects}
+                            loadingMore={loadingMoreDefects}
+                            onLoadMore={() => fetchDefects({ append: true })}
+                            loadedCount={defects.length}
+                        />
+                    )}
                 </div>
             </Card>
 
@@ -242,7 +277,7 @@ const QualityPage = () => {
                 onClose={() => setShowRegModal(false)}
                 onSuccess={() => {
                     setShowRegModal(false);
-                    fetchDefects();
+                    fetchDefects({ append: false });
                 }}
             />
 
@@ -256,7 +291,7 @@ const QualityPage = () => {
                 onSuccess={() => {
                     setShowDetailModal(false);
                     setSelectedDefect(null);
-                    fetchDefects();
+                    fetchDefects({ append: false });
                 }}
             />
         </div>

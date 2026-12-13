@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -23,6 +23,9 @@ import OrderModal from '../components/OrderModal';
 import StockProductionModal from '../components/StockProductionModal';
 import ConsumableOrderModal from '../components/ConsumableOrderModal';
 import OrderReceiveModal from '../components/OrderReceiveModal';
+import LoadMoreFooter from '../components/LoadMoreFooter';
+
+const ORDERS_PAGE_SIZE = 50;
 
 
 const PENDING_COLS = [
@@ -123,6 +126,10 @@ const PurchasePage = ({ type }) => {
 
     // Filter states
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+    const [hasMoreOrders, setHasMoreOrders] = useState(false);
+    const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
+    const ordersAbortRef = useRef(null);
 
     const handleResize = (setFn) => (column) => (newWidth) => {
         setFn(prev => {
@@ -149,20 +156,113 @@ const PurchasePage = ({ type }) => {
     useEffect(() => {
         fetchPartners();
         fetchGroups();
+        return () => {
+            if (ordersAbortRef.current) ordersAbortRef.current.abort();
+        };
     }, []);
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearchQuery(searchQuery);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
+
+    const fetchOrders = useCallback(async ({ append = false } = {}) => {
+        if (ordersAbortRef.current) ordersAbortRef.current.abort();
+        const controller = new AbortController();
+        ordersAbortRef.current = controller;
+
+        const skip = append ? orders.length : 0;
+        if (append) setLoadingMoreOrders(true);
+        else setLoading(true);
+        try {
+            const params = {
+                purchase_type: type,
+                exclude_status: 'COMPLETED',
+                skip,
+                limit: ORDERS_PAGE_SIZE,
+                product_name: debouncedSearchQuery || undefined,
+                partner_id: selectedPartnerId || undefined,
+                start_date: startDate || undefined,
+                end_date: endDate || undefined,
+                major_group_id: selectedMajorGroupId || undefined
+            };
+
+            const response = await api.get('/purchasing/purchase/orders', { params, signal: controller.signal });
+            const list = Array.isArray(response.data) ? response.data : [];
+            setHasMoreOrders(list.length === ORDERS_PAGE_SIZE);
+            if (append) {
+                setOrders(prev => {
+                    const seen = new Set(prev.map(o => o.id));
+                    return [...prev, ...list.filter(o => !seen.has(o.id))];
+                });
+            } else {
+                setOrders(list);
+            }
+        } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+            console.error("Failed to fetch purchase orders", error);
+        } finally {
+            if (append) setLoadingMoreOrders(false);
+            else setLoading(false);
+        }
+    }, [type, debouncedSearchQuery, selectedPartnerId, startDate, endDate, selectedMajorGroupId, orders.length]);
+
+    const fetchCompletedOrders = useCallback(async ({ append = false } = {}) => {
+        if (ordersAbortRef.current) ordersAbortRef.current.abort();
+        const controller = new AbortController();
+        ordersAbortRef.current = controller;
+
+        const skip = append ? orders.length : 0;
+        if (append) setLoadingMoreOrders(true);
+        else setLoading(true);
+        try {
+            const params = {
+                status: 'COMPLETED',
+                purchase_type: type,
+                skip,
+                limit: ORDERS_PAGE_SIZE,
+                product_name: debouncedSearchQuery || undefined,
+                partner_id: selectedPartnerId || undefined,
+                start_date: startDate || undefined,
+                end_date: endDate || undefined,
+                major_group_id: selectedMajorGroupId || undefined
+            };
+
+            const response = await api.get('/purchasing/purchase/orders', { params, signal: controller.signal });
+            const list = Array.isArray(response.data) ? response.data : [];
+            setHasMoreOrders(list.length === ORDERS_PAGE_SIZE);
+            if (append) {
+                setOrders(prev => {
+                    const seen = new Set(prev.map(o => o.id));
+                    return [...prev, ...list.filter(o => !seen.has(o.id))];
+                });
+            } else {
+                setOrders(list);
+            }
+        } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+            console.error("Failed to fetch completed orders", error);
+        } finally {
+            if (append) setLoadingMoreOrders(false);
+            else setLoading(false);
+        }
+    }, [type, debouncedSearchQuery, selectedPartnerId, startDate, endDate, selectedMajorGroupId, orders.length]);
 
     useEffect(() => {
         if (type === 'CONSUMABLE') {
             if (tabValue === 0) fetchPendingItems();
-            else if (tabValue === 1) fetchOrders();
-            else fetchCompletedOrders();
+            else if (tabValue === 1) fetchOrders({ append: false });
+            else fetchCompletedOrders({ append: false });
         } else {
             if (tabValue === 0) fetchPendingItems();
             else if (tabValue === 1) fetchMrpItems();
-            else if (tabValue === 2) fetchOrders();
-            else fetchCompletedOrders();
+            else if (tabValue === 2) fetchOrders({ append: false });
+            else fetchCompletedOrders({ append: false });
         }
-    }, [tabValue, type, searchQuery, selectedPartnerId, startDate, endDate, selectedMajorGroupId]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tabValue, type, debouncedSearchQuery, selectedPartnerId, startDate, endDate, selectedMajorGroupId]);
 
 
     const fetchMrpItems = async () => {
@@ -198,49 +298,6 @@ const PurchasePage = ({ type }) => {
             setPartners(res.data);
         } catch (err) {
             console.error("Fetch partners failed", err);
-        }
-    };
-
-    const fetchOrders = async () => {
-        setLoading(true);
-        try {
-            const params = { 
-                purchase_type: type,
-                product_name: searchQuery || undefined,
-                partner_id: selectedPartnerId || undefined,
-                start_date: startDate || undefined,
-                end_date: endDate || undefined,
-                major_group_id: selectedMajorGroupId || undefined
-            };
-
-            const response = await api.get('/purchasing/purchase/orders', { params });
-            setOrders(response.data.filter(o => o.status !== 'COMPLETED'));
-        } catch (error) {
-            console.error("Failed to fetch purchase orders", error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const fetchCompletedOrders = async () => {
-        setLoading(true);
-        try {
-            const params = { 
-                status: 'COMPLETED', 
-                purchase_type: type,
-                product_name: searchQuery || undefined,
-                partner_id: selectedPartnerId || undefined,
-                start_date: startDate || undefined,
-                end_date: endDate || undefined,
-                major_group_id: selectedMajorGroupId || undefined
-            };
-
-            const response = await api.get('/purchasing/purchase/orders', { params });
-            setOrders(response.data);
-        } catch (error) {
-            console.error("Failed to fetch completed orders", error);
-        } finally {
-            setLoading(false);
         }
     };
 
@@ -923,6 +980,18 @@ const PurchasePage = ({ type }) => {
                             ))
                         )}
                     </ResizableTable>
+                    {!loading && (
+                        <LoadMoreFooter
+                            hasMore={hasMoreOrders}
+                            loadingMore={loadingMoreOrders}
+                            onLoadMore={() => {
+                                const isActiveTab = type === 'CONSUMABLE' ? tabValue === 1 : tabValue === 2;
+                                if (isActiveTab) fetchOrders({ append: true });
+                                else fetchCompletedOrders({ append: true });
+                            }}
+                            loadedCount={orders.length}
+                        />
+                    )}
                 </>
             )}
 
@@ -1006,6 +1075,18 @@ const PurchasePage = ({ type }) => {
                             ))
                         )}
                     </ResizableTable>
+                    {!loading && (
+                        <LoadMoreFooter
+                            hasMore={hasMoreOrders}
+                            loadingMore={loadingMoreOrders}
+                            onLoadMore={() => {
+                                const isActiveTab = type === 'CONSUMABLE' ? tabValue === 1 : tabValue === 2;
+                                if (isActiveTab) fetchOrders({ append: true });
+                                else fetchCompletedOrders({ append: true });
+                            }}
+                            loadedCount={orders.length}
+                        />
+                    )}
                 </>
             )}
 
@@ -1068,6 +1149,18 @@ const PurchasePage = ({ type }) => {
                             ))
                         )}
                     </ResizableTable>
+                    {!loading && (
+                        <LoadMoreFooter
+                            hasMore={hasMoreOrders}
+                            loadingMore={loadingMoreOrders}
+                            onLoadMore={() => {
+                                const isActiveTab = type === 'CONSUMABLE' ? tabValue === 1 : tabValue === 2;
+                                if (isActiveTab) fetchOrders({ append: true });
+                                else fetchCompletedOrders({ append: true });
+                            }}
+                            loadedCount={orders.length}
+                        />
+                    )}
                 </>
             )}
                 </div>

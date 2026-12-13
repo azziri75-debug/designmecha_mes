@@ -1,5 +1,5 @@
 from typing import List, Optional, Union
-from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import desc, or_, func
 from sqlalchemy.future import select
@@ -160,7 +160,7 @@ async def read_estimates(
     if end_date:
         query = query.where(Estimate.estimate_date <= end_date)
 
-    query = query.order_by(desc(Estimate.estimate_date)).offset(skip).limit(limit or 5000)
+    query = query.order_by(desc(Estimate.estimate_date), desc(Estimate.id)).offset(skip).limit(limit or 5000)
 
     result = await db.execute(query)
     estimates = result.scalars().all()
@@ -656,9 +656,9 @@ async def read_orders(
             query = query.where(SalesOrder.order_date <= end_date)
 
     if date_type == "delivery":
-        query = query.order_by(desc(SalesOrder.delivery_date)).offset(skip).limit(limit or 5000)
+        query = query.order_by(desc(SalesOrder.delivery_date), desc(SalesOrder.id)).offset(skip).limit(limit or 5000)
     else:
-        query = query.order_by(desc(SalesOrder.order_date)).offset(skip).limit(limit or 5000)
+        query = query.order_by(desc(SalesOrder.order_date), desc(SalesOrder.id)).offset(skip).limit(limit or 5000)
     
     result = await db.execute(query)
     orders = result.scalars().all()
@@ -1970,64 +1970,85 @@ async def batch_complete_order(
 @router.get("/delivery-status", response_model=List[schemas.DeliveryStatusResponse])
 @router.get("/delivery-status/", response_model=List[schemas.DeliveryStatusResponse], include_in_schema=False)
 async def read_delivery_status(
+    response: Response,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     partner_name: Optional[str] = None,
     major_group_id: Optional[int] = None,
     status: Optional[str] = None,
     date_type: Optional[str] = "order", # order or delivery
+    hide_completed: bool = False,
+    skip: int = 0,
+    limit: Optional[int] = None,
     db: AsyncSession = Depends(deps.get_db)
 ):
     """
     납품 현황 조회를 위한 수주 목록 (배송 이력 포함)
     """
-    query = select(SalesOrder).options(
-        # partner (required by SalesOrder schema)
-        selectinload(SalesOrder.partner),
-        # items -> product (required by SalesOrderItem schema)
-        selectinload(SalesOrder.items).selectinload(SalesOrderItem.product),
-        # delivery_histories -> items -> order_item -> product + override_partner
-        selectinload(SalesOrder.delivery_histories).options(
-            selectinload(DeliveryHistory.items).selectinload(
-                DeliveryHistoryItem.order_item
-            ).selectinload(SalesOrderItem.product),
-            joinedload(DeliveryHistory.override_partner),
-        ),
-    )
+    base_query = select(SalesOrder)
 
     # 1. Date Type Filtering
     if date_type == "delivery":
-        # 실제납품일 기준: delivery_histories.delivery_date 필터 (서브쿼리)
         if start_date or end_date:
             dh_subq = select(DeliveryHistory.order_id)
             if start_date:
                 dh_subq = dh_subq.where(DeliveryHistory.delivery_date >= start_date)
             if end_date:
                 dh_subq = dh_subq.where(DeliveryHistory.delivery_date <= end_date)
-            query = query.where(SalesOrder.id.in_(dh_subq))
-        # 납품일 기준 정렬: 최근 납품 이력 기준이 복잡하므로 수주일 내림차순 유지
-        query = query.order_by(desc(SalesOrder.order_date))
+            base_query = base_query.where(SalesOrder.id.in_(dh_subq))
     else:
-        # 수주일 기준
         if start_date:
-            query = query.where(SalesOrder.order_date >= start_date)
+            base_query = base_query.where(SalesOrder.order_date >= start_date)
         if end_date:
-            query = query.where(SalesOrder.order_date <= end_date)
-        # 2. Ordering
-        query = query.order_by(desc(SalesOrder.order_date))
+            base_query = base_query.where(SalesOrder.order_date <= end_date)
 
     if partner_name:
-        query = query.join(Partner).where(Partner.name.ilike(f"%{partner_name}%"))
+        partner_subq = select(Partner.id).where(Partner.name.ilike(f"%{partner_name}%"))
+        base_query = base_query.where(SalesOrder.partner_id.in_(partner_subq))
     if major_group_id:
         from app.models.product import ProductGroup
         subquery = select(SalesOrderItem.order_id).join(Product).join(ProductGroup, Product.group_id == ProductGroup.id)\
                      .where(or_(ProductGroup.id == major_group_id, ProductGroup.parent_id == major_group_id))
-        query = query.where(SalesOrder.id.in_(subquery))
+        base_query = base_query.where(SalesOrder.id.in_(subquery))
     if status and status != 'ALL':
         if status == OrderStatus.DELIVERED or status == "DELIVERED":
-            query = query.where(SalesOrder.status.in_([OrderStatus.DELIVERED, OrderStatus.DELIVERY_COMPLETED]))
+            base_query = base_query.where(SalesOrder.status.in_([OrderStatus.DELIVERED, OrderStatus.DELIVERY_COMPLETED]))
         else:
-            query = query.where(SalesOrder.status == status)
+            base_query = base_query.where(SalesOrder.status == status)
+    if hide_completed:
+        base_query = base_query.where(SalesOrder.status.not_in([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]))
+
+    # Total count header for paginated UI
+    count_subq = base_query.with_only_columns(SalesOrder.id).subquery()
+    total_count = int((await db.execute(select(func.count()).select_from(count_subq))).scalar() or 0)
+    response.headers["X-Total-Count"] = str(total_count)
+
+    query = base_query.options(
+        # partner (required by SalesOrder schema)
+        selectinload(SalesOrder.partner).options(noload(Partner.contacts)),
+        # items -> product (required by SalesOrderItem schema)
+        selectinload(SalesOrder.items).selectinload(SalesOrderItem.product).options(
+            noload(Product.standard_processes),
+            noload(Product.bom_items),
+            noload(Product.price_history),
+        ),
+        # delivery_histories -> items -> order_item -> product + override_partner
+        selectinload(SalesOrder.delivery_histories).options(
+            selectinload(DeliveryHistory.items).selectinload(
+                DeliveryHistoryItem.order_item
+            ).selectinload(SalesOrderItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+            joinedload(DeliveryHistory.override_partner).options(noload(Partner.contacts)),
+        ),
+    ).order_by(desc(SalesOrder.order_date), desc(SalesOrder.id))
+
+    if skip > 0:
+        query = query.offset(skip)
+    if limit is not None:
+        query = query.limit(limit)
 
     result = await db.execute(query)
     orders = result.scalars().unique().all()

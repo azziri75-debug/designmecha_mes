@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { safeParseJSON } from '../lib/utils';
 import api from '../lib/api';
 import { Plus, Search, FileText, Calendar, DollarSign, User, Package, Save, Download, Printer, X, Globe } from 'lucide-react';
@@ -10,7 +10,10 @@ import OrderModal from '../components/OrderModal';
 import EstimateSheetModal from '../components/EstimateSheetModal';
 import ExportQuotationPrintModal from '../components/ExportQuotationPrintModal';
 import ResizableTable from '../components/ResizableTable';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import { formatCurrency } from '../utils/currency';
+
+const SALES_PAGE_SIZE = 50;
 
 const Card = ({ children, className }) => (
     <div className={cn("bg-gray-800 rounded-xl border border-gray-700", className)}>
@@ -50,7 +53,12 @@ const SalesPage = () => {
     const [estimates, setEstimates] = useState([]);
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [hasMoreEstimates, setHasMoreEstimates] = useState(false);
+    const [loadingMoreEstimates, setLoadingMoreEstimates] = useState(false);
+    const [hasMoreOrders, setHasMoreOrders] = useState(false);
+    const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
     const [partners, setPartners] = useState([]); // For filters
+    const fetchAbortRef = useRef(null);
 
     // Modal States
     const [showEstimateModal, setShowEstimateModal] = useState(false);
@@ -96,6 +104,7 @@ const SalesPage = () => {
     const [statusFilter, setStatusFilter] = useState('');
     const [selectedPartnerId, setSelectedPartnerId] = useState("");
     const [searchQuery, setSearchQuery] = useState("");
+    const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
     const [selectedMajorGroupId, setSelectedMajorGroupId] = useState("");
     const [groups, setGroups] = useState([]);
 
@@ -103,16 +112,101 @@ const SalesPage = () => {
     useEffect(() => {
         fetchPartners();
         fetchGroups();
+        return () => {
+            if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {
-        if (activeTab === 'estimates') {
-            fetchEstimates();
-        } else {
-            fetchOrders();
+        const timer = setTimeout(() => {
+            setDebouncedSearchQuery(searchQuery);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchQuery]);
+
+    const fetchEstimates = useCallback(async ({ append = false } = {}) => {
+        if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        const controller = new AbortController();
+        fetchAbortRef.current = controller;
+
+        const skip = append ? estimates.length : 0;
+        if (append) setLoadingMoreEstimates(true);
+        else setLoading(true);
+        try {
+            const params = { skip, limit: SALES_PAGE_SIZE };
+            if (startDate) params.start_date = startDate;
+            if (endDate) params.end_date = endDate;
+            if (statusFilter) params.status = statusFilter;
+            if (selectedPartnerId) params.partner_id = selectedPartnerId;
+            if (debouncedSearchQuery) params.product_name = debouncedSearchQuery;
+            if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
+
+            const res = await api.get('/sales/estimates/', { params, signal: controller.signal });
+            const list = Array.isArray(res.data) ? res.data : [];
+            setHasMoreEstimates(list.length === SALES_PAGE_SIZE);
+            if (append) {
+                setEstimates(prev => {
+                    const seen = new Set(prev.map(e => e.id));
+                    return [...prev, ...list.filter(e => !seen.has(e.id))];
+                });
+            } else {
+                setEstimates(list);
+            }
+        } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+            console.error("Failed to fetch estimates", error);
+        } finally {
+            if (append) setLoadingMoreEstimates(false);
+            else setLoading(false);
         }
-    }, [activeTab, startDate, endDate, statusFilter, selectedPartnerId, searchQuery, selectedMajorGroupId]);
+    }, [startDate, endDate, statusFilter, selectedPartnerId, debouncedSearchQuery, selectedMajorGroupId, estimates.length]);
+
+    const fetchOrders = useCallback(async ({ append = false } = {}) => {
+        if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        const controller = new AbortController();
+        fetchAbortRef.current = controller;
+
+        const skip = append ? orders.length : 0;
+        if (append) setLoadingMoreOrders(true);
+        else setLoading(true);
+        try {
+            const params = { skip, limit: SALES_PAGE_SIZE };
+            if (startDate) params.start_date = startDate;
+            if (endDate) params.end_date = endDate;
+            if (statusFilter) params.status = statusFilter;
+            if (selectedPartnerId) params.partner_id = selectedPartnerId;
+            if (debouncedSearchQuery) params.product_name = debouncedSearchQuery;
+            if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
+
+            const res = await api.get('/sales/orders/', { params, signal: controller.signal });
+            const list = Array.isArray(res.data) ? res.data : [];
+            setHasMoreOrders(list.length === SALES_PAGE_SIZE);
+            if (append) {
+                setOrders(prev => {
+                    const seen = new Set(prev.map(o => o.id));
+                    return [...prev, ...list.filter(o => !seen.has(o.id))];
+                });
+            } else {
+                setOrders(list);
+            }
+        } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+            console.error("Failed to fetch orders", error);
+        } finally {
+            if (append) setLoadingMoreOrders(false);
+            else setLoading(false);
+        }
+    }, [startDate, endDate, statusFilter, selectedPartnerId, debouncedSearchQuery, selectedMajorGroupId, orders.length]);
+
+    useEffect(() => {
+        if (activeTab === 'estimates') {
+            fetchEstimates({ append: false });
+        } else {
+            fetchOrders({ append: false });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, startDate, endDate, statusFilter, selectedPartnerId, debouncedSearchQuery, selectedMajorGroupId]);
 
     // Note: Re-fetching on filter change
 
@@ -134,48 +228,6 @@ const SalesPage = () => {
         }
     };
 
-    const fetchEstimates = async () => {
-        setLoading(true);
-        try {
-            const params = {};
-            if (startDate) params.start_date = startDate;
-            if (endDate) params.end_date = endDate;
-            if (statusFilter) params.status = statusFilter;
-            if (selectedPartnerId) params.partner_id = selectedPartnerId;
-            if (searchQuery) params.product_name = searchQuery;
-            if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
-
-
-            const res = await api.get('/sales/estimates/', { params });
-            setEstimates(res.data);
-        } catch (error) {
-            console.error("Failed to fetch estimates", error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const fetchOrders = async () => {
-        setLoading(true);
-        try {
-            const params = {};
-            if (startDate) params.start_date = startDate;
-            if (endDate) params.end_date = endDate;
-            if (statusFilter) params.status = statusFilter;
-            if (selectedPartnerId) params.partner_id = selectedPartnerId;
-            if (searchQuery) params.product_name = searchQuery;
-            if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
-
-
-            const res = await api.get('/sales/orders/', { params });
-            setOrders(res.data);
-        } catch (error) {
-            console.error("Failed to fetch orders", error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
     const handleEdit = (estimate) => {
         setEditingEstimate(estimate);
         setShowEstimateModal(true);
@@ -186,7 +238,7 @@ const SalesPage = () => {
         try {
             await api.delete(`/sales/estimates/${estimateId}`);
             alert("삭제되었습니다.");
-            fetchEstimates();
+            fetchEstimates({ append: false });
         } catch (error) {
             console.error("Delete failed", error);
             alert("삭제 실패");
@@ -203,7 +255,7 @@ const SalesPage = () => {
         try {
             await api.delete(`/sales/orders/${orderId}`);
             alert("삭제되었습니다.");
-            fetchOrders();
+            fetchOrders({ append: false });
         } catch (error) {
             console.error("Delete failed", error);
             alert("삭제 실패");
@@ -685,6 +737,12 @@ const SalesPage = () => {
                                 <tr><td colSpan={activeTab === 'estimates' ? ESTIMATE_COLS.length : ORDER_COLS.length} className="px-6 py-12 text-center text-gray-500">데이터가 없습니다.</td></tr>
                             )}
                         </ResizableTable>
+                        <LoadMoreFooter
+                            hasMore={activeTab === 'estimates' ? hasMoreEstimates : hasMoreOrders}
+                            loadingMore={activeTab === 'estimates' ? loadingMoreEstimates : loadingMoreOrders}
+                            onLoadMore={() => activeTab === 'estimates' ? fetchEstimates({ append: true }) : fetchOrders({ append: true })}
+                            loadedCount={activeTab === 'estimates' ? estimates.length : orders.length}
+                        />
                     </div>
                 )}
             </Card>
@@ -711,7 +769,7 @@ const SalesPage = () => {
                     setShowEstimateModal(false);
                     setEditingEstimate(null);
                 }}
-                onSuccess={fetchEstimates}
+                onSuccess={() => fetchEstimates({ append: false })}
                 partners={partners}
                 estimateToEdit={editingEstimate}
             />
@@ -722,7 +780,7 @@ const SalesPage = () => {
                     setShowOrderModal(false);
                     setEditingOrder(null);
                 }}
-                onSuccess={fetchOrders}
+                onSuccess={() => fetchOrders({ append: false })}
                 partners={partners}
                 orderToEdit={editingOrder}
             />
@@ -734,7 +792,7 @@ const SalesPage = () => {
                     setSheetEstimate(null);
                 }}
                 estimate={sheetEstimate}
-                onSave={fetchEstimates}
+                onSave={() => fetchEstimates({ append: false })}
             />
         </div>
     );
