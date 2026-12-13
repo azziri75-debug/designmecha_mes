@@ -8,6 +8,7 @@ from datetime import date
 from app.api.deps import get_db
 from app.models.inventory import Stock, StockProduction, StockProductionStatus, StockProductionOrder
 from app.models.product import Product, ProductProcess, BOM
+from app.models.basics import Partner
 from app.schemas.inventory import (
     StockResponse, StockUpdate,
     StockProductionResponse, StockProductionCreate, StockProductionUpdate,
@@ -187,6 +188,44 @@ def _build_wip_and_reservation_subqueries(target_product_col):
     return so_wait_subq, so_active_subq, sp_wait_subq, sp_active_subq, reserved_subq
 
 
+def _serialize_product_simple(product) -> Optional[dict]:
+    if not product:
+        return None
+    return {
+        "id": product.id,
+        "group_id": product.group_id,
+        "partner_id": product.partner_id,
+        "name": product.name,
+        "specification": product.specification,
+        "material": product.material,
+        "unit": product.unit or "EA",
+        "drawing_file": product.drawing_file,
+        "note": product.note,
+        "item_type": product.item_type,
+        "recent_price": product.recent_price if product.recent_price is not None else 0.0,
+        "price_currency": product.price_currency or "KRW",
+    }
+
+
+def _serialize_partner_lite(partner) -> Optional[dict]:
+    if not partner:
+        return None
+    return {
+        "id": partner.id,
+        "name": partner.name,
+        "partner_type": partner.partner_type if partner.partner_type is not None else ["CUSTOMER"],
+        "registration_number": partner.registration_number,
+        "representative": partner.representative,
+        "address": partner.address,
+        "phone": partner.phone,
+        "fax": partner.fax,
+        "email": partner.email,
+        "attachment_file": partner.attachment_file,
+        "description": partner.description,
+        "contacts": [],
+    }
+
+
 def _format_stock_dict(product, stock_obj, so_wait, so_active, sp_wait, sp_active, reserved_val, has_bom=False):
     current_qty = stock_obj.current_quantity if stock_obj else 0
     producing_so = (so_wait or 0) + (so_active or 0)
@@ -208,7 +247,7 @@ def _format_stock_dict(product, stock_obj, so_wait, so_active, sp_wait, sp_activ
         "in_production_quantity": producing_total,
         "location": stock_obj.location if stock_obj else None,
         "updated_at": stock_obj.updated_at if stock_obj else None,
-        "product": product,
+        "product": _serialize_product_simple(product),
         "producing_total": producing_total,
         "producing_so": producing_so,
         "producing_sp": producing_sp,
@@ -244,10 +283,12 @@ async def read_stocks(
         noload(Product.price_history)
     )
 
+    explicit_pids = None
     if product_ids:
         try:
             id_list = [int(pid.strip()) for pid in product_ids.split(",") if pid.strip().isdigit()]
             if id_list:
+                explicit_pids = id_list
                 query = query.where(Product.id.in_(id_list))
         except Exception:
             pass
@@ -270,6 +311,127 @@ async def read_stocks(
 
     query = query.where(or_(Product.item_type != 'CONSUMABLE', Product.item_type.is_(None)))
 
+    finished_so_statuses = [OrderStatus.DELIVERED, OrderStatus.DELIVERY_COMPLETED, OrderStatus.CANCELLED]
+    finished_plan_statuses = ['COMPLETED', 'CANCELED']
+    finished_sp_statuses = [StockProductionStatus.COMPLETED, StockProductionStatus.CANCELLED]
+
+    planned_order_product_exists = (
+        select(ProductionPlanItem.id)
+        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+        .where(
+            ProductionPlan.order_id == SalesOrder.id,
+            ProductionPlan.status != 'CANCELED',
+            ProductionPlanItem.product_id == SalesOrderItem.product_id,
+        )
+        .exists()
+    )
+    rem_so_expr = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.delivered_quantity, 0)
+    planned_sp_exists = (
+        select(ProductionPlanItem.id)
+        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+        .where(
+            ProductionPlan.status != 'CANCELED',
+            ProductionPlanItem.product_id == StockProduction.product_id,
+            or_(
+                ProductionPlan.stock_production_id == StockProduction.id,
+                (StockProduction.order_id.is_not(None)) & (ProductionPlan.stock_production_order_id == StockProduction.order_id),
+            ),
+        )
+        .exists()
+    )
+
+    def _build_wip_queries(target_pids: Optional[List[int]]):
+        so_wait_q = (
+            select(
+                SalesOrderItem.product_id,
+                func.coalesce(func.sum(case((rem_so_expr > 0, rem_so_expr), else_=0)), 0),
+            )
+            .join(SalesOrder, SalesOrderItem.order_id == SalesOrder.id)
+            .where(
+                SalesOrderItem.product_id.is_not(None),
+                SalesOrder.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PARTIALLY_DELIVERED]),
+                ~planned_order_product_exists,
+            )
+            .group_by(SalesOrderItem.product_id)
+        )
+        active_plan_q = (
+            select(
+                ProductionPlanItem.plan_id,
+                ProductionPlanItem.product_id,
+                ProductionPlan.order_id,
+                ProductionPlan.stock_production_id,
+                ProductionPlan.stock_production_order_id,
+                func.max(ProductionPlanItem.quantity),
+            )
+            .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+            .outerjoin(SalesOrder, ProductionPlan.order_id == SalesOrder.id)
+            .where(
+                ProductionPlan.status.not_in(finished_plan_statuses),
+                ProductionPlanItem.status.not_in(finished_plan_statuses),
+                or_(
+                    ProductionPlan.order_id.is_(None),
+                    SalesOrder.status.not_in(finished_so_statuses),
+                ),
+            )
+            .group_by(
+                ProductionPlanItem.plan_id,
+                ProductionPlanItem.product_id,
+                ProductionPlan.order_id,
+                ProductionPlan.stock_production_id,
+                ProductionPlan.stock_production_order_id,
+            )
+        )
+        sp_wait_q = (
+            select(
+                StockProduction.product_id,
+                func.coalesce(func.sum(StockProduction.quantity), 0),
+            )
+            .where(
+                StockProduction.status.not_in(finished_sp_statuses),
+                ~planned_sp_exists,
+            )
+            .group_by(StockProduction.product_id)
+        )
+        if target_pids:
+            so_wait_q = so_wait_q.where(SalesOrderItem.product_id.in_(target_pids))
+            active_plan_q = active_plan_q.where(ProductionPlanItem.product_id.in_(target_pids))
+            sp_wait_q = sp_wait_q.where(StockProduction.product_id.in_(target_pids))
+        return so_wait_q, active_plan_q, sp_wait_q
+
+    if hide_empty:
+        so_wait_q, active_plan_q, sp_wait_q = _build_wip_queries(explicit_pids)
+        so_wait_map = {pid: int(val or 0) for pid, val in (await db.execute(so_wait_q)).all()}
+        so_active_map = {}
+        sp_active_map = {}
+        for _plan_id, pid, order_id, sp_id, spo_id, qty in (await db.execute(active_plan_q)).all():
+            q = int(qty or 0)
+            if order_id is not None:
+                so_active_map[pid] = so_active_map.get(pid, 0) + q
+            if sp_id is not None or spo_id is not None:
+                sp_active_map[pid] = sp_active_map.get(pid, 0) + q
+        sp_wait_map = {pid: int(val or 0) for pid, val in (await db.execute(sp_wait_q)).all()}
+
+        pos_stock_stmt = select(Stock.product_id).where(Stock.current_quantity > 0)
+        if explicit_pids:
+            pos_stock_stmt = pos_stock_stmt.where(Stock.product_id.in_(explicit_pids))
+        pos_stock_pids = set((await db.execute(pos_stock_stmt)).scalars().all())
+        non_empty_pids = (
+            pos_stock_pids
+            | {pid for pid, val in so_wait_map.items() if val > 0}
+            | {pid for pid, val in so_active_map.items() if val > 0}
+            | {pid for pid, val in sp_wait_map.items() if val > 0}
+            | {pid for pid, val in sp_active_map.items() if val > 0}
+        )
+        if not non_empty_pids:
+            return []
+        query = query.where(Product.id.in_(non_empty_pids))
+
+    query = query.order_by(Product.name.asc(), Product.id.asc())
+    if skip > 0:
+        query = query.offset(skip)
+    if limit is not None:
+        query = query.limit(limit)
+
     result = await db.execute(query)
     rows = result.all()
     if not rows:
@@ -285,106 +447,18 @@ async def read_stocks(
     pid_list = list(seen_pids)
     filter_pids = pid_list if len(pid_list) <= 500 else None
 
-    finished_so_statuses = [OrderStatus.DELIVERED, OrderStatus.DELIVERY_COMPLETED, OrderStatus.CANCELLED]
-    finished_plan_statuses = ['COMPLETED', 'CANCELED']
-    finished_sp_statuses = [StockProductionStatus.COMPLETED, StockProductionStatus.CANCELLED]
-
-    # 1. SO Wait: 미계획 수주의 잔여 미납 수량 (품목별 일괄 GROUP BY)
-    planned_order_product_exists = (
-        select(ProductionPlanItem.id)
-        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
-        .where(
-            ProductionPlan.order_id == SalesOrder.id,
-            ProductionPlan.status != 'CANCELED',
-            ProductionPlanItem.product_id == SalesOrderItem.product_id,
-        )
-        .exists()
-    )
-    rem_so_expr = SalesOrderItem.quantity - func.coalesce(SalesOrderItem.delivered_quantity, 0)
-    so_wait_stmt = (
-        select(
-            SalesOrderItem.product_id,
-            func.coalesce(func.sum(case((rem_so_expr > 0, rem_so_expr), else_=0)), 0),
-        )
-        .join(SalesOrder, SalesOrderItem.order_id == SalesOrder.id)
-        .where(
-            SalesOrderItem.product_id.is_not(None),
-            SalesOrder.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.PARTIALLY_DELIVERED]),
-            ~planned_order_product_exists,
-        )
-        .group_by(SalesOrderItem.product_id)
-    )
-    if filter_pids:
-        so_wait_stmt = so_wait_stmt.where(SalesOrderItem.product_id.in_(filter_pids))
-    so_wait_map = {pid: int(val or 0) for pid, val in (await db.execute(so_wait_stmt)).all()}
-
-    # 2 & 4. SO Active & SP Active: 진행중 생산계획의 (plan_id, product_id)별 순생산 목표수량
-    active_plan_stmt = (
-        select(
-            ProductionPlanItem.plan_id,
-            ProductionPlanItem.product_id,
-            ProductionPlan.order_id,
-            ProductionPlan.stock_production_id,
-            ProductionPlan.stock_production_order_id,
-            func.max(ProductionPlanItem.quantity),
-        )
-        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
-        .outerjoin(SalesOrder, ProductionPlan.order_id == SalesOrder.id)
-        .where(
-            ProductionPlan.status.not_in(finished_plan_statuses),
-            ProductionPlanItem.status.not_in(finished_plan_statuses),
-            or_(
-                ProductionPlan.order_id.is_(None),
-                SalesOrder.status.not_in(finished_so_statuses),
-            ),
-        )
-        .group_by(
-            ProductionPlanItem.plan_id,
-            ProductionPlanItem.product_id,
-            ProductionPlan.order_id,
-            ProductionPlan.stock_production_id,
-            ProductionPlan.stock_production_order_id,
-        )
-    )
-    if filter_pids:
-        active_plan_stmt = active_plan_stmt.where(ProductionPlanItem.product_id.in_(filter_pids))
-    so_active_map = {}
-    sp_active_map = {}
-    for _plan_id, pid, order_id, sp_id, spo_id, qty in (await db.execute(active_plan_stmt)).all():
-        q = int(qty or 0)
-        if order_id is not None:
-            so_active_map[pid] = so_active_map.get(pid, 0) + q
-        if sp_id is not None or spo_id is not None:
-            sp_active_map[pid] = sp_active_map.get(pid, 0) + q
-
-    # 3. SP Wait: 미계획 재고생산 요청 수량 (일괄 GROUP BY)
-    planned_sp_exists = (
-        select(ProductionPlanItem.id)
-        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
-        .where(
-            ProductionPlan.status != 'CANCELED',
-            ProductionPlanItem.product_id == StockProduction.product_id,
-            or_(
-                ProductionPlan.stock_production_id == StockProduction.id,
-                (StockProduction.order_id.is_not(None)) & (ProductionPlan.stock_production_order_id == StockProduction.order_id),
-            ),
-        )
-        .exists()
-    )
-    sp_wait_stmt = (
-        select(
-            StockProduction.product_id,
-            func.coalesce(func.sum(StockProduction.quantity), 0),
-        )
-        .where(
-            StockProduction.status.not_in(finished_sp_statuses),
-            ~planned_sp_exists,
-        )
-        .group_by(StockProduction.product_id)
-    )
-    if filter_pids:
-        sp_wait_stmt = sp_wait_stmt.where(StockProduction.product_id.in_(filter_pids))
-    sp_wait_map = {pid: int(val or 0) for pid, val in (await db.execute(sp_wait_stmt)).all()}
+    if not hide_empty:
+        so_wait_q, active_plan_q, sp_wait_q = _build_wip_queries(filter_pids)
+        so_wait_map = {pid: int(val or 0) for pid, val in (await db.execute(so_wait_q)).all()}
+        so_active_map = {}
+        sp_active_map = {}
+        for _plan_id, pid, order_id, sp_id, spo_id, qty in (await db.execute(active_plan_q)).all():
+            q = int(qty or 0)
+            if order_id is not None:
+                so_active_map[pid] = so_active_map.get(pid, 0) + q
+            if sp_id is not None or spo_id is not None:
+                sp_active_map[pid] = sp_active_map.get(pid, 0) + q
+        sp_wait_map = {pid: int(val or 0) for pid, val in (await db.execute(sp_wait_q)).all()}
 
     # 5. Reserved Quantity: 미납 수주의 생산계획 선점 수량 (일괄 GROUP BY)
     reserved_stmt = (
@@ -439,10 +513,6 @@ async def read_stocks(
             continue
         final_stocks.append(stock_data)
 
-    if limit is not None:
-        return final_stocks[skip : skip + limit]
-    if skip > 0:
-        return final_stocks[skip:]
     return final_stocks
 
 
@@ -1135,14 +1205,22 @@ async def read_production_orders(
     partner_id: Optional[int] = None,
     product_name: Optional[str] = None,
     major_group_id: Optional[int] = None,
+    skip: int = 0,
+    limit: Optional[int] = None,
     db: AsyncSession = Depends(get_db)
 ):
     """재고생산 주문 목록 (헤더 + 품목 포함)"""
     query = select(StockProductionOrder).options(
-        selectinload(StockProductionOrder.partner),
-        selectinload(StockProductionOrder.items).selectinload(StockProduction.product),
-        selectinload(StockProductionOrder.items).selectinload(StockProduction.partner),
-    ).order_by(desc(StockProductionOrder.created_at))
+        selectinload(StockProductionOrder.partner).options(noload(Partner.contacts)),
+        selectinload(StockProductionOrder.items).options(
+            selectinload(StockProduction.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+            selectinload(StockProduction.partner).options(noload(Partner.contacts)),
+        ),
+    ).order_by(desc(StockProductionOrder.created_at), desc(StockProductionOrder.id))
 
     if partner_id:
         query = query.where(StockProductionOrder.partner_id == partner_id)
@@ -1174,9 +1252,44 @@ async def read_production_orders(
             )
         query = query.where(StockProductionOrder.id.in_(grp_subq))
 
+    if skip > 0:
+        query = query.offset(skip)
+    if limit is not None:
+        query = query.limit(limit)
 
     result = await db.execute(query)
-    return result.scalars().all()
+    orders = result.scalars().all()
+    serialized = []
+    for order in orders:
+        serialized.append({
+            "id": order.id,
+            "order_no": order.order_no,
+            "partner_id": order.partner_id,
+            "request_date": order.request_date,
+            "note": order.note,
+            "created_at": order.created_at,
+            "partner": _serialize_partner_lite(order.partner),
+            "items": [
+                {
+                    "id": it.id,
+                    "order_id": it.order_id,
+                    "production_no": it.production_no,
+                    "batch_no": it.batch_no,
+                    "product_id": it.product_id,
+                    "partner_id": it.partner_id,
+                    "quantity": it.quantity,
+                    "request_date": it.request_date,
+                    "target_date": it.target_date,
+                    "status": it.status,
+                    "note": it.note,
+                    "created_at": it.created_at,
+                    "product": _serialize_product_simple(it.product),
+                    "partner": _serialize_partner_lite(it.partner),
+                }
+                for it in (order.items or [])
+            ],
+        })
+    return serialized
 
 
 

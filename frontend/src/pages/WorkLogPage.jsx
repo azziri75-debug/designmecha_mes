@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Box, Typography, Button, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, IconButton, Collapse, TextField, Select, MenuItem, FormControl, InputLabel } from '@mui/material';
 import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, KeyboardArrowDown, KeyboardArrowUp, AttachFile as AttachFileIcon, TrendingUp as PerformanceIcon, List as ListIcon, Save as SaveIcon } from '@mui/icons-material';
 import { Download as DownloadIcon } from 'lucide-react';
@@ -9,6 +9,7 @@ import api from '../lib/api';
 import useSSE from '../hooks/useSSE';
 import { cn, safeParseJSON } from '../lib/utils';
 import ResizableTable from '../components/ResizableTable';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 import WorkLogModal from '../components/WorkLogModal';
 import FileViewerModal from '../components/FileViewerModal';
 import { Tabs, Tab } from '@mui/material';
@@ -66,26 +67,81 @@ const WorkLogPage = () => {
     const [fileViewerOpen, setFileViewerOpen] = useState(false);
     const [currentFilesToView, setCurrentFilesToView] = useState([]);
 
+    const LOGS_PAGE_SIZE = 50;
+
     const [tabValue, setTabValue] = useState(0);
     const [performanceData, setPerformanceData] = useState([]);
     const [loadingLogs, setLoadingLogs] = useState(true);
-    const [loadingPerf, setLoadingPerf] = useState(true);
+    const [loadingMoreLogs, setLoadingMoreLogs] = useState(false);
+    const [hasMoreLogs, setHasMoreLogs] = useState(false);
+    const [loadingPerf, setLoadingPerf] = useState(false);
+    const [logDetailsCache, setLogDetailsCache] = useState({});
+    const [loadingDetailIds, setLoadingDetailIds] = useState({});
+    const logsAbortRef = useRef(null);
 
-    // Table Resize States
+    const fetchWorkLogs = useCallback(async ({ append = false } = {}) => {
+        if (logsAbortRef.current) logsAbortRef.current.abort();
+        const controller = new AbortController();
+        logsAbortRef.current = controller;
 
-
-
-    const fetchWorkLogs = async () => {
-        setLoadingLogs(true);
+        const skip = append ? workLogs.length : 0;
+        if (append) {
+            setLoadingMoreLogs(true);
+        } else {
+            setLoadingLogs(true);
+            setLogDetailsCache({});
+        }
         try {
-            const response = await api.get('/production/work-logs');
-            setWorkLogs(response.data);
+            const params = {
+                lite: true,
+                skip,
+                limit: LOGS_PAGE_SIZE,
+            };
+            if (startDate) params.start_date = startDate;
+            if (endDate) params.end_date = endDate;
+            if (selectedWorker) params.worker_id = selectedWorker;
+
+            const response = await api.get('/production/work-logs', {
+                params,
+                signal: controller.signal,
+            });
+            const list = Array.isArray(response.data) ? response.data : [];
+            setHasMoreLogs(list.length === LOGS_PAGE_SIZE);
+            if (append) {
+                setWorkLogs(prev => {
+                    const seen = new Set(prev.map(l => l.id));
+                    return [...prev, ...list.filter(l => !seen.has(l.id))];
+                });
+            } else {
+                setWorkLogs(list);
+            }
         } catch (error) {
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
             console.error("Failed to fetch work logs", error);
         } finally {
-            setLoadingLogs(false);
+            if (append) setLoadingMoreLogs(false);
+            else setLoadingLogs(false);
         }
-    };
+    }, [startDate, endDate, selectedWorker, workLogs.length]);
+
+    const loadWorkLogDetail = useCallback(async (logId) => {
+        if (logDetailsCache[logId]) return logDetailsCache[logId];
+        setLoadingDetailIds(prev => ({ ...prev, [logId]: true }));
+        try {
+            const res = await api.get(`/production/work-logs/${logId}`);
+            setLogDetailsCache(prev => ({ ...prev, [logId]: res.data }));
+            return res.data;
+        } catch (error) {
+            console.error("Failed to fetch work log detail", error);
+            return null;
+        } finally {
+            setLoadingDetailIds(prev => {
+                const next = { ...prev };
+                delete next[logId];
+                return next;
+            });
+        }
+    }, [logDetailsCache]);
 
     const fetchStaffList = async () => {
         try {
@@ -96,7 +152,7 @@ const WorkLogPage = () => {
         }
     };
 
-    const fetchPerformanceData = async () => {
+    const fetchPerformanceData = useCallback(async () => {
         setLoadingPerf(true);
         try {
             const params = new URLSearchParams();
@@ -111,33 +167,35 @@ const WorkLogPage = () => {
         } finally {
             setLoadingPerf(false);
         }
-    };
+    }, [startDate, endDate, selectedWorker]);
 
     useEffect(() => {
-        fetchWorkLogs();
         fetchStaffList();
+        return () => {
+            if (logsAbortRef.current) logsAbortRef.current.abort();
+        };
     }, []);
 
     useEffect(() => {
-        fetchPerformanceData();
+        fetchWorkLogs({ append: false });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [startDate, endDate, selectedWorker]);
 
-    // SSE: 작업일지 등록/수정 시 목록 자동 갱신
+    useEffect(() => {
+        if (tabValue === 1) {
+            fetchPerformanceData();
+        }
+    }, [tabValue, fetchPerformanceData]);
+
+    // SSE: 작업일지 등록/수정 시 활성 탭 목록 자동 갱신
     useSSE((eventType) => {
         if (eventType === 'production_updated') {
-            fetchWorkLogs();
-            fetchPerformanceData();
+            fetchWorkLogs({ append: false });
+            if (tabValue === 1) fetchPerformanceData();
         }
     });
 
-    // Filter logic for work logs (client-side for now as before)
-    const filteredLogs = workLogs.filter(log => {
-        let match = true;
-        if (startDate && log.work_date < startDate) match = false;
-        if (endDate && log.work_date > endDate) match = false;
-        if (selectedWorker && log.worker_id !== Number(selectedWorker)) match = false;
-        return match;
-    });
+    const filteredLogs = workLogs;
 
     const handleViewFiles = (files) => {
         let parsedFiles = files;
@@ -160,8 +218,9 @@ const WorkLogPage = () => {
         setModalOpen(true);
     };
 
-    const handleEditClick = (log) => {
-        setSelectedLog(log);
+    const handleEditClick = async (log) => {
+        const fullLog = await loadWorkLogDetail(log.id);
+        setSelectedLog(fullLog || log);
         setModalOpen(true);
     };
 
@@ -170,8 +229,8 @@ const WorkLogPage = () => {
         try {
             await api.delete(`/production/work-logs/${id}`);
             alert('삭제되었습니다.');
-            fetchWorkLogs();
-            fetchPerformanceData(); // Also refresh performance
+            fetchWorkLogs({ append: false });
+            if (tabValue === 1) fetchPerformanceData();
         } catch (error) {
             console.error("Failed to delete work log", error);
             alert('삭제 실패: ' + (error.response?.data?.detail || error.message));
@@ -179,8 +238,8 @@ const WorkLogPage = () => {
     };
 
     const handleSuccess = () => {
-        fetchWorkLogs();
-        fetchPerformanceData();
+        fetchWorkLogs({ append: false });
+        if (tabValue === 1) fetchPerformanceData();
     };
 
     const handleDownloadExcel = async () => {
@@ -379,27 +438,40 @@ const WorkLogPage = () => {
             <Card className="p-0 overflow-hidden min-h-[500px]">
                 <div className="overflow-x-auto p-3">
                     {tabValue === 0 ? (
-                        <ResizableTable
-                            columns={LOG_COLS}
-                            className="w-full text-left text-sm"
-                            theadClassName="bg-gray-800/80 text-gray-400 font-semibold text-xs uppercase tracking-wider border-b border-gray-700"
-                            thClassName="px-4 py-3"
-                        >
-                            {loadingLogs ? (
-                                <tr><td colSpan={LOG_COLS.length} className="px-4 py-12 text-center text-gray-400 animate-pulse">데이터 로딩 중...</td></tr>
-                            ) : filteredLogs.length === 0 ? (
-                                <tr><td colSpan={LOG_COLS.length} className="px-4 py-12 text-center text-gray-500">등록된 (또는 검색된) 작업일지가 없습니다.</td></tr>
-                            ) : (
-                                filteredLogs.map(log => (
-                                    <WorkLogRow
-                                        key={log.id}
-                                        log={log}
-                                        onEdit={() => handleEditClick(log)}
-                                        onDelete={() => handleDeleteClick(log.id)}
-                                    />
-                                ))
+                        <>
+                            <ResizableTable
+                                columns={LOG_COLS}
+                                className="w-full text-left text-sm"
+                                theadClassName="bg-gray-800/80 text-gray-400 font-semibold text-xs uppercase tracking-wider border-b border-gray-700"
+                                thClassName="px-4 py-3"
+                            >
+                                {loadingLogs ? (
+                                    <tr><td colSpan={LOG_COLS.length} className="px-4 py-12 text-center text-gray-400 animate-pulse">데이터 로딩 중...</td></tr>
+                                ) : filteredLogs.length === 0 ? (
+                                    <tr><td colSpan={LOG_COLS.length} className="px-4 py-12 text-center text-gray-500">등록된 (또는 검색된) 작업일지가 없습니다.</td></tr>
+                                ) : (
+                                    filteredLogs.map(log => (
+                                        <WorkLogRow
+                                            key={log.id}
+                                            log={log}
+                                            detailLog={logDetailsCache[log.id]}
+                                            loadingDetail={!!loadingDetailIds[log.id]}
+                                            onLoadDetail={() => loadWorkLogDetail(log.id)}
+                                            onEdit={() => handleEditClick(log)}
+                                            onDelete={() => handleDeleteClick(log.id)}
+                                        />
+                                    ))
+                                )}
+                            </ResizableTable>
+                            {!loadingLogs && (
+                                <LoadMoreFooter
+                                    hasMore={hasMoreLogs}
+                                    loadingMore={loadingMoreLogs}
+                                    onLoadMore={() => fetchWorkLogs({ append: true })}
+                                    loadedCount={filteredLogs.length}
+                                />
                             )}
-                        </ResizableTable>
+                        </>
                     ) : (
                         <>
                             <div className="flex justify-end mb-3">
@@ -435,10 +507,21 @@ const WorkLogPage = () => {
     );
 };
 
-const WorkLogRow = ({ log, onEdit, onDelete }) => {
+const WorkLogRow = ({ log, detailLog, loadingDetail, onLoadDetail, onEdit, onDelete }) => {
     const [open, setOpen] = useState(false);
     const [fileViewerOpen, setFileViewerOpen] = useState(false);
     const [currentFiles, setCurrentFiles] = useState([]);
+
+    const displayLog = detailLog || log;
+    const itemCount = log.item_count ?? displayLog.items?.length ?? 0;
+
+    const handleToggle = () => {
+        const nextOpen = !open;
+        setOpen(nextOpen);
+        if (nextOpen && !detailLog && itemCount > 0) {
+            onLoadDetail?.();
+        }
+    };
 
     const openFiles = (rawFiles) => {
         let files = rawFiles;
@@ -458,16 +541,16 @@ const WorkLogRow = ({ log, onEdit, onDelete }) => {
                     "hover:bg-gray-800/40 transition-colors cursor-pointer select-none divide-x divide-gray-700/30 text-gray-300",
                     open && "bg-gray-800/30"
                 )}
-                onClick={() => setOpen(!open)}
+                onClick={handleToggle}
             >
                 <td className="px-4 py-4 w-[50px] text-center">
-                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>
+                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); handleToggle(); }}>
                         {open ? <KeyboardArrowUp /> : <KeyboardArrowDown />}
                     </IconButton>
                 </td>
                 <td className="px-4 py-4 font-bold text-gray-200">{log.work_date}</td>
                 <td className="px-4 py-4 text-gray-300">{log.worker?.name || '<미지정>'}</td>
-                <td className="px-4 py-4 font-semibold text-blue-400">{log.items?.length || 0}건</td>
+                <td className="px-4 py-4 font-semibold text-blue-400">{itemCount}건</td>
                 <td className="px-4 py-4">
                     <span className="truncate max-w-[300px]" title={log.note}>{log.note || '-'}</span>
                 </td>
@@ -503,10 +586,12 @@ const WorkLogRow = ({ log, onEdit, onDelete }) => {
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-gray-700 text-gray-300">
-                                        {(!log.items || log.items.length === 0) ? (
+                                        {loadingDetail ? (
+                                            <tr><td colSpan={9} className="px-3 py-8 text-center text-gray-400 animate-pulse">세부 작업 내역을 불러오는 중...</td></tr>
+                                        ) : (!displayLog.items || displayLog.items.length === 0) ? (
                                             <tr><td colSpan={9} className="px-3 py-8 text-center text-gray-500">세부 작업 내역이 없습니다.</td></tr>
                                         ) : (
-                                            log.items.map(item => {
+                                            displayLog.items.map(item => {
                                                 const isInternal = !item.plan_item_id && !item.plan_item;
                                                 const attachFiles = (() => {
                                                     // 공정별 첨부(item.attachment_file) 우선, 없으면 WorkLog 헤더(log.attachment_file) fallback

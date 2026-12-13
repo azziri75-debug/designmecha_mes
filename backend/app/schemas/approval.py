@@ -78,6 +78,7 @@ class ApprovalDocumentResponse(ApprovalDocumentBase):
     updated_at: Optional[datetime] = None
     steps: List[ApprovalStepResponse] = []
     attachments: List[ApprovalAttachmentResponse] = []
+    attachment_count: Optional[int] = None
     
     class Config:
         from_attributes = True

@@ -2445,11 +2445,266 @@ async def update_production_plan_item(
 
 # --- Work Log Endpoints ---
 
+def _serialize_staff_simple(staff_obj) -> Optional[dict]:
+    if not staff_obj:
+        return None
+    return {
+        "id": staff_obj.id,
+        "name": staff_obj.name,
+        "role": staff_obj.role,
+        "main_duty": staff_obj.main_duty,
+        "phone": staff_obj.phone,
+        "is_active": staff_obj.is_active if staff_obj.is_active is not None else True,
+        "user_type": staff_obj.user_type or "USER",
+        "login_id": staff_obj.login_id,
+        "department": staff_obj.department,
+        "email": staff_obj.email,
+        "join_date": staff_obj.join_date,
+        "menu_permissions": staff_obj.menu_permissions if staff_obj.menu_permissions is not None else [],
+        "stamp_image": None,
+        "is_sysadmin": staff_obj.is_sysadmin or False,
+        "can_access_external": staff_obj.can_access_external or False,
+        "can_view_others": staff_obj.can_view_others or False,
+        "staff_no": staff_obj.staff_no,
+        "is_accounting": staff_obj.is_accounting or False,
+        "department_id": staff_obj.department_id,
+        "extension": staff_obj.extension,
+    }
+
+
+def _serialize_partner_simple(partner_obj) -> Optional[dict]:
+    if not partner_obj:
+        return None
+    return {
+        "id": partner_obj.id,
+        "name": partner_obj.name,
+        "partner_type": partner_obj.partner_type if partner_obj.partner_type is not None else ["CUSTOMER"],
+        "fax": partner_obj.fax,
+    }
+
+
+def _serialize_partner_lite(partner_obj) -> Optional[dict]:
+    if not partner_obj:
+        return None
+    return {
+        "id": partner_obj.id,
+        "name": partner_obj.name,
+        "partner_type": partner_obj.partner_type if partner_obj.partner_type is not None else ["CUSTOMER"],
+        "registration_number": partner_obj.registration_number,
+        "representative": partner_obj.representative,
+        "address": partner_obj.address,
+        "phone": partner_obj.phone,
+        "fax": partner_obj.fax,
+        "email": partner_obj.email,
+        "attachment_file": partner_obj.attachment_file,
+        "description": partner_obj.description,
+        "contacts": [],
+    }
+
+
+def _serialize_product_lite(product_obj) -> Optional[dict]:
+    if not product_obj:
+        return None
+    return {
+        "id": product_obj.id,
+        "group_id": product_obj.group_id,
+        "partner_id": product_obj.partner_id,
+        "name": product_obj.name,
+        "specification": product_obj.specification,
+        "material": product_obj.material,
+        "unit": product_obj.unit or "EA",
+        "drawing_file": product_obj.drawing_file,
+        "note": product_obj.note,
+        "item_type": product_obj.item_type,
+        "recent_price": product_obj.recent_price if product_obj.recent_price is not None else 0.0,
+        "price_currency": product_obj.price_currency or "KRW",
+        "standard_processes": [],
+        "bom_items": [],
+        "price_history": [],
+    }
+
+
+def _serialize_product_simple(product_obj) -> Optional[dict]:
+    if not product_obj:
+        return None
+    return {
+        "id": product_obj.id,
+        "group_id": product_obj.group_id,
+        "partner_id": product_obj.partner_id,
+        "name": product_obj.name,
+        "specification": product_obj.specification,
+        "material": product_obj.material,
+        "unit": product_obj.unit or "EA",
+        "drawing_file": product_obj.drawing_file,
+        "note": product_obj.note,
+        "item_type": product_obj.item_type,
+        "recent_price": product_obj.recent_price if product_obj.recent_price is not None else 0.0,
+        "price_currency": product_obj.price_currency or "KRW",
+    }
+
+
+def _serialize_work_log_detail(log: WorkLog) -> dict:
+    serialized_items = []
+    for item in (log.items or []):
+        pi = item.plan_item
+        plan_item_dict = None
+        if pi is not None:
+            plan = pi.plan
+            plan_dict = None
+            if plan is not None:
+                order_dict = None
+                if plan.order is not None:
+                    order_dict = {
+                        "id": plan.order.id,
+                        "order_no": plan.order.order_no,
+                        "partner_id": plan.order.partner_id,
+                        "order_date": plan.order.order_date,
+                        "delivery_date": plan.order.delivery_date,
+                        "actual_delivery_date": plan.order.actual_delivery_date,
+                        "delivery_method": plan.order.delivery_method,
+                        "transaction_date": plan.order.transaction_date,
+                        "total_amount": plan.order.total_amount,
+                        "note": plan.order.note,
+                        "status": plan.order.status,
+                        "attachment_file": plan.order.attachment_file,
+                        "created_at": plan.order.created_at,
+                        "partner": _serialize_partner_simple(plan.order.partner),
+                    }
+                sp_dict = None
+                if plan.stock_production is not None:
+                    sp = plan.stock_production
+                    sp_dict = {
+                        "id": sp.id,
+                        "order_id": sp.order_id,
+                        "production_no": sp.production_no,
+                        "batch_no": sp.batch_no,
+                        "product_id": sp.product_id,
+                        "partner_id": sp.partner_id,
+                        "quantity": sp.quantity,
+                        "request_date": sp.request_date,
+                        "target_date": sp.target_date,
+                        "status": sp.status,
+                        "note": sp.note,
+                        "created_at": sp.created_at,
+                        "product": _serialize_product_simple(sp.product),
+                        "partner": _serialize_partner_lite(sp.partner),
+                    }
+                spo_dict = None
+                if plan.stock_production_order is not None:
+                    spo = plan.stock_production_order
+                    spo_dict = {
+                        "id": spo.id,
+                        "order_no": spo.order_no,
+                        "partner_id": spo.partner_id,
+                        "request_date": spo.request_date,
+                        "note": spo.note,
+                        "created_at": spo.created_at,
+                        "partner": _serialize_partner_lite(spo.partner),
+                    }
+                plan_dict = {
+                    "id": plan.id,
+                    "plan_date": plan.plan_date,
+                    "status": plan.status,
+                    "actual_completion_date": plan.actual_completion_date,
+                    "attachment_file": plan.attachment_file,
+                    "sheet_metadata": plan.sheet_metadata,
+                    "order_id": plan.order_id,
+                    "stock_production_id": plan.stock_production_id,
+                    "stock_production_order_id": plan.stock_production_order_id,
+                    "created_at": plan.created_at,
+                    "updated_at": plan.updated_at,
+                    "order": order_dict,
+                    "stock_production": sp_dict,
+                    "stock_production_order": spo_dict,
+                }
+            eq_dict = None
+            if pi.equipment is not None:
+                eq = pi.equipment
+                eq_dict = {
+                    "id": eq.id,
+                    "name": eq.name,
+                    "code": eq.code,
+                    "spec": eq.spec,
+                    "status": eq.status,
+                    "purchase_date": eq.purchase_date,
+                    "location": eq.location,
+                    "is_active": eq.is_active if eq.is_active is not None else True,
+                }
+            plan_item_dict = {
+                "id": pi.id,
+                "plan_id": pi.plan_id,
+                "product_id": pi.product_id,
+                "process_name": pi.process_name,
+                "sequence": pi.sequence,
+                "course_type": pi.course_type or "INTERNAL",
+                "quantity": pi.quantity if pi.quantity is not None else 1,
+                "gross_quantity": pi.gross_quantity if pi.gross_quantity is not None else 0,
+                "stock_use_quantity": pi.stock_use_quantity if pi.stock_use_quantity is not None else 0,
+                "stock_deducted": bool(pi.stock_deducted),
+                "partner_name": pi.partner_name,
+                "work_center": pi.work_center,
+                "estimated_time": pi.estimated_time,
+                "start_date": pi.start_date,
+                "end_date": pi.end_date,
+                "worker_id": pi.worker_id,
+                "equipment_id": pi.equipment_id,
+                "note": pi.note,
+                "status": pi.status,
+                "cost": pi.cost if pi.cost is not None else 0.0,
+                "unit_price": pi.unit_price if pi.unit_price is not None else 0.0,
+                "attachment_file": pi.attachment_file,
+                "product": _serialize_product_lite(pi.product),
+                "plan": plan_dict,
+                "equipment": eq_dict,
+                "worker": _serialize_staff_simple(pi.worker),
+                "purchase_items": [],
+                "outsourcing_items": [],
+                "completed_quantity": getattr(pi, "completed_quantity", 0) or 0,
+            }
+        wl_ref = {
+            "id": log.id,
+            "work_date": log.work_date,
+            "attachment_file": log.attachment_file,
+        }
+        serialized_items.append({
+            "id": item.id,
+            "work_log_id": item.work_log_id,
+            "plan_item_id": item.plan_item_id,
+            "worker_id": item.worker_id,
+            "start_time": item.start_time,
+            "end_time": item.end_time,
+            "good_quantity": item.good_quantity if item.good_quantity is not None else 0,
+            "bad_quantity": item.bad_quantity if item.bad_quantity is not None else 0,
+            "unit_price": item.unit_price if item.unit_price is not None else 0.0,
+            "note": item.note,
+            "attachment_file": item.attachment_file,
+            "work_log": wl_ref,
+            "worker": _serialize_staff_simple(item.worker),
+            "plan_item": plan_item_dict,
+        })
+    return {
+        "id": log.id,
+        "work_date": log.work_date,
+        "worker_id": log.worker_id,
+        "note": log.note,
+        "attachment_file": log.attachment_file,
+        "created_at": log.created_at,
+        "updated_at": log.updated_at,
+        "worker": _serialize_staff_simple(log.worker),
+        "items": serialized_items,
+        "item_count": len(serialized_items),
+    }
+
+
 @router.get("/work-logs", response_model=List[schemas.WorkLog])
 async def read_work_logs(
     skip: int = 0,
     limit: int = 1000,
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    worker_id: Optional[int] = None,
     major_group_id: Optional[int] = None,
+    lite: bool = False,
     db: AsyncSession = Depends(deps.get_db),
     current_user: Staff = Depends(deps.get_current_user)
 ) -> Any:
@@ -2461,11 +2716,54 @@ async def read_work_logs(
     # 일반 사용자의 경우 본인이 작성자(worker_id)인 일지만 조회 가능
     if current_user.user_type != "ADMIN":
         stmt = stmt.where(WorkLog.worker_id == current_user.id)
+    elif worker_id:
+        stmt = stmt.where(WorkLog.worker_id == worker_id)
+
+    if start_date:
+        stmt = stmt.where(WorkLog.work_date >= start_date)
+    if end_date:
+        stmt = stmt.where(WorkLog.work_date <= end_date)
         
     if major_group_id:
         subquery = select(WorkLogItem.work_log_id).join(ProductionPlanItem).join(Product).join(ProductGroup, Product.group_id == ProductGroup.id)\
                      .where(or_(ProductGroup.id == major_group_id, ProductGroup.parent_id == major_group_id))
         stmt = stmt.where(WorkLog.id.in_(subquery))
+
+    if lite:
+        result = await db.execute(
+            stmt
+            .options(
+                selectinload(WorkLog.worker),
+                noload(WorkLog.items),
+            )
+            .order_by(WorkLog.work_date.desc(), WorkLog.id.desc())
+            .offset(skip).limit(limit)
+        )
+        logs = result.scalars().all()
+        if not logs:
+            return []
+        log_ids = [l.id for l in logs]
+        count_rows = (await db.execute(
+            select(WorkLogItem.work_log_id, func.count(WorkLogItem.id))
+            .where(WorkLogItem.work_log_id.in_(log_ids))
+            .group_by(WorkLogItem.work_log_id)
+        )).all()
+        item_count_map = {lid: int(cnt or 0) for lid, cnt in count_rows}
+        return [
+            {
+                "id": l.id,
+                "work_date": l.work_date,
+                "worker_id": l.worker_id,
+                "note": l.note,
+                "attachment_file": l.attachment_file,
+                "created_at": l.created_at,
+                "updated_at": l.updated_at,
+                "worker": _serialize_staff_simple(l.worker),
+                "items": [],
+                "item_count": item_count_map.get(l.id, 0),
+            }
+            for l in logs
+        ]
 
     result = await db.execute(
         stmt
@@ -2495,10 +2793,60 @@ async def read_work_logs(
                 )
             )
         )
-        .order_by(WorkLog.work_date.desc())
+        .order_by(WorkLog.work_date.desc(), WorkLog.id.desc())
         .offset(skip).limit(limit)
     )
     return result.scalars().all()
+
+
+@router.get("/work-logs/{log_id}", response_model=schemas.WorkLog)
+async def read_work_log_detail(
+    log_id: int,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user)
+) -> Any:
+    """
+    Retrieve single work log with its items (lightweight detail load).
+    """
+    stmt = select(WorkLog).where(WorkLog.id == log_id)
+    if current_user.user_type != "ADMIN":
+        stmt = stmt.where(WorkLog.worker_id == current_user.id)
+
+    result = await db.execute(
+        stmt.options(
+            selectinload(WorkLog.worker),
+            selectinload(WorkLog.items).options(
+                selectinload(WorkLogItem.worker),
+                selectinload(WorkLogItem.plan_item).options(
+                    selectinload(ProductionPlanItem.product).options(
+                        noload(Product.standard_processes),
+                        noload(Product.bom_items),
+                        noload(Product.price_history),
+                    ),
+                    selectinload(ProductionPlanItem.equipment),
+                    selectinload(ProductionPlanItem.worker),
+                    noload(ProductionPlanItem.purchase_items),
+                    noload(ProductionPlanItem.outsourcing_items),
+                    selectinload(ProductionPlanItem.plan).options(
+                        selectinload(ProductionPlan.order).selectinload(SalesOrder.partner).options(noload(Partner.contacts)),
+                        selectinload(ProductionPlan.stock_production).options(
+                            selectinload(StockProduction.product).options(
+                                noload(Product.standard_processes),
+                                noload(Product.bom_items),
+                                noload(Product.price_history),
+                            ),
+                            selectinload(StockProduction.partner).options(noload(Partner.contacts)),
+                        ),
+                        selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner).options(noload(Partner.contacts)),
+                    ),
+                ),
+            ),
+        )
+    )
+    log = result.scalars().first()
+    if not log:
+        raise HTTPException(status_code=404, detail="작업일지를 찾을 수 없습니다.")
+    return _serialize_work_log_detail(log)
 
 @router.post("/work-logs", response_model=schemas.WorkLog)
 async def create_work_log(

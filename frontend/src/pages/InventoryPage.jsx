@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
     Boxes,
     Plus,
@@ -31,6 +31,9 @@ import StockProductionModal from '../components/StockProductionModal';
 import StockEditModal from '../components/StockEditModal';
 import StockInitModal from '../components/StockInitModal';
 import ResizableTableCell from '../components/ResizableTableCell';
+import LoadMoreFooter from '../components/LoadMoreFooter';
+
+const INVENTORY_PAGE_SIZE = 50;
 
 const InventoryPage = () => {
     const [activeTab, setActiveTab] = useState('status'); // 'status', 'productions'
@@ -69,14 +72,21 @@ const InventoryPage = () => {
         });
     };
     const [searchTerm, setSearchTerm] = useState('');
+    const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
     const [itemType, setItemType] = useState(''); // For stocks
     const [selectedPartnerId, setSelectedPartnerId] = useState('');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
     const [statusFilter, setStatusFilter] = useState(''); // For productions
     const [majorGroupId, setMajorGroupId] = useState('');
+    const [hideEmpty, setHideEmpty] = useState(false);
     const [partners, setPartners] = useState([]);
     const [groups, setGroups] = useState([]);
+    const [hasMoreStocks, setHasMoreStocks] = useState(false);
+    const [loadingMoreStocks, setLoadingMoreStocks] = useState(false);
+    const [hasMoreProductions, setHasMoreProductions] = useState(false);
+    const [loadingMoreProductions, setLoadingMoreProductions] = useState(false);
+    const fetchAbortRef = useRef(null);
 
     const [showProdModal, setShowProdModal] = useState(false);
     const [showStockEditModal, setShowStockEditModal] = useState(false);
@@ -105,8 +115,7 @@ const InventoryPage = () => {
                 console.error("BOM stock fetch failed", err);
                 setBomStockData([]);
             } finally {
-                setIsBomLoading(true); // Small delay feel or keep it loading
-                setTimeout(() => setIsBomLoading(false), 300);
+                setIsBomLoading(false);
             }
         }
     };
@@ -115,11 +124,17 @@ const InventoryPage = () => {
     useEffect(() => {
         fetchPartners();
         fetchGroups();
+        return () => {
+            if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        };
     }, []);
 
     useEffect(() => {
-        fetchData();
-    }, [activeTab, searchTerm, itemType, selectedPartnerId, startDate, endDate, statusFilter, majorGroupId]);
+        const timer = setTimeout(() => {
+            setDebouncedSearchTerm(searchTerm);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchTerm]);
 
     const fetchGroups = async () => {
         try {
@@ -141,43 +156,89 @@ const InventoryPage = () => {
         }
     };
 
-    const fetchData = useCallback(async () => {
-        setLoading(true);
+    const fetchData = useCallback(async ({ append = false } = {}) => {
+        if (fetchAbortRef.current) fetchAbortRef.current.abort();
+        const controller = new AbortController();
+        fetchAbortRef.current = controller;
+
+        const isStatus = activeTab === 'status';
+        if (append) {
+            if (isStatus) setLoadingMoreStocks(true);
+            else setLoadingMoreProductions(true);
+        } else {
+            setLoading(true);
+        }
+
         try {
-            const params = {};
-            if (searchTerm) params.product_name = searchTerm;
+            const params = {
+                skip: append ? (isStatus ? stocks.length : productions.length) : 0,
+                limit: INVENTORY_PAGE_SIZE,
+            };
+            if (debouncedSearchTerm) params.product_name = debouncedSearchTerm;
             if (selectedPartnerId) params.partner_id = selectedPartnerId;
             if (majorGroupId) params.major_group_id = majorGroupId;
 
-            if (activeTab === 'status') {
+            if (isStatus) {
                 if (itemType) params.item_type = itemType;
-                const res = await api.get('/inventory/stocks', { params });
-                setStocks(res.data);
+                params.hide_empty = hideEmpty;
+                const res = await api.get('/inventory/stocks', { params, signal: controller.signal });
+                const list = Array.isArray(res.data) ? res.data : [];
+                setHasMoreStocks(list.length === INVENTORY_PAGE_SIZE);
+                if (append) {
+                    setStocks(prev => {
+                        const seen = new Set(prev.map(s => s.product_id));
+                        return [...prev, ...list.filter(s => !seen.has(s.product_id))];
+                    });
+                } else {
+                    setStocks(list);
+                }
             } else {
                 if (startDate) params.start_date = startDate;
                 if (endDate) params.end_date = endDate;
                 if (statusFilter) params.status = statusFilter;
                 // 신규 헤더 기반 API 사용
-                const res = await api.get('/inventory/production-orders', { params });
-                setProductions(res.data);
+                const res = await api.get('/inventory/production-orders', { params, signal: controller.signal });
+                const list = Array.isArray(res.data) ? res.data : [];
+                setHasMoreProductions(list.length === INVENTORY_PAGE_SIZE);
+                if (append) {
+                    setProductions(prev => {
+                        const seen = new Set(prev.map(p => p.id));
+                        return [...prev, ...list.filter(p => !seen.has(p.id))];
+                    });
+                } else {
+                    setProductions(list);
+                }
             }
         } catch (err) {
+            if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
             console.error("Fetch failed", err);
         } finally {
-            setLoading(false);
+            if (append) {
+                if (isStatus) setLoadingMoreStocks(false);
+                else setLoadingMoreProductions(false);
+            } else {
+                setLoading(false);
+            }
         }
-    }, [activeTab, searchTerm, itemType, selectedPartnerId, startDate, endDate, statusFilter, majorGroupId]);
+    }, [activeTab, debouncedSearchTerm, itemType, selectedPartnerId, startDate, endDate, statusFilter, majorGroupId, hideEmpty, stocks.length, productions.length]);
 
+    useEffect(() => {
+        fetchData({ append: false });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, debouncedSearchTerm, itemType, selectedPartnerId, startDate, endDate, statusFilter, majorGroupId, hideEmpty]);
 
     // SSE: 재고 수정 시 재고관리 화면 자동 갱신
     useSSE((eventType) => {
         if (eventType === 'inventory_updated' || eventType === 'production_updated') {
-            fetchData();
+            fetchData({ append: false });
         }
     });
 
-
-    const [hideEmpty, setHideEmpty] = useState(false);
+    const partnerMap = React.useMemo(() => {
+        const map = new Map();
+        partners.forEach(p => map.set(p.id, p.name));
+        return map;
+    }, [partners]);
 
     const filteredStocks = React.useMemo(() => {
         if (!Array.isArray(stocks)) return [];
@@ -287,7 +348,7 @@ const InventoryPage = () => {
         try {
             const res = await api.post('/inventory/recalculate?mode=wip_only');
             alert(res.data?.message || "정합성 동기화가 완료되었습니다.");
-            fetchData();
+            fetchData({ append: false });
         } catch (err) {
             console.error("Sync failed", err);
             alert("동기화 실패: " + (err.response?.data?.detail || err.message));
@@ -297,78 +358,98 @@ const InventoryPage = () => {
 
 
     // ===== 엑셀 다운로드 =====
-    const handleExcelDownload = () => {
-        const headers = ['\uc0ac\uc5c5\ubd80', '\uad6c\ubd84', '\ud488\ubaa9\uba85', '\uaddc\uaca9', '\uace0\uac1d\uc0ac/\uacf5\uae09\uc0ac', '\ud604\uc7ac\uace0', '\uc0dd\uc0b0\uc911\uc7ac\uace0', '\ube44\uace0'];
+    const handleExcelDownload = async () => {
+        try {
+            const params = {};
+            if (debouncedSearchTerm) params.product_name = debouncedSearchTerm;
+            if (selectedPartnerId) params.partner_id = selectedPartnerId;
+            if (majorGroupId) params.major_group_id = majorGroupId;
+            if (itemType) params.item_type = itemType;
+            if (hideEmpty) params.hide_empty = true;
 
-        const rows = filteredStocks.map(stock => {
-            // 사\uc5c5\ubd80 (MAJOR 그\ub8f9)
-            const productGroup = groups.find(g => g.id === stock.product?.group_id);
-            let majorGroupName = '-';
-            if (productGroup) {
-                if (productGroup.type === 'MAJOR') {
-                    majorGroupName = productGroup.name;
-                } else if (productGroup.parent_id) {
-                    const parentGroup = groups.find(g => g.id === productGroup.parent_id);
-                    majorGroupName = parentGroup?.name || productGroup.name;
-                } else {
-                    majorGroupName = productGroup.name;
+            const res = await api.get('/inventory/stocks', { params });
+            const rawStocks = Array.isArray(res.data) ? res.data : filteredStocks;
+            const uniqueMap = new Map();
+            rawStocks.forEach(s => {
+                if (s.product_id) uniqueMap.set(s.product_id, s);
+            });
+            const exportStocks = Array.from(uniqueMap.values());
+
+            const headers = ['사업부', '구분', '품목명', '규격', '고객사/공급사', '현재고', '생산중재고', '비고'];
+
+            const rows = exportStocks.map(stock => {
+                // 사업부 (MAJOR 그룹)
+                const productGroup = groups.find(g => g.id === stock.product?.group_id);
+                let majorGroupName = '-';
+                if (productGroup) {
+                    if (productGroup.type === 'MAJOR') {
+                        majorGroupName = productGroup.name;
+                    } else if (productGroup.parent_id) {
+                        const parentGroup = groups.find(g => g.id === productGroup.parent_id);
+                        majorGroupName = parentGroup?.name || productGroup.name;
+                    } else {
+                        majorGroupName = productGroup.name;
+                    }
                 }
-            }
 
-            // \uad6c\ubd84 \ub77c\ubca8
-            const typeMap = { PRODUCED: '\uc81c\ud488', PRODUCT: '\uc81c\ud488', PART: '\ubd80\ud488', RAW_MATERIAL: '\uc6d0\uc790\uc7ac' };
-            const typeLabel = typeMap[stock.product?.item_type] || stock.product?.item_type || '-';
+                // 구분 라벨
+                const typeMap = { PRODUCED: '제품', PRODUCT: '제품', PART: '부품', RAW_MATERIAL: '원자재' };
+                const typeLabel = typeMap[stock.product?.item_type] || stock.product?.item_type || '-';
 
-            // \uace0\uac1d\uc0ac/\uacf5\uae09\uc0ac
-            const partnerName = partners.find(p => p.id === stock.product?.partner_id)?.name || '-';
+                // 고객사/공급사
+                const partnerName = partnerMap.get(stock.product?.partner_id) || '-';
 
-            return [
-                majorGroupName,
-                typeLabel,
-                stock.product?.name || '-',
-                stock.product?.specification || '-',
-                partnerName,
-                stock.current_quantity ?? 0,
-                stock.producing_total ?? 0,
-                stock.location || '-',
-            ];
-        });
+                return [
+                    majorGroupName,
+                    typeLabel,
+                    stock.product?.name || '-',
+                    stock.product?.specification || '-',
+                    partnerName,
+                    stock.current_quantity ?? 0,
+                    stock.producing_total ?? 0,
+                    stock.location || '-',
+                ];
+            });
 
-        const wsData = [headers, ...rows];
-        const ws = XLSX.utils.aoa_to_sheet(wsData);
-        applyNumberFormatToSheet(ws, { colIndices: [5, 6], startRow: 1 });
+            const wsData = [headers, ...rows];
+            const ws = XLSX.utils.aoa_to_sheet(wsData);
+            applyNumberFormatToSheet(ws, { colIndices: [5, 6], startRow: 1 });
 
-        // \ucee8\ud150\uce20 \uae30\ubc18 \uc5f4 \ub108\ube44 \uc790\ub3d9\ub9de\ucdb0\uc11c
-        const colWidths = headers.map((h, i) => {
-            const maxLen = Math.max(
-                h.length * 2,  // \ud55c\uae00 \ubb38\uc790 \uac04\uaca9 \ubcf4\uc815
-                ...rows.map(row => {
-                    const val = formatDisplayWidth(row[i]);
-                    // \ud55c\uae00/\uc601\ubb38 \ud63c\ud569 \ub108\ube44 \uacc4\uc0b0
-                    return val.split('').reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
-                })
-            );
-            return { wch: maxLen + 2 };
-        });
-        ws['!cols'] = colWidths;
+            // 컨텐츠 기반 열 너비 자동맞춤
+            const colWidths = headers.map((h, i) => {
+                const maxLen = Math.max(
+                    h.length * 2,  // 한글 문자 간격 보정
+                    ...rows.map(row => {
+                        const val = formatDisplayWidth(row[i]);
+                        // 한글/영문 혼합 너비 계산
+                        return val.split('').reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 2 : 1), 0);
+                    })
+                );
+                return { wch: maxLen + 2 };
+            });
+            ws['!cols'] = colWidths;
 
-        // \ud5e4\ub354 \uc2a4\ud0c0\uc77c (\uba85\uc870, \ubc30\uacbd\uc0c9)
-        const headerStyle = {
-            font: { bold: true, color: { rgb: 'FFFFFF' } },
-            fill: { fgColor: { rgb: '2563EB' } },
-            alignment: { horizontal: 'center', vertical: 'center' },
-        };
-        headers.forEach((_, i) => {
-            const cellAddr = XLSX.utils.encode_cell({ r: 0, c: i });
-            if (ws[cellAddr]) ws[cellAddr].s = headerStyle;
-        });
+            // 헤더 스타일 (명조, 배경색)
+            const headerStyle = {
+                font: { bold: true, color: { rgb: 'FFFFFF' } },
+                fill: { fgColor: { rgb: '2563EB' } },
+                alignment: { horizontal: 'center', vertical: 'center' },
+            };
+            headers.forEach((_, i) => {
+                const cellAddr = XLSX.utils.encode_cell({ r: 0, c: i });
+                if (ws[cellAddr]) ws[cellAddr].s = headerStyle;
+            });
 
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, '\uc7ac\uace0\ud604\ud669');
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, '재고현황');
 
-        const today = new Date();
-        const dateStr = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
-        XLSX.writeFile(wb, `\uc7ac\uace0\ud604\ud669_${dateStr}.xlsx`);
+            const today = new Date();
+            const dateStr = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
+            XLSX.writeFile(wb, `재고현황_${dateStr}.xlsx`);
+        } catch (err) {
+            console.error("Excel download failed", err);
+            alert("엑셀 다운로드 실패: " + (err.response?.data?.detail || err.message));
+        }
     };
     // ===========================
 
@@ -377,7 +458,7 @@ const InventoryPage = () => {
         try {
             await api.delete(`/inventory/productions/${id}`);
             alert("삭제되었습니다.");
-            fetchData();
+            fetchData({ append: false });
         } catch (err) {
             console.error("Delete failed", err);
             alert("삭제 실패: " + (err.response?.data?.detail || err.message));
@@ -396,7 +477,7 @@ const InventoryPage = () => {
                 }
             }
             alert("삭제되었습니다.");
-            fetchData();
+            fetchData({ append: false });
         } catch (err) {
             console.error("Delete failed", err);
             alert("삭제 실패: " + (err.response?.data?.detail || err.message));
@@ -416,7 +497,7 @@ const InventoryPage = () => {
                     <p className="text-gray-400">품목별 현재고 현황 및 계획 생산 요청을 관리합니다.</p>
                 </div>
                 <div className="flex items-center gap-2">
-                    <Button variant="outline" onClick={fetchData} size="sm">
+                    <Button variant="outline" onClick={() => fetchData({ append: false })} size="sm">
                         새로고침
                     </Button>
                     <Button
@@ -662,8 +743,8 @@ const InventoryPage = () => {
                                                     <div className="text-xs text-gray-500">{stock.product?.specification}</div>
                                                 </td>
                                                 <td className="px-6 py-4">
-                                                    <div className="text-sm text-gray-300 truncate max-w-[120px]" title={partners.find(p => p.id === stock.product?.partner_id)?.name || ''}>
-                                                        {partners.find(p => p.id === stock.product?.partner_id)?.name || '-'}
+                                                    <div className="text-sm text-gray-300 truncate max-w-[120px]" title={partnerMap.get(stock.product?.partner_id) || ''}>
+                                                        {partnerMap.get(stock.product?.partner_id) || '-'}
                                                     </div>
                                                 </td>
                                                 <td className="px-6 py-4">
@@ -848,6 +929,12 @@ const InventoryPage = () => {
                                 </tbody>
                             </table>
                         </div>
+                        <LoadMoreFooter
+                            hasMore={hasMoreStocks}
+                            loadingMore={loadingMoreStocks}
+                            onLoadMore={() => fetchData({ append: true })}
+                            loadedCount={filteredStocks.length}
+                        />
                     </CardContent>
                 </Card>
             ) : (
@@ -1035,6 +1122,12 @@ const InventoryPage = () => {
                                 </tbody>
                             </table>
                         </div>
+                        <LoadMoreFooter
+                            hasMore={hasMoreProductions}
+                            loadingMore={loadingMoreProductions}
+                            onLoadMore={() => fetchData({ append: true })}
+                            loadedCount={groupedProductions.length}
+                        />
                     </CardContent>
                 </Card>
             )}
@@ -1048,7 +1141,7 @@ const InventoryPage = () => {
                 onSuccess={() => {
                     setShowProdModal(false);
                     setEditingProduction(null);
-                    fetchData();
+                    fetchData({ append: false });
                     setActiveTab('productions');
                 }}
             />
@@ -1062,7 +1155,7 @@ const InventoryPage = () => {
                 onSuccess={() => {
                     setShowStockEditModal(false);
                     setEditingStock(null);
-                    fetchData();
+                    fetchData({ append: false });
                 }}
             />
             <StockInitModal
@@ -1070,7 +1163,7 @@ const InventoryPage = () => {
                 onClose={() => setShowStockInitModal(false)}
                 onSuccess={() => {
                     setShowStockInitModal(false);
-                    fetchData();
+                    fetchData({ append: false });
                 }}
             />
         </div>

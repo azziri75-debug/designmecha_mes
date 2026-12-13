@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
@@ -27,6 +27,7 @@ import PurchaseOrderForm from '../components/PurchaseOrderForm';
 import ImportPurchaseOrderForm from '../components/ImportPurchaseOrderForm';
 import BusinessTripExpenseForm from '../components/BusinessTripExpenseForm';
 import ResizableTable from '../components/ResizableTable';
+import LoadMoreFooter from '../components/LoadMoreFooter';
 
 const APPROVAL_COLS = [
     { key: 'date',    label: '기안일',   width: 110 },
@@ -92,6 +93,11 @@ const ApprovalPage = () => {
     const [editingTitleId, setEditingTitleId] = useState(null);
     const [editingTitleValue, setEditingTitleValue] = useState('');
 
+    const DOCS_PAGE_SIZE = 50;
+    const [hasMoreDocs, setHasMoreDocs] = useState(false);
+    const [loadingMoreDocs, setLoadingMoreDocs] = useState(false);
+    const docsAbortRef = useRef(null);
+
     const handlePrintApproval = async () => {
         const contentEl = document.querySelector('.doc-detail-modal .a4-wrapper');
         if (contentEl) {
@@ -144,47 +150,100 @@ const ApprovalPage = () => {
         }
     }, [searchParams]);
 
-    useEffect(() => {
-        fetchInitialData();
-    }, [activeTab, viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId]);
-
-    // SSE: 결재 이벤트 수신 시 문서 목록 즉시 갱신
-    useSSE((eventName) => {
-        if (eventName === 'approval_updated') {
-            fetchInitialData();
-        }
-    });
-
-    const fetchInitialData = async () => {
-        setLoading(true);
+    const fetchStaff = useCallback(async () => {
         try {
-            const params = { view_mode: viewMode };
+            const staffRes = await api.get('/basics/staff/');
+            setStaff(Array.isArray(staffRes.data) ? staffRes.data : []);
+        } catch (error) {
+            console.error('Failed to fetch staff', error);
+        }
+    }, []);
+
+    const fetchDocuments = useCallback(async ({ append = false } = {}) => {
+        if (docsAbortRef.current) docsAbortRef.current.abort();
+        const controller = new AbortController();
+        docsAbortRef.current = controller;
+
+        const skip = append ? documents.length : 0;
+        if (append) {
+            setLoadingMoreDocs(true);
+        } else {
+            setLoading(true);
+        }
+        try {
+            const params = {
+                view_mode: viewMode,
+                lite: true,
+                skip,
+                limit: DOCS_PAGE_SIZE,
+            };
             if (filterDocType) params.doc_type = filterDocType;
             if (filterStartDate) params.start_date = filterStartDate;
             if (filterEndDate) params.end_date = filterEndDate;
             if (filterAuthorId) params.author_id = filterAuthorId;
 
-            const [staffRes, docRes] = await Promise.all([
-                api.get('/basics/staff/'),
-                api.get('/approval/documents', { params })
-            ]);
-            setStaff(Array.isArray(staffRes.data) ? staffRes.data : []);
-            setDocuments(Array.isArray(docRes.data) ? docRes.data : []);
-
-            if (activeTab === 'settings') {
-                const types = Object.keys(DOC_TYPES);
-                const linesMap = {};
-                for (const type of types) {
-                    const res = await api.get(`/approval/lines?doc_type=${type}`);
-                    linesMap[type] = res.data;
-                }
-                setApprovalLines(linesMap);
+            const docRes = await api.get('/approval/documents', {
+                params,
+                signal: controller.signal,
+            });
+            const list = Array.isArray(docRes.data) ? docRes.data : [];
+            setHasMoreDocs(list.length === DOCS_PAGE_SIZE);
+            if (append) {
+                setDocuments(prev => {
+                    const seen = new Set(prev.map(d => d.id));
+                    return [...prev, ...list.filter(d => !seen.has(d.id))];
+                });
+            } else {
+                setDocuments(list);
             }
         } catch (error) {
-            console.error('Failed to fetch data', error);
+            if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
+            console.error('Failed to fetch documents', error);
+        } finally {
+            if (append) setLoadingMoreDocs(false);
+            else setLoading(false);
         }
-        setLoading(false);
-    };
+    }, [viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId, documents.length]);
+
+    const fetchApprovalLines = useCallback(async () => {
+        setLoading(true);
+        try {
+            const types = Object.keys(DOC_TYPES);
+            const entries = await Promise.all(
+                types.map(type =>
+                    api.get(`/approval/lines?doc_type=${type}`).then(res => [type, res.data])
+                )
+            );
+            setApprovalLines(Object.fromEntries(entries));
+        } catch (error) {
+            console.error('Failed to fetch approval lines', error);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        fetchStaff();
+        return () => {
+            if (docsAbortRef.current) docsAbortRef.current.abort();
+        };
+    }, [fetchStaff]);
+
+    useEffect(() => {
+        if (activeTab === 'documents') {
+            fetchDocuments({ append: false });
+        } else if (activeTab === 'settings') {
+            fetchApprovalLines();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId]);
+
+    // SSE: 결재 이벤트 수신 시 문서 목록 즉시 갱신
+    useSSE((eventName) => {
+        if (eventName === 'approval_updated' && activeTab === 'documents') {
+            fetchDocuments({ append: false });
+        }
+    });
 
     const handleDeleteDoc = async (docId) => {
         if (!window.confirm('정말 삭제하시겠습니까? 관련 결재 데이터가 모두 삭제됩니다.')) return;
@@ -224,7 +283,7 @@ const ApprovalPage = () => {
         try {
             const res = await api.post('/approval/admin/retitle-documents');
             alert(`완료: ${res.data.updated}건 업데이트, ${res.data.skipped}건 변경없음`);
-            fetchInitialData();
+            fetchDocuments({ append: false });
         } catch (err) {
             alert('오류: ' + (err.response?.data?.detail || err.message));
         }
@@ -235,7 +294,7 @@ const ApprovalPage = () => {
             await api.post(`/approval/documents/${docId}/process`, { status, comment });
             alert(status === 'APPROVED' ? '승인되었습니다.' : '반려되었습니다.');
             closeDocDetail();
-            fetchInitialData();
+            fetchDocuments({ append: false });
         } catch (error) {
             alert('처리 실패: ' + (error.response?.data?.detail || error.message));
         }
@@ -456,8 +515,8 @@ const ApprovalPage = () => {
                                                 ) : (
                                                     <div className="flex items-center gap-2 group/title">
                                                         <span className="truncate">{doc.title}</span>
-                                                        {doc.attachments && doc.attachments.length > 0 && (
-                                                            <Paperclip className="w-3.5 h-3.5 text-blue-400 shrink-0" title={`첨부파일 ${doc.attachments.length}건`} />
+                                                        {(doc.attachment_count ?? doc.attachments?.length ?? 0) > 0 && (
+                                                            <Paperclip className="w-3.5 h-3.5 text-blue-400 shrink-0" title={`첨부파일 ${doc.attachment_count ?? doc.attachments?.length}건`} />
                                                         )}
                                                         {currentUser?.user_type === 'ADMIN' && (
                                                             <button
@@ -515,6 +574,14 @@ const ApprovalPage = () => {
                                     ))}
                                 </ResizableTable>
                             </div>
+                            {!loading && (
+                                <LoadMoreFooter
+                                    hasMore={hasMoreDocs}
+                                    loadingMore={loadingMoreDocs}
+                                    onLoadMore={() => fetchDocuments({ append: true })}
+                                    loadedCount={documents.length}
+                                />
+                            )}
                         </Card>
                     </div>
                 ) : (

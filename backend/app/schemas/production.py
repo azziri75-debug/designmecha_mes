@@ -208,6 +208,7 @@ class WorkLog(WorkLogBase):
     updated_at: Optional[datetime] = None
     worker: Optional[StaffSimple] = None
     items: List[WorkLogItem] = []
+    item_count: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 

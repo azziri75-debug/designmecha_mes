@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from app.api.utils.email import send_approval_email, send_accounting_completion_email
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy.orm import selectinload, noload
+from sqlalchemy.orm import selectinload, noload, defer
 from sqlalchemy import func, update, delete
 from typing import List, Optional
 from datetime import datetime, date, timedelta, time
@@ -378,6 +378,8 @@ async def list_documents(
     """결재 문서 목록 조회"""
     if lite:
         query = select(ApprovalDocument).options(
+            defer(ApprovalDocument.content),
+            defer(ApprovalDocument.attachment_file),
             selectinload(ApprovalDocument.author),
             noload(ApprovalDocument.steps),
             noload(ApprovalDocument.attachments),
@@ -398,7 +400,7 @@ async def list_documents(
     if author_id:
         query = query.where(ApprovalDocument.author_id == author_id)
 
-    query = query.order_by(ApprovalDocument.created_at.desc())
+    query = query.order_by(ApprovalDocument.created_at.desc(), ApprovalDocument.id.desc())
     
     # 일반 사용자의 경우 본인이 작성자이거나 결재자인 문서만 조회 가능하도록 가시성 제한
     if current_user.user_type != "ADMIN":
@@ -444,6 +446,15 @@ async def list_documents(
     result = await db.execute(query)
     docs = result.scalars().all()
     if lite:
+        att_count_map = {}
+        if docs:
+            doc_ids = [d.id for d in docs]
+            att_rows = (await db.execute(
+                select(ApprovalAttachment.document_id, func.count(ApprovalAttachment.id))
+                .where(ApprovalAttachment.document_id.in_(doc_ids))
+                .group_by(ApprovalAttachment.document_id)
+            )).all()
+            att_count_map = {did: int(cnt or 0) for did, cnt in att_rows}
         serialized = []
         for doc in docs:
             author = doc.author
@@ -463,7 +474,7 @@ async def list_documents(
                     "email": author.email,
                     "join_date": author.join_date,
                     "menu_permissions": author.menu_permissions if author.menu_permissions is not None else [],
-                    "stamp_image": author.stamp_image,
+                    "stamp_image": None,
                     "is_sysadmin": author.is_sysadmin or False,
                     "can_access_external": author.can_access_external or False,
                     "can_view_others": author.can_view_others or False,
@@ -474,8 +485,8 @@ async def list_documents(
                 } if author else None,
                 "doc_type": doc.doc_type,
                 "title": doc.title,
-                "content": doc.content if isinstance(doc.content, dict) else {},
-                "attachment_file": doc.attachment_file,
+                "content": {},
+                "attachment_file": None,
                 "reference_id": doc.reference_id,
                 "reference_type": doc.reference_type,
                 "status": doc.status,
@@ -485,6 +496,7 @@ async def list_documents(
                 "updated_at": doc.updated_at,
                 "steps": [],
                 "attachments": [],
+                "attachment_count": att_count_map.get(doc.id, 0),
             })
         return serialized
     return docs
