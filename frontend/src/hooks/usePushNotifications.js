@@ -142,7 +142,11 @@ export default function usePushNotifications(userId) {
             setIsSubscribed(true);
             return { ok: true, deviceType };
         } catch (error) {
-            console.error('Push notification registration failed', error);
+            if (requestPermission) {
+                console.error('Push notification registration failed', error);
+            } else {
+                console.debug('Push notification silent sync skipped:', error?.message || error);
+            }
             return { ok: false, reason: 'error', message: error?.message || '푸시 알림 등록 중 오류가 발생했습니다.' };
         }
     }, [userId, isSupported]);
@@ -157,9 +161,9 @@ export default function usePushNotifications(userId) {
         const timer = setTimeout(() => {
             if (!isSubscribedRef.current) {
                 const perm = window.Notification.permission;
-                // granted면 조용히 동기화, default면 1회 권한 요청 시도(모바일 제스처 제한 시 조용히 실패 허용)
-                if (perm === 'granted' || perm === 'default') {
-                    syncSubscription({ requestPermission: perm === 'default' });
+                // 이미 허용된 경우에만 조용히 동기화 (사용자 제스처 없이 자동 권한 요청 금지)
+                if (perm === 'granted') {
+                    syncSubscription({ requestPermission: false });
                 }
             }
         }, 1200);

@@ -442,7 +442,7 @@ const AttendancePage = () => {
         const days = [];
         // Vacant cells for previous month
         for (let i = 0; i < firstDay; i++) {
-            days.push(<div key={`empty-${i}`} className="h-32 border-b border-r border-slate-100 bg-slate-50/50" />);
+            days.push(<div key={`empty-${i}`} className="h-32 border-b border-r border-gray-800 bg-gray-950/40" />);
         }
 
         // Month days
@@ -459,18 +459,18 @@ const AttendancePage = () => {
             const isAnomaly = record?.attendance_status === 'LATE' || record?.attendance_status === 'EARLY_LEAVE';
 
             const dayColorClass = isToday
-                ? 'text-blue-600 bg-blue-100 px-1.5 py-0.5 rounded-full'
+                ? 'text-blue-400 bg-blue-500/20 px-1.5 py-0.5 rounded-full'
                 : (holidayName || isSunday)
-                    ? 'text-red-500'
+                    ? 'text-red-400'
                     : isSaturday
-                        ? 'text-blue-500'
-                        : 'text-slate-500';
+                        ? 'text-blue-400'
+                        : 'text-gray-300';
 
             days.push(
                 <div
                     key={day}
                     onClick={() => user?.user_type === 'ADMIN' && record && handleOpenEdit(record)}
-                    className={`h-32 border-b border-r border-slate-100 p-2 transition-colors hover:bg-slate-50 relative overflow-y-auto custom-scrollbar ${isToday ? 'bg-blue-50/30' : holidayName ? 'bg-red-50/20' : ''} ${user?.user_type === 'ADMIN' ? 'cursor-pointer' : ''}`}
+                    className={`h-32 border-b border-r border-gray-800 p-2 transition-colors hover:bg-gray-800/40 relative overflow-y-auto custom-scrollbar ${isToday ? 'bg-blue-950/30' : holidayName ? 'bg-red-950/20' : ''} ${user?.user_type === 'ADMIN' ? 'cursor-pointer' : ''}`}
                 >
                     <div className="flex justify-between items-start mb-1 gap-1">
                         <div className="flex items-center gap-1 min-w-0">
@@ -478,13 +478,13 @@ const AttendancePage = () => {
                                 {day}
                             </span>
                             {holidayName && (
-                                <span className="text-[9px] font-bold text-red-600 bg-red-50 border border-red-200 px-1 py-0.5 rounded truncate" title={holidayName}>
+                                <span className="text-[9px] font-bold text-red-400 bg-red-500/15 border border-red-500/30 px-1 py-0.5 rounded truncate" title={holidayName}>
                                     {holidayName}
                                 </span>
                             )}
                         </div>
                         {isAnomaly && (
-                            <span className="flex items-center text-[9px] font-black text-red-600 bg-red-100 px-1.5 py-0.5 rounded-full shrink-0">
+                            <span className="flex items-center text-[9px] font-black text-red-400 bg-red-500/20 px-1.5 py-0.5 rounded-full shrink-0">
                                 <ExclamationTriangleIcon className="w-2.5 h-2.5 mr-0.5" />
                                 {record.attendance_status === 'LATE' ? '지각' : '조퇴'}
                             </span>
@@ -494,8 +494,8 @@ const AttendancePage = () => {
                     {/* Attendance Clock In/Out */}
                     {record && (
                         <div className="mb-1.5">
-                            <div className={`p-1 rounded border ${isAnomaly ? 'bg-red-50/50 border-red-100' : 'bg-slate-50 border-slate-100'}`}>
-                                <div className="text-[9px] font-bold text-slate-600 flex justify-between tabular-nums">
+                            <div className={`p-1 rounded border ${isAnomaly ? 'bg-red-950/30 border-red-800/60' : 'bg-gray-800/70 border-gray-700/70'}`}>
+                                <div className="text-[9px] font-bold text-gray-300 flex justify-between tabular-nums">
                                     <span>IN {record.clock_in_time ? new Date(record.clock_in_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '--:--'}</span>
                                     <span>OUT {record.clock_out_time ? new Date(record.clock_out_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '--:--'}</span>
                                 </div>
@@ -506,13 +506,13 @@ const AttendancePage = () => {
                     {/* Approval Labels (Vacation, Overtime, etc.) */}
                     <div className="space-y-1">
                         {approvals.map((ap, idx) => {
-                            let config = { bg: 'bg-slate-100', text: 'text-slate-600', label: ap.title };
+                            let config = { bg: 'bg-gray-800', text: 'text-gray-300', label: ap.title };
                             if (ap.doc_type === 'VACATION' || ap.doc_type === 'LEAVE_REQUEST') {
-                                config = { bg: 'bg-blue-100', text: 'text-blue-700', label: '휴가' };
+                                config = { bg: 'bg-blue-500/20', text: 'text-blue-300', label: '휴가' };
                             } else if (ap.doc_type === 'OVERTIME') {
-                                config = { bg: 'bg-red-100', text: 'text-red-700', label: '특근' };
+                                config = { bg: 'bg-red-500/20', text: 'text-red-300', label: '특근' };
                             } else if (ap.doc_type === 'EARLY_LEAVE') {
-                                config = { bg: 'bg-amber-100', text: 'text-amber-700', label: ap.title.includes('외출') ? '외출' : '조퇴' };
+                                config = { bg: 'bg-amber-500/20', text: 'text-amber-300', label: ap.title.includes('외출') ? '외출' : '조퇴' };
                             }
 
                             return (
@@ -581,16 +581,16 @@ const AttendancePage = () => {
                             key={staff.id}
                             onClick={() => setSelectedStaff(staff)}
                             className={`w-full flex items-center p-3 rounded-2xl transition-all duration-200 text-left ${selectedStaff?.id === staff.id
-                                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md scale-105'
-                                : 'hover:bg-slate-50 text-slate-600 hover:text-slate-900 border border-transparent hover:border-slate-100'
+                                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md scale-[1.02]'
+                                : 'hover:bg-gray-800 text-gray-200 hover:text-white border border-transparent hover:border-gray-700'
                                 }`}
                         >
-                            <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-black mr-3 ${selectedStaff?.id === staff.id ? 'bg-white/20' : 'bg-gray-800 text-gray-400'}`}>
+                            <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-black mr-3 ${selectedStaff?.id === staff.id ? 'bg-white/20' : 'bg-gray-800 text-gray-300'}`}>
                                 {staff.name.substring(0, 1)}
                             </div>
                             <div className="flex-1 min-w-0">
                                 <p className="font-bold truncate">{staff.name}</p>
-                                <p className={`text-[10px] uppercase tracking-tighter ${selectedStaff?.id === staff.id ? 'text-white/70' : 'text-slate-400'}`}>
+                                <p className={`text-[10px] uppercase tracking-tighter ${selectedStaff?.id === staff.id ? 'text-white/75' : 'text-gray-400'}`}>
                                     {staff.role || 'MEMBER'}
                                 </p>
                             </div>
@@ -604,23 +604,23 @@ const AttendancePage = () => {
                 {/* Calendar Header */}
                 <header className="px-8 py-6 bg-gray-900 border-b border-gray-800 flex items-center justify-between">
                     <div className="flex items-center space-x-6">
-                        <div className="p-3 bg-blue-50 rounded-2xl border border-blue-100">
-                            {activeTab === 'calendar' ? <CalendarDaysIcon className="w-8 h-8 text-blue-600" /> : <ClockIcon className="w-8 h-8 text-blue-600" />}
+                        <div className="p-3 bg-blue-500/15 rounded-2xl border border-blue-500/30">
+                            {activeTab === 'calendar' ? <CalendarDaysIcon className="w-8 h-8 text-blue-400" /> : <ClockIcon className="w-8 h-8 text-blue-400" />}
                         </div>
                         <div>
-                            <h1 className="text-2xl font-black text-slate-900">
+                            <h1 className="text-2xl font-black text-white">
                                 {selectedStaff ? `${selectedStaff.name} 님의 근태` : '사원을 선택해 주세요'}
                             </h1>
                             <div className="flex items-center mt-1 space-x-1">
                                 <button
                                     onClick={() => setActiveTab('calendar')}
-                                    className={`px-3 py-1 rounded-full text-[10px] font-black tracking-tighter transition-all ${activeTab === 'calendar' ? 'bg-blue-600 text-white shadow-lg shadow-blue-200' : 'bg-slate-100 text-slate-400 hover:bg-slate-200'}`}
+                                    className={`px-3 py-1 rounded-full text-[10px] font-black tracking-tighter transition-all ${activeTab === 'calendar' ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/30' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'}`}
                                 >
                                     CALENDAR VIEW
                                 </button>
                                 <button
                                     onClick={() => setActiveTab('history')}
-                                    className={`px-3 py-1 rounded-full text-[10px] font-black tracking-tighter transition-all ${activeTab === 'history' ? 'bg-blue-600 text-white shadow-lg shadow-blue-200' : 'bg-slate-100 text-slate-400 hover:bg-slate-200'}`}
+                                    className={`px-3 py-1 rounded-full text-[10px] font-black tracking-tighter transition-all ${activeTab === 'history' ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/30' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'}`}
                                 >
                                     HISTORY LIST
                                 </button>
@@ -661,19 +661,19 @@ const AttendancePage = () => {
                             <Download className="w-4 h-4" />
                             📥 출근기록 엑셀
                         </button>
-                        <div className="flex items-center bg-slate-100 p-1.5 rounded-2xl shadow-inner">
+                        <div className="flex items-center bg-gray-800 border border-gray-700 p-1.5 rounded-2xl shadow-inner">
                             <button
                                 onClick={() => changeMonth(-1)}
-                                className="p-2 hover:bg-white hover:shadow-sm rounded-xl transition-all text-slate-600"
+                                className="p-2 hover:bg-gray-700 rounded-xl transition-all text-gray-300"
                             >
                                 <ChevronLeftIcon className="w-5 h-5" />
                             </button>
-                            <div className="px-6 text-lg font-black text-slate-800 tabular-nums">
+                            <div className="px-6 text-lg font-black text-white tabular-nums">
                                 {currentMonth.getFullYear()}년 {currentMonth.getMonth() + 1}월
                             </div>
                             <button
                                 onClick={() => changeMonth(1)}
-                                className="p-2 hover:bg-white hover:shadow-sm rounded-xl transition-all text-slate-600"
+                                className="p-2 hover:bg-gray-700 rounded-xl transition-all text-gray-300"
                             >
                                 <ChevronRightIcon className="w-5 h-5" />
                             </button>
@@ -725,18 +725,18 @@ const AttendancePage = () => {
                             <p className="font-black text-slate-400 animate-pulse">데이터 로딩 중...</p>
                         </div>
                     ) : activeTab === 'calendar' ? (
-                        <div className="bg-white rounded-[2.5rem] shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-w-6xl mx-auto">
+                        <div className="bg-gray-900 rounded-[2.5rem] shadow-2xl border border-gray-800 overflow-hidden flex flex-col max-w-6xl mx-auto">
                             {/* Days Header */}
-                            <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80">
+                            <div className="grid grid-cols-7 border-b border-gray-800 bg-gray-950/60">
                                 {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((d, i) => (
-                                    <div key={d} className={`py-4 text-center text-[11px] font-black tracking-[0.2em] ${i === 0 ? 'text-red-400' : i === 6 ? 'text-blue-400' : 'text-slate-400'}`}>
+                                    <div key={d} className={`py-4 text-center text-[11px] font-black tracking-[0.2em] ${i === 0 ? 'text-red-400' : i === 6 ? 'text-blue-400' : 'text-gray-400'}`}>
                                         {d}
                                     </div>
                                 ))}
                             </div>
 
                             {/* Days Grid */}
-                            <div className="grid grid-cols-7 flex-1 min-h-0 bg-white">
+                            <div className="grid grid-cols-7 flex-1 min-h-0 bg-gray-900">
                                 {renderCalendar()}
                             </div>
                         </div>
@@ -744,7 +744,7 @@ const AttendancePage = () => {
                         <div className="max-w-6xl mx-auto space-y-6">
 
                             {/* Records Table */}
-                            <div className="bg-white rounded-[2.5rem] shadow-2xl border border-slate-200 overflow-hidden">
+                            <div className="bg-gray-900 rounded-[2.5rem] shadow-2xl border border-gray-800 overflow-hidden">
                                 <div className="px-8 py-6 border-b border-gray-800 flex items-center justify-between bg-gray-900/50">
                                     <h3 className="font-black text-gray-100 flex items-center">
                                         <ClockIcon className="w-5 h-5 mr-2 text-blue-500" />
@@ -781,7 +781,7 @@ const AttendancePage = () => {
                                                         {doc.doc_type === 'VACATION' || doc.doc_type === 'LEAVE_REQUEST' ? '휴가원' : doc.doc_type === 'EARLY_LEAVE' ? '외출/조퇴' : doc.doc_type === 'OVERTIME' ? '야근/특근' : doc.doc_type}
                                                     </span>
                                                 </td>
-                                                <td className="px-8 py-4 text-sm font-bold text-slate-700">{doc.title}</td>
+                                                <td className="px-8 py-4 text-sm font-bold text-gray-100">{doc.title}</td>
                                                 <td className="px-8 py-4 text-xs font-bold text-slate-400 tabular-nums">{doc.date}</td>
                                                 <td className="px-8 py-4 text-sm font-black text-slate-900 text-center">
                                                     {(doc.doc_type === 'VACATION' || doc.doc_type === 'LEAVE_REQUEST') && (doc.vacation_type === '연차' || doc.vacation_type === '반차' || !doc.vacation_type)

@@ -34,7 +34,7 @@ export function measureTextPx(text, font = '11px "Malgun Gothic", "Apple SD Goth
 }
 
 const DOC_STORAGE_PREFIX = 'mes_doc_col_widths:';
-const LIST_STORAGE_PREFIX = 'mes_list_col_widths:';
+const LIST_STORAGE_PREFIX = 'mes_list_col_widths_v2:';
 
 /**
  * Load saved column widths for a document type from localStorage.
@@ -339,40 +339,74 @@ function measureSingleCellWidth(cell) {
     return maxW;
 }
 
+function getCellHorizontalPadding(cell) {
+    if (!cell || typeof window === 'undefined') return 16;
+    try {
+        const style = window.getComputedStyle(cell);
+        const pl = parseFloat(style.paddingLeft) || 0;
+        const pr = parseFloat(style.paddingRight) || 0;
+        return Math.ceil(pl + pr) || 16;
+    } catch {
+        return 16;
+    }
+}
+
+function measureHeaderRequiredWidth(tableEl, colIdx, minWidth = 36) {
+    const { headerRows } = getDirectTableRows(tableEl);
+    let maxHeaderPx = minWidth;
+    for (let r = 0; r < headerRows.length; r++) {
+        const cell = headerRows[r].cells[colIdx];
+        if (!cell) continue;
+        const contentW = measureSingleCellWidth(cell);
+        const hPad = getCellHorizontalPadding(cell);
+        const hasBtn = Boolean(cell.querySelector('.mes-autofit-btn'));
+        const needed = Math.ceil(contentW + hPad + (hasBtn ? 22 : 12));
+        if (needed > maxHeaderPx) maxHeaderPx = needed;
+    }
+    return maxHeaderPx;
+}
+
 /**
  * Measure ideal pixel width for column `colIdx` by inspecting direct DOM table cells,
- * skipping nested sub-tables and colSpan expanded rows.
+ * factoring actual cell CSS padding and skipping nested sub-tables / colSpan rows.
  */
 export function measureDomColumnWidth(tableEl, colIdx, options = {}) {
-    const { padding = 20, minWidth = 36, maxWidth = 480, sampleLimit = 80 } = options;
+    const { padding = 16, minWidth = 36, maxWidth = 480, sampleLimit = 80 } = options;
     if (!tableEl) return minWidth;
 
     const { headerRows, dataRows } = getDirectTableRows(tableEl);
-    let maxContentW = 0;
+    let maxNeededW = 0;
 
     for (let r = 0; r < headerRows.length; r++) {
-        const w = measureSingleCellWidth(headerRows[r].cells[colIdx]);
-        if (w > maxContentW) maxContentW = w;
+        const cell = headerRows[r].cells[colIdx];
+        if (!cell) continue;
+        const cw = measureSingleCellWidth(cell);
+        const hPad = Math.max(padding, getCellHorizontalPadding(cell));
+        const hasBtn = Boolean(cell.querySelector('.mes-autofit-btn'));
+        maxNeededW = Math.max(maxNeededW, Math.ceil(cw + hPad + (hasBtn ? 22 : 12)));
     }
 
     const limit = Math.min(dataRows.length, sampleLimit);
     for (let r = 0; r < limit; r++) {
-        const w = measureSingleCellWidth(dataRows[r].cells[colIdx]);
-        if (w > maxContentW) maxContentW = w;
+        const cell = dataRows[r].cells[colIdx];
+        if (!cell) continue;
+        const cw = measureSingleCellWidth(cell);
+        const cPad = Math.max(padding, getCellHorizontalPadding(cell));
+        maxNeededW = Math.max(maxNeededW, Math.ceil(cw + cPad + 10));
     }
 
-    return Math.max(minWidth, Math.min(maxWidth, Math.ceil(maxContentW + padding)));
+    return Math.max(minWidth, Math.min(maxWidth, maxNeededW));
 }
 
 /**
  * Measure ideal pixel widths for every column in a rendered DOM table,
- * scaled to fill the table's current container width cleanly.
+ * scaled to fill the table's current container width cleanly while preserving header legibility.
  */
 export function measureAllDomColumnWidths(tableEl, options = {}) {
     const {
         minWidth = 48,
         maxWidth = 480,
-        padding = 24,
+        padding = 16,
         fixedWidths = {},
         targetTotalWidth = 0,
     } = options;
@@ -382,11 +416,14 @@ export function measureAllDomColumnWidths(tableEl, options = {}) {
     if (colCount <= 0) return [];
 
     const rawDesired = [];
+    const colMins = [];
     for (let i = 0; i < colCount; i++) {
+        const headerFloor = Math.min(150, measureHeaderRequiredWidth(tableEl, i, minWidth));
+        colMins.push(Math.max(minWidth, headerFloor));
         if (fixedWidths[i] != null && Number.isFinite(Number(fixedWidths[i]))) {
-            rawDesired.push(Number(fixedWidths[i]));
+            rawDesired.push(Math.max(Number(fixedWidths[i]), headerFloor));
         } else {
-            rawDesired.push(measureDomColumnWidth(tableEl, i, { padding, minWidth, maxWidth }));
+            rawDesired.push(measureDomColumnWidth(tableEl, i, { padding, minWidth: Math.max(minWidth, headerFloor), maxWidth }));
         }
     }
 
@@ -407,11 +444,12 @@ export function measureAllDomColumnWidths(tableEl, options = {}) {
 
     if (flexIndices.length === 0 || flexDesiredSum <= 0) return rawDesired;
 
-    const availForFlex = Math.max(flexIndices.length * minWidth, Math.round(containerW) - fixedSum);
+    const flexMinSum = flexIndices.reduce((acc, i) => acc + colMins[i], 0);
+    const availForFlex = Math.max(flexMinSum, Math.round(containerW) - fixedSum);
     const result = [...rawDesired];
 
     for (const i of flexIndices) {
-        result[i] = Math.max(minWidth, Math.round((rawDesired[i] / flexDesiredSum) * availForFlex));
+        result[i] = Math.max(colMins[i], Math.round((rawDesired[i] / flexDesiredSum) * availForFlex));
     }
 
     let diff = availForFlex - flexIndices.reduce((acc, i) => acc + result[i], 0);
@@ -426,7 +464,7 @@ export function measureAllDomColumnWidths(tableEl, options = {}) {
                     result[i] += 1;
                     diff -= 1;
                     changed = true;
-                } else if (result[i] > minWidth) {
+                } else if (result[i] > colMins[i]) {
                     result[i] -= 1;
                     diff += 1;
                     changed = true;

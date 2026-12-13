@@ -327,8 +327,8 @@ const SettlementPage = () => {
         { id: "defects",       label: "불량내역" },
         { id: "complaints",    label: "고객불만" },
         { id: "annual",        label: "품목별 연간실적" },
-        { id: "cost-analysis", label: "💰 원가분석" },
-        { id: "chart",         label: "📊 차트 분석" },
+        { id: "cost-analysis", label: "원가분석" },
+        { id: "chart",         label: "차트 분석" },
     ];
 
     useEffect(() => {
@@ -874,7 +874,7 @@ const SettlementPage = () => {
                         <button
                             key={tab.id}
                             onClick={() => setActiveTab(tab.id)}
-                            className={`px-5 py-3 text-sm font-medium transition-all relative ${
+                            className={`px-4 py-3 text-sm font-medium whitespace-nowrap transition-all relative ${
                                 activeTab === tab.id
                                 ? tab.id === 'chart' ? 'text-emerald-400' : 'text-blue-500'
                                 : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800/50'
@@ -893,25 +893,25 @@ const SettlementPage = () => {
                 {totalSums !== null && (
                     <div className="flex items-center gap-3 mb-2 md:mb-0 flex-wrap">
                         {totalSums.krw !== 0 && (
-                            <div className="bg-blue-500/10 border border-blue-500/30 px-4 py-2 rounded-full animate-in fade-in">
-                                <span className="text-gray-400 text-xs mr-2 font-medium uppercase tracking-wider">화</span>
+                            <div className="bg-blue-500/10 border border-blue-500/30 px-4 py-2 rounded-full whitespace-nowrap animate-in fade-in">
+                                <span className="text-gray-400 text-xs mr-2 font-medium tracking-wider">원화</span>
                                 <span className="text-blue-400 font-bold">{formatCurrency(totalSums.krw, 'KRW')}</span>
                             </div>
                         )}
                         {totalSums.usd !== 0 && (
-                            <div className="bg-emerald-500/10 border border-emerald-500/30 px-4 py-2 rounded-full animate-in fade-in">
-                                <span className="text-gray-400 text-xs mr-2 font-medium uppercase tracking-wider">$</span>
+                            <div className="bg-emerald-500/10 border border-emerald-500/30 px-4 py-2 rounded-full whitespace-nowrap animate-in fade-in">
+                                <span className="text-gray-400 text-xs mr-2 font-medium uppercase tracking-wider">USD</span>
                                 <span className="text-emerald-400 font-bold">{formatCurrency(totalSums.usd, 'USD')}</span>
                             </div>
                         )}
                         {totalSums.usd !== 0 && (
-                            <div className="bg-yellow-500/10 border border-yellow-500/30 px-4 py-2 rounded-full animate-in fade-in">
-                                <span className="text-gray-400 text-xs mr-2 font-medium">환올합산</span>
+                            <div className="bg-yellow-500/10 border border-yellow-500/30 px-4 py-2 rounded-full whitespace-nowrap animate-in fade-in">
+                                <span className="text-gray-400 text-xs mr-2 font-medium">환율합산</span>
                                 <span className="text-yellow-400 font-bold">{formatCurrency(totalSums.converted, 'KRW')}</span>
                             </div>
                         )}
                         {totalSums.usd === 0 && (
-                            <div className="bg-blue-500/10 border border-blue-500/30 px-4 py-2 rounded-full animate-in fade-in">
+                            <div className="bg-blue-500/10 border border-blue-500/30 px-4 py-2 rounded-full whitespace-nowrap animate-in fade-in">
                                 <span className="text-gray-400 text-xs mr-3 font-medium uppercase tracking-wider">Total</span>
                                 <span className="text-blue-400 font-bold text-lg">{formatCurrency(totalSums.krw, 'KRW')}</span>
                             </div>

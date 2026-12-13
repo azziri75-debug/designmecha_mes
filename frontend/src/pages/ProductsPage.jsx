@@ -932,8 +932,8 @@ const ProductsPage = ({ type }) => {
 
             {activeTab === 'products' && (
                 <Card>
-                    <div className="p-4 border-b border-gray-700 flex items-center gap-4">
-                        <div className="relative flex-1 max-w-sm">
+                    <div className="p-4 border-b border-gray-700 flex flex-wrap items-center gap-4">
+                        <div className="relative flex-1 min-w-[240px] max-w-sm">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                             <input
                                 type="text"
@@ -982,7 +982,7 @@ const ProductsPage = ({ type }) => {
                     )}
 
                     <div className="overflow-x-auto overflow-y-hidden">
-                        <table className="w-full table-fixed text-left text-sm text-gray-400" style={{ minWidth: '1200px' }}>
+                        <table className="w-full table-fixed text-left text-sm text-gray-400">
                             <thead className="bg-gray-800/80 text-gray-400 font-semibold text-xs uppercase tracking-wider border-b border-gray-700">
                                 <tr>
                                     {isCloneMode && <th className="px-3 py-3 w-10 text-center">선택</th>}

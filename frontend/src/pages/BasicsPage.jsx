@@ -816,12 +816,12 @@ const BasicsPageContent = () => {
 
     return (
         <div className="space-y-6 relative">
-            <div className="flex items-center justify-between">
-                <div className="flex bg-gray-800 p-1 rounded-lg border border-gray-700">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap bg-gray-800 p-1 rounded-lg border border-gray-700 gap-1">
                     <button
                         onClick={() => setActiveTab('partners')}
                         className={cn(
-                            "px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                             activeTab === 'partners'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white hover:bg-gray-700'
@@ -832,7 +832,7 @@ const BasicsPageContent = () => {
                     <button
                         onClick={() => setActiveTab('staff')}
                         className={cn(
-                            "px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                             activeTab === 'staff'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white hover:bg-gray-700'
@@ -843,7 +843,7 @@ const BasicsPageContent = () => {
                     <button
                         onClick={() => setActiveTab('company')}
                         className={cn(
-                            "px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                             activeTab === 'company'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white hover:bg-gray-700'
@@ -854,7 +854,7 @@ const BasicsPageContent = () => {
                     <button
                         onClick={() => setActiveTab('equipments')}
                         className={cn(
-                            "px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                             activeTab === 'equipments'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white hover:bg-gray-700'
@@ -865,7 +865,7 @@ const BasicsPageContent = () => {
                     <button
                         onClick={() => setActiveTab('instruments')}
                         className={cn(
-                            "px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                             activeTab === 'instruments'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white hover:bg-gray-700'
@@ -876,7 +876,7 @@ const BasicsPageContent = () => {
                     <button
                         onClick={() => setActiveTab('departments')}
                         className={cn(
-                            "px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                             activeTab === 'departments'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white hover:bg-gray-700'
@@ -887,7 +887,7 @@ const BasicsPageContent = () => {
                     <button
                         onClick={() => setActiveTab('common_duties')}
                         className={cn(
-                            "px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                             activeTab === 'common_duties'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white hover:bg-gray-700'
@@ -898,7 +898,7 @@ const BasicsPageContent = () => {
                     <button
                         onClick={() => setActiveTab('accounting')}
                         className={cn(
-                            "px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                             activeTab === 'accounting'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white hover:bg-gray-700'
@@ -907,14 +907,14 @@ const BasicsPageContent = () => {
                         회계자료
                     </button>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                     {['partners', 'staff', 'equipments', 'instruments'].includes(activeTab) && (
                         <button
                             type="button"
                             onClick={handleExportExcel}
-                            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-emerald-900/20"
+                            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-emerald-900/20 whitespace-nowrap shrink-0"
                         >
-                            <FileSpreadsheet className="w-4 h-4" />
+                            <FileSpreadsheet className="w-4 h-4 shrink-0" />
                             <span>엑셀 다운로드</span>
                         </button>
                     )}
@@ -922,19 +922,19 @@ const BasicsPageContent = () => {
                         <button
                             type="button"
                             disabled
-                            className="flex items-center gap-2 bg-gray-700 text-gray-400 px-4 py-2 rounded-lg text-sm font-medium cursor-not-allowed opacity-50"
+                            className="flex items-center gap-2 bg-gray-700 text-gray-400 px-4 py-2 rounded-lg text-sm font-medium cursor-not-allowed opacity-50 whitespace-nowrap shrink-0"
                             title="시스템 관리자만 등록할 수 있습니다."
                         >
-                            <Plus className="w-4 h-4" />
+                            <Plus className="w-4 h-4 shrink-0" />
                             <span>권한 없음</span>
                         </button>
                     ) : (activeTab === 'departments' || activeTab === 'company' || activeTab === 'common_duties' || activeTab === 'accounting') ? null : (
                         <button
                             type="button"
                             onClick={openCreateModal}
-                            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-blue-900/20"
+                            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-blue-900/20 whitespace-nowrap shrink-0"
                         >
-                            <Plus className="w-4 h-4" />
+                            <Plus className="w-4 h-4 shrink-0" />
                             <span>신규 등록</span>
                         </button>
                     )}
@@ -1233,19 +1233,19 @@ const BasicsPageContent = () => {
                     </div>
                 ) : (
 
-                    <div className="">
+                    <div className="overflow-x-auto">
                         <table className="w-full text-left text-sm text-gray-400 border-collapse table-fixed">
                             <thead className="bg-gray-900/50 text-xs uppercase font-medium text-gray-500">
                                 <tr>
                                     {activeTab === 'partners' ? (
                                         <>
-                                            <ResizableTh className="px-6 py-3 w-[18%]">거래처명</ResizableTh>
-                                            <ResizableTh className="px-6 py-3 w-[12%]">유형</ResizableTh>
-                                            <ResizableTh className="px-6 py-3 w-[11%]">대표자</ResizableTh>
-                                            <ResizableTh className="px-6 py-3 w-[13%]">전화번호</ResizableTh>
-                                            <ResizableTh className="px-6 py-3 w-[13%]">팩스번호</ResizableTh>
-                                            <ResizableTh className="px-6 py-3 w-[18%]">이메일</ResizableTh>
-                                            <ResizableTh className="px-6 py-3 text-center w-[80px]">첨부</ResizableTh>
+                                            <ResizableTh className="px-4 py-3 whitespace-nowrap">거래처명</ResizableTh>
+                                            <ResizableTh className="px-4 py-3 whitespace-nowrap">유형</ResizableTh>
+                                            <ResizableTh className="px-4 py-3 whitespace-nowrap">대표자</ResizableTh>
+                                            <ResizableTh className="px-4 py-3 whitespace-nowrap">전화번호</ResizableTh>
+                                            <ResizableTh className="px-4 py-3 whitespace-nowrap">팩스번호</ResizableTh>
+                                            <ResizableTh className="px-4 py-3 whitespace-nowrap">이메일</ResizableTh>
+                                            <ResizableTh className="px-4 py-3 text-center whitespace-nowrap">첨부</ResizableTh>
                                         </>
                                     ) : activeTab === 'staff' ? (
                                         <>
@@ -1292,13 +1292,13 @@ const BasicsPageContent = () => {
                                                 onClick={() => toggleExpand(partner.id)}
                                                 onDoubleClick={() => openEditPartnerModal(partner)}
                                             >
-                                                <td className="px-6 py-4 font-medium text-white flex items-center gap-3">
-                                                    <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center">
+                                                <td className="px-4 py-4 font-medium text-white flex items-center gap-3">
+                                                    <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center shrink-0">
                                                         <Building2 className="w-4 h-4 text-blue-400" />
                                                     </div>
-                                                    <span>{partner.name}</span>
+                                                    <span className="truncate">{partner.name}</span>
                                                 </td>
-                                                <td className="px-6 py-4">
+                                                <td className="px-4 py-4">
                                                     <div className="flex gap-1 flex-wrap">
                                                         {Array.isArray(partner.partner_type) && partner.partner_type.map((type, i) => (
                                                             <span key={i} className={cn(
@@ -1312,10 +1312,10 @@ const BasicsPageContent = () => {
                                                         ))}
                                                     </div>
                                                 </td>
-                                                <td className="px-6 py-4">{partner.representative || '-'}</td>
-                                                <td className="px-6 py-4">{partner.phone || '-'}</td>
-                                                <td className="px-6 py-4 text-gray-400">{partner.fax || '-'}</td>
-                                                <td className="px-6 py-4">{partner.email || '-'}</td>
+                                                <td className="px-4 py-4 whitespace-nowrap">{partner.representative || '-'}</td>
+                                                <td className="px-4 py-4 whitespace-nowrap">{partner.phone || '-'}</td>
+                                                <td className="px-4 py-4 text-gray-400 whitespace-nowrap">{partner.fax || '-'}</td>
+                                                <td className="px-4 py-4 truncate">{partner.email || '-'}</td>
                                                 <td className="px-6 py-4 text-center" onClick={(e) => e.stopPropagation()}>
                                                     {(() => {
                                                         let fileList = [];

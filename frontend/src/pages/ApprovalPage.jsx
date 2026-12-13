@@ -95,7 +95,7 @@ const ApprovalPage = () => {
     const handlePrintApproval = async () => {
         const contentEl = document.querySelector('.doc-detail-modal .a4-wrapper');
         if (contentEl) {
-            await printAsImage(contentEl, { title: '전자결제 문서', orientation: 'portrait' });
+            await printAsImage(contentEl, { title: '전자결재 문서', orientation: 'portrait' });
         }
     };
 
@@ -367,9 +367,9 @@ const ApprovalPage = () => {
                     <div>
                         <h1 className="text-2xl font-bold text-white flex items-center gap-2">
                             <FileText className="w-6 h-6 text-blue-500" />
-                            전자결제 및 문서 관리
+                            전자결재 및 문서 관리
                         </h1>
-                        <p className="text-gray-500 text-sm mt-1">휴가, 조퇴, 소모품 신청 및 결제 프로세스</p>
+                        <p className="text-gray-500 text-sm mt-1">휴가, 조퇴, 소모품 신청 및 결재 프로세스</p>
                     </div>
                     <div className="flex gap-2">
                         <button
@@ -433,9 +433,9 @@ const ApprovalPage = () => {
                                         <tr><td colSpan={APPROVAL_COLS.length} className="px-6 py-12 text-center text-gray-500">표시할 문서가 없습니다.</td></tr>
                                     ) : documents.map((doc) => (
                                         <tr key={doc.id} className="hover:bg-gray-800/40 transition-colors group cursor-pointer divide-x divide-gray-700/30 border-b border-gray-700 text-gray-300" onClick={() => (doc.doc_type === 'INTERNAL_DRAFT' ? navigate(`/approval/draft?id=${doc.id}`) : openDocDetail(doc))}>
-                                            <td className="px-6 py-4 text-sm text-gray-400 truncate">{format(new Date(doc.created_at), 'yyyy-MM-dd')}</td>
-                                            <td className="px-6 py-4 text-sm font-medium text-white truncate">{doc.author?.name} ({doc.author?.role})</td>
-                                            <td className="px-6 py-4 truncate">
+                                            <td className="px-6 py-4 text-sm text-gray-400 whitespace-nowrap">{format(new Date(doc.created_at), 'yyyy-MM-dd')}</td>
+                                            <td className="px-6 py-4 text-sm font-medium text-white whitespace-nowrap">{doc.author?.name} ({doc.author?.role})</td>
+                                            <td className="px-6 py-4 whitespace-nowrap">
                                                 <span className={cn("px-2 py-1 rounded text-[10px] font-bold uppercase", `bg-${DOC_TYPES[doc.doc_type]?.color}-900/40 text-${DOC_TYPES[doc.doc_type]?.color}-400`)}>
                                                     {getDocLabel(doc)}
                                                 </span>
@@ -475,8 +475,8 @@ const ApprovalPage = () => {
                                                     </div>
                                                 )}
                                             </td>
-                                            <td className="px-6 py-4 text-sm truncate">
-                                                <span className={cn("px-2 py-1 rounded-full text-[10px] font-bold", STATUS_MAP[doc.status]?.bg, STATUS_MAP[doc.status]?.text)}>
+                                            <td className="px-6 py-4 text-sm whitespace-nowrap">
+                                                <span className={cn("px-2 py-1 rounded-full text-[10px] font-bold whitespace-nowrap inline-block", STATUS_MAP[doc.status]?.bg, STATUS_MAP[doc.status]?.text)}>
                                                     {STATUS_MAP[doc.status]?.label}
                                                 </span>
                                             </td>

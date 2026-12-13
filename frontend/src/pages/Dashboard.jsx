@@ -82,7 +82,7 @@ const FinancialCard = ({ title, block, icon: Icon, color = 'blue', onClick }) =>
                                 </span>
                             )}
                         </div>
-                        <p className="text-2xl xl:text-[26px] font-extrabold text-white tracking-tight mt-1.5 tabular-nums truncate">
+                        <p className="text-xl lg:text-2xl font-extrabold text-white tracking-tight mt-1.5 tabular-nums whitespace-nowrap">
                             {fmtWon(total)}
                         </p>
                     </div>
@@ -360,7 +360,7 @@ const Dashboard = () => {
             </div>
 
             {/* ── Row 1: 당해연도/당월 수주금액 & 매출액 (전체 + 사업부별) ── */}
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4">
                 <FinancialCard
                     title={`당해연도 수주금액 (${selectedYear}년)`}
                     block={fin.year_order}
@@ -587,7 +587,7 @@ const Dashboard = () => {
                 <div className="h-80">
                     {mounted && chartSeries.length > 0 ? (
                         <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={chartSeries} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
+                            <BarChart data={chartSeries} margin={{ top: 20, right: 12, left: 10, bottom: 0 }}>
                                 <CartesianGrid strokeDasharray="3 3" stroke="#1F2937" vertical={false} />
                                 <XAxis dataKey="name" stroke="#9CA3AF" tick={{ fontSize: 12 }} />
                                 <YAxis
@@ -595,7 +595,7 @@ const Dashboard = () => {
                                     tick={{ fontSize: 11 }}
                                     tickFormatter={v => v >= 100000000 ? `${(v / 100000000).toFixed(1)}억` : `${(v / 10000).toFixed(0)}만`}
                                 />
-                                <Tooltip content={<CurrencyTooltip />} />
+                                <Tooltip content={<CurrencyTooltip />} cursor={{ fill: 'rgba(148, 163, 184, 0.10)' }} />
                                 <Legend wrapperStyle={{ fontSize: '12px' }} />
                                 {chartGroupFilter === 'COMPARE' ? (
                                     majorGroups.flatMap((mg, idx) => {

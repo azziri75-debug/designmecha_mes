@@ -813,38 +813,38 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                         </div>
                     </div>
 
-                    <div style={{ width: '286px', flexShrink: 0, borderLeft: B, display: 'flex', flexDirection: 'column', overflow: 'visible', boxSizing: 'border-box' }}>
+                    <div style={{ width: '290px', flexShrink: 0, borderLeft: B, display: 'flex', flexDirection: 'column', overflow: 'visible', boxSizing: 'border-box' }}>
                         <table style={{ ...tblStyle(C), width: '100%', flex: 1, tableLayout: 'fixed' }}>
                             <colgroup>
                                 <col style={{ width: '18px' }} />
-                                <col style={{ width: '52px' }} />
-                                <col style={{ width: '114px' }} />
-                                <col style={{ width: '26px' }} />
-                                <col style={{ width: '76px' }} />
+                                <col style={{ width: '58px' }} />
+                                <col style={{ width: '104px' }} />
+                                <col style={{ width: '32px' }} />
+                                <col style={{ width: '78px' }} />
                             </colgroup>
                             <tbody>
                                 <tr style={{ height: '26px' }}>
                                     <td rowSpan={4} style={{ ...td(C), borderLeft: 'none', borderTop: 'none', borderBottom: 'none', textAlign: 'center', padding: '0', writingMode: 'vertical-rl', textOrientation: 'upright', fontSize: '11px', fontWeight: 'bold', width: '18px' }}>{"공\u00A0\u00A0급\u00A0\u00A0자"}</td>
-                                    <td style={{ ...td(C), borderTop: 'none', textAlign: 'center', fontSize: '11px' }}>등록번호</td>
-                                    <td colSpan={3} style={{ ...td(C), borderTop: 'none', borderRight: 'none', textAlign: 'center', fontSize: '17px', fontWeight: '900' }}>{supplierInfo.biz_no}</td>
+                                    <td style={{ ...td(C), borderTop: 'none', textAlign: 'center', fontSize: '11px', whiteSpace: 'nowrap' }}>등록번호</td>
+                                    <td colSpan={3} style={{ ...td(C), borderTop: 'none', borderRight: 'none', textAlign: 'center', fontSize: '17px', fontWeight: '900', whiteSpace: 'nowrap' }}>{supplierInfo.biz_no}</td>
                                 </tr>
                                 <tr style={{ height: '30px' }}>
-                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '11px' }}>상호</td>
+                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '11px', whiteSpace: 'nowrap' }}>상호</td>
                                     <td style={{ ...td(C), fontWeight: 'bold', fontSize: '12.5px', overflow: 'hidden' }}>{supplierInfo.company_name}</td>
-                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '11px' }}>성명</td>
-                                    <td style={{ ...td(C), borderRight: 'none', fontSize: '12.5px', fontWeight: 'bold', position: 'relative', overflow: 'visible' }}>
+                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '11px', whiteSpace: 'nowrap' }}>성명</td>
+                                    <td style={{ ...td(C), borderRight: 'none', fontSize: '12.5px', fontWeight: 'bold', position: 'relative', overflow: 'visible', whiteSpace: 'nowrap' }}>
                                         {supplierInfo.owner_name}
                                         <img src={sealSrc} alt="직인" style={{ position: 'absolute', right: '4px', top: '50%', transform: 'translateY(-50%)', width: '44px', height: '44px', opacity: 0.9, objectFit: 'contain', mixBlendMode: 'multiply', pointerEvents: 'none', zIndex: 9999 }} />
                                     </td>
                                 </tr>
                                 <tr style={{ height: '28px' }}>
-                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '10.5px' }}>사업장주소</td>
+                                    <td style={{ ...td(C), textAlign: 'center', fontSize: '10px', whiteSpace: 'nowrap' }}>사업장주소</td>
                                     <td colSpan={3} style={{ ...td(C), borderRight: 'none', fontSize: '10px', lineHeight: '1.15', whiteSpace: 'normal', wordBreak: 'keep-all' }}>{supplierInfo.address}</td>
                                 </tr>
                                 <tr style={{ height: '30px' }}>
-                                    <td style={{ ...td(C), borderBottom: 'none', textAlign: 'center', fontSize: '10px' }}>업태</td>
+                                    <td style={{ ...td(C), borderBottom: 'none', textAlign: 'center', fontSize: '10px', whiteSpace: 'nowrap' }}>업태</td>
                                     <td style={{ ...td(C), borderBottom: 'none', fontSize: '10px' }}>{supplierInfo.biz_type}</td>
-                                    <td style={{ ...td(C), borderBottom: 'none', textAlign: 'center', fontSize: '10px' }}>종목</td>
+                                    <td style={{ ...td(C), borderBottom: 'none', textAlign: 'center', fontSize: '10px', whiteSpace: 'nowrap' }}>종목</td>
                                     <td style={{ ...td(C), borderBottom: 'none', borderRight: 'none', fontSize: '10px' }}>{supplierInfo.biz_item}</td>
                                 </tr>
                             </tbody>
