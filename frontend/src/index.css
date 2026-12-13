@@ -62,6 +62,62 @@ body.resizing {
   background-color: #60a5fa;
 }
 
+.mes-sub-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  background-color: transparent;
+  transition: background-color 0.15s;
+  z-index: 10;
+}
+
+.mes-sub-resizer:hover,
+.mes-sub-resizer.active {
+  background-color: rgba(96, 165, 250, 0.55);
+}
+
+.mes-autofit-btn {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1;
+  color: #9ca3af;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.15s, color 0.15s, background-color 0.15s, border-color 0.15s;
+  z-index: 15;
+  padding: 0;
+}
+
+th:hover .mes-autofit-btn,
+.mes-autofit-btn:hover {
+  opacity: 1;
+  color: #60a5fa;
+  background-color: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+@media print {
+  .mes-sub-resizer,
+  .mes-autofit-btn,
+  .table-header-resizer {
+    display: none !important;
+  }
+}
+
 /* Color Variables for html2canvas compatibility */
 :root {
   --gray-50: #f9fafb; --gray-100: #f3f4f6; --gray-200: #e5e7eb; --gray-300: #d1d5db; --gray-400: #9ca3af; --gray-500: #6b7280;

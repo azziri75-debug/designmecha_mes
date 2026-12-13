@@ -3,7 +3,9 @@ import { cn } from '../lib/utils';
 import {
     loadSavedListColWidths,
     saveListColWidths,
-    measureDomColumnWidth
+    clearSavedListColWidths,
+    measureDomColumnWidth,
+    measureAllDomColumnWidths
 } from '../lib/tableAutoFit';
 
 /**
@@ -66,9 +68,52 @@ const ResizableTable = ({
     // 컬럼 너비를 ref로 관리하여 리렌더 없이 DOM을 직접 제어
     const colRefs = useRef({}); // { key: colElement }
     const widthsRef = useRef({}); // { key: number(px) }
+    const hasAutoFittedRef = useRef(false);
+
+    const applyWidthArray = useCallback((widthArr) => {
+        if (!Array.isArray(widthArr) || widthArr.length !== columns.length) return;
+        columns.forEach((col, i) => {
+            const w = widthArr[i];
+            if (!Number.isFinite(w) || w <= 0) return;
+            widthsRef.current[col.key] = w;
+            if (colRefs.current[col.key]) {
+                colRefs.current[col.key].style.width = `${w}px`;
+            }
+        });
+    }, [columns]);
+
+    const autoFitAllColumns = useCallback(({ resetStorage = false } = {}) => {
+        const tableEl = internalTableRef.current;
+        if (!tableEl || !columns?.length) return;
+        if (tableEl.getBoundingClientRect().width <= 0) return;
+
+        if (resetStorage) {
+            clearSavedListColWidths(effectiveStorageKey);
+            hasAutoFittedRef.current = false;
+        }
+
+        const fixedWidths = {};
+        columns.forEach((col, i) => {
+            if (col.noResize) {
+                fixedWidths[i] = col.width || 80;
+            }
+        });
+
+        const measured = measureAllDomColumnWidths(tableEl, {
+            minWidth: MIN_WIDTH,
+            maxWidth: 480,
+            padding: 26,
+            fixedWidths,
+        });
+        if (measured.length === columns.length) {
+            applyWidthArray(measured);
+            hasAutoFittedRef.current = true;
+        }
+    }, [columns, effectiveStorageKey, applyWidthArray]);
 
     // 초기 및 업데이트 너비 설정 (localStorage 저장값 우선 복원)
     useEffect(() => {
+        hasAutoFittedRef.current = false;
         const saved = loadSavedListColWidths(effectiveStorageKey);
         columns.forEach(col => {
             const w = (!col.noResize && saved && saved[col.key]) ? saved[col.key] : (col.width || 120);
@@ -78,6 +123,47 @@ const ResizableTable = ({
             }
         });
     }, [columns, effectiveStorageKey]);
+
+    // 데이터 로드 시 저장된 사용자 너비가 없으면 최초 1회 자동 맞춤
+    useEffect(() => {
+        const tableEl = internalTableRef.current;
+        if (!tableEl || !columns?.length) return undefined;
+        if (loadSavedListColWidths(effectiveStorageKey)) return undefined;
+
+        const tryAutoFit = () => {
+            if (hasAutoFittedRef.current) return true;
+            if (loadSavedListColWidths(effectiveStorageKey)) {
+                hasAutoFittedRef.current = true;
+                return true;
+            }
+            const tbody = tableEl.tBodies?.[0];
+            if (!tbody) return false;
+            const hasRealRow = Array.from(tbody.rows).some((r) => r.cells.length === columns.length);
+            if (!hasRealRow) return false;
+            autoFitAllColumns({ resetStorage: false });
+            return true;
+        };
+
+        const rafId = requestAnimationFrame(() => {
+            tryAutoFit();
+        });
+
+        const tbody = tableEl.tBodies?.[0];
+        let observer = null;
+        if (tbody && typeof MutationObserver !== 'undefined') {
+            observer = new MutationObserver(() => {
+                if (tryAutoFit() && observer) {
+                    observer.disconnect();
+                }
+            });
+            observer.observe(tbody, { childList: true });
+        }
+
+        return () => {
+            cancelAnimationFrame(rafId);
+            if (observer) observer.disconnect();
+        };
+    }, [columns, effectiveStorageKey, autoFitAllColumns]);
 
     const handleMouseDown = useCallback((leftKey, rightKey) => (e) => {
         e.preventDefault();
@@ -214,6 +300,7 @@ const ResizableTable = ({
     return (
         <table
             ref={setTableRef}
+            data-mes-resizable="react"
             className={cn('w-full', className)}
             style={{ tableLayout: 'fixed', ...style }}
         >
@@ -245,11 +332,25 @@ const ResizableTable = ({
                                         overflow: 'hidden',
                                         textOverflow: 'ellipsis',
                                         whiteSpace: 'nowrap',
-                                        paddingRight: canResize ? '8px' : undefined,
+                                        paddingRight: (canResize || isLast) ? '22px' : undefined,
                                     }}
                                 >
                                     {col.label}
                                 </span>
+                                {isLast && (
+                                    <button
+                                        type="button"
+                                        className="mes-autofit-btn no-print"
+                                        onClick={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            autoFitAllColumns({ resetStorage: true });
+                                        }}
+                                        title="전체 칸 자동맞춤 (너비 초기화)"
+                                    >
+                                        ↔
+                                    </button>
+                                )}
                                 {canResize && (
                                     <div
                                         onMouseDown={handleMouseDown(col.key, nextCol.key)}

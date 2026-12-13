@@ -530,7 +530,7 @@ const AccountingDataTab = () => {
     };
 
     return (
-        <div className="space-y-4">
+        <div className="space-y-4" data-no-auto-fit="true">
             {/* 상단 컨트롤 바 */}
             <div className="bg-gray-800/70 border border-gray-700 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">

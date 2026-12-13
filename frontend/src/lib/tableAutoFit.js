@@ -126,6 +126,33 @@ export function saveListColWidths(storageKey, widthMap) {
 }
 
 /**
+ * Clear saved list-table column widths from localStorage.
+ */
+export function clearSavedListColWidths(storageKey) {
+    if (!storageKey || typeof window === 'undefined' || !window.localStorage) return;
+    try {
+        window.localStorage.removeItem(`${LIST_STORAGE_PREFIX}${storageKey}`);
+    } catch {
+        // Ignore storage errors
+    }
+}
+
+/**
+ * Build a stable signature from a table's direct header row labels + column count.
+ */
+export function getTableHeaderSignature(tableEl) {
+    if (!tableEl) return '';
+    const headRow = tableEl.tHead?.rows?.[0];
+    if (!headRow) return '';
+    const labels = Array.from(headRow.cells).map((cell) => {
+        const clone = cell.cloneNode(true);
+        clone.querySelectorAll('.mes-autofit-btn, .mes-sub-resizer, .table-header-resizer').forEach((n) => n.remove());
+        return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+    });
+    return `${labels.join('|')}#${labels.length}`;
+}
+
+/**
  * Format cell value similarly to document tables before measuring text width.
  */
 function formatCellForMeasure(val, colKey) {
@@ -235,49 +262,182 @@ export function computeAutoFitColumnWidths(columns, rows = [], options = {}) {
 }
 
 /**
- * Measure ideal pixel width for column `colIdx` by inspecting the rendered DOM table cells,
- * reading both text nodes and form control values (<input>, <textarea>, <select>).
+ * Collect direct rows belonging to `tableEl` (ignoring nested sub-tables and colSpan rows).
  */
-export function measureDomColumnWidth(tableEl, colIdx, options = {}) {
-    const { padding = 18, minWidth = 32, maxWidth = 480 } = options;
-    if (!tableEl) return minWidth;
-
-    let maxContentW = 0;
-    const rows = tableEl.querySelectorAll('tr');
-
-    for (let r = 0; r < rows.length; r++) {
-        const cell = rows[r].children[colIdx];
-        if (!cell) continue;
-
-        const inputs = cell.querySelectorAll('input, textarea, select');
-        if (inputs.length > 0) {
-            for (let k = 0; k < inputs.length; k++) {
-                const inp = inputs[k];
-                const val = inp.tagName === 'SELECT'
-                    ? (inp.options?.[inp.selectedIndex]?.text || inp.value || '')
-                    : (inp.value || inp.placeholder || '');
-                if (!val) continue;
-                const style = typeof window !== 'undefined' ? window.getComputedStyle(inp) : null;
-                const font = style
-                    ? `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-                    : '11px "Malgun Gothic", sans-serif';
-                const w = measureTextPx(val, font);
-                if (w > maxContentW) maxContentW = w;
-            }
-        } else {
-            const text = (cell.innerText || cell.textContent || '').trim();
-            if (text) {
-                const style = typeof window !== 'undefined' ? window.getComputedStyle(cell) : null;
-                const font = style
-                    ? `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-                    : '11px "Malgun Gothic", sans-serif';
-                const w = measureTextPx(text, font);
-                if (w > maxContentW) maxContentW = w;
+function getDirectTableRows(tableEl) {
+    if (!tableEl) return { headerRows: [], dataRows: [], colCount: 0 };
+    const headerRows = tableEl.tHead ? Array.from(tableEl.tHead.rows) : [];
+    const colCount = headerRows[0]?.cells?.length || 0;
+    const rawBodyRows = [];
+    if (tableEl.tBodies) {
+        for (let b = 0; b < tableEl.tBodies.length; b++) {
+            const rows = tableEl.tBodies[b].rows;
+            for (let r = 0; r < rows.length; r++) {
+                const row = rows[r];
+                if (!colCount || row.cells.length === colCount) {
+                    rawBodyRows.push(row);
+                }
             }
         }
     }
+    return { headerRows, dataRows: rawBodyRows, colCount };
+}
+
+/**
+ * Measure a single cell's content width (reading inputs/selects, text, and button/icon footprints).
+ */
+function measureSingleCellWidth(cell) {
+    if (!cell) return 0;
+    let maxW = 0;
+    const inputs = cell.querySelectorAll('input, textarea, select');
+    if (inputs.length > 0) {
+        for (let k = 0; k < inputs.length; k++) {
+            const inp = inputs[k];
+            if (inp.type === 'checkbox' || inp.type === 'radio') {
+                maxW = Math.max(maxW, 20);
+                continue;
+            }
+            const val = inp.tagName === 'SELECT'
+                ? (inp.options?.[inp.selectedIndex]?.text || inp.value || '')
+                : (inp.value || inp.placeholder || '');
+            if (!val) continue;
+            const style = typeof window !== 'undefined' ? window.getComputedStyle(inp) : null;
+            const font = style
+                ? `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+                : '12px "Malgun Gothic", sans-serif';
+            const w = measureTextPx(val, font);
+            if (w > maxW) maxW = w;
+        }
+    } else {
+        let text = '';
+        if (cell.tagName === 'TH') {
+            const clone = cell.cloneNode(true);
+            clone.querySelectorAll('.mes-autofit-btn, .mes-sub-resizer, .table-header-resizer').forEach((n) => n.remove());
+            text = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+        } else {
+            text = (cell.innerText || cell.textContent || '').trim();
+        }
+        if (text) {
+            const style = typeof window !== 'undefined' ? window.getComputedStyle(cell) : null;
+            const font = style
+                ? `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+                : '12px "Malgun Gothic", sans-serif';
+            const w = measureTextPx(text, font);
+            if (w > maxW) maxW = w;
+        }
+        const buttons = cell.querySelectorAll('button, a');
+        if (buttons.length > 0 && !text) {
+            maxW = Math.max(maxW, buttons.length * 28);
+        } else if (buttons.length > 0) {
+            maxW = Math.max(maxW, buttons.length * 24 + 8);
+        }
+        const svgs = cell.querySelectorAll('svg');
+        if (svgs.length > 0 && buttons.length === 0) {
+            maxW += Math.min(svgs.length, 2) * 16;
+        }
+    }
+    return maxW;
+}
+
+/**
+ * Measure ideal pixel width for column `colIdx` by inspecting direct DOM table cells,
+ * skipping nested sub-tables and colSpan expanded rows.
+ */
+export function measureDomColumnWidth(tableEl, colIdx, options = {}) {
+    const { padding = 20, minWidth = 36, maxWidth = 480, sampleLimit = 80 } = options;
+    if (!tableEl) return minWidth;
+
+    const { headerRows, dataRows } = getDirectTableRows(tableEl);
+    let maxContentW = 0;
+
+    for (let r = 0; r < headerRows.length; r++) {
+        const w = measureSingleCellWidth(headerRows[r].cells[colIdx]);
+        if (w > maxContentW) maxContentW = w;
+    }
+
+    const limit = Math.min(dataRows.length, sampleLimit);
+    for (let r = 0; r < limit; r++) {
+        const w = measureSingleCellWidth(dataRows[r].cells[colIdx]);
+        if (w > maxContentW) maxContentW = w;
+    }
 
     return Math.max(minWidth, Math.min(maxWidth, Math.ceil(maxContentW + padding)));
+}
+
+/**
+ * Measure ideal pixel widths for every column in a rendered DOM table,
+ * scaled to fill the table's current container width cleanly.
+ */
+export function measureAllDomColumnWidths(tableEl, options = {}) {
+    const {
+        minWidth = 48,
+        maxWidth = 480,
+        padding = 24,
+        fixedWidths = {},
+        targetTotalWidth = 0,
+    } = options;
+
+    if (!tableEl) return [];
+    const { colCount } = getDirectTableRows(tableEl);
+    if (colCount <= 0) return [];
+
+    const rawDesired = [];
+    for (let i = 0; i < colCount; i++) {
+        if (fixedWidths[i] != null && Number.isFinite(Number(fixedWidths[i]))) {
+            rawDesired.push(Number(fixedWidths[i]));
+        } else {
+            rawDesired.push(measureDomColumnWidth(tableEl, i, { padding, minWidth, maxWidth }));
+        }
+    }
+
+    const containerW = targetTotalWidth || tableEl.getBoundingClientRect().width || 0;
+    if (containerW <= 0) return rawDesired;
+
+    let fixedSum = 0;
+    let flexDesiredSum = 0;
+    const flexIndices = [];
+    for (let i = 0; i < colCount; i++) {
+        if (fixedWidths[i] != null) {
+            fixedSum += rawDesired[i];
+        } else {
+            flexIndices.push(i);
+            flexDesiredSum += rawDesired[i];
+        }
+    }
+
+    if (flexIndices.length === 0 || flexDesiredSum <= 0) return rawDesired;
+
+    const availForFlex = Math.max(flexIndices.length * minWidth, Math.round(containerW) - fixedSum);
+    const result = [...rawDesired];
+
+    for (const i of flexIndices) {
+        result[i] = Math.max(minWidth, Math.round((rawDesired[i] / flexDesiredSum) * availForFlex));
+    }
+
+    let diff = availForFlex - flexIndices.reduce((acc, i) => acc + result[i], 0);
+    if (diff !== 0) {
+        const orderedFlex = [...flexIndices].sort((a, b) => result[b] - result[a]);
+        let guard = 0;
+        while (diff !== 0 && guard < 1000) {
+            let changed = false;
+            for (const i of orderedFlex) {
+                if (diff === 0) break;
+                if (diff > 0) {
+                    result[i] += 1;
+                    diff -= 1;
+                    changed = true;
+                } else if (result[i] > minWidth) {
+                    result[i] -= 1;
+                    diff += 1;
+                    changed = true;
+                }
+            }
+            if (!changed) break;
+            guard += 1;
+        }
+    }
+
+    return result;
 }
 
 /**
