@@ -1140,6 +1140,69 @@ async def _aggregate_accounting(
     }
 
 
+def _calc_yoy_pct(curr: float, prev: float) -> Optional[float]:
+    if prev is None or prev == 0:
+        return None
+    return round(((curr - prev) / abs(prev)) * 100.0, 1)
+
+
+async def _get_system_sales_total_krw(
+    db: AsyncSession,
+    year: int,
+    month: Optional[int] = None,
+    major_group_id: Optional[int] = None,
+    exchange_rate: float = 1350.0,
+) -> float:
+    """매출내역 탭과 동일 기준으로 시스템 매출 합계(원화 환산) 계산"""
+    item_amount = DeliveryHistoryItem.quantity * SalesOrderItem.unit_price
+    krw_amount = case(
+        (SalesOrderItem.currency == "USD", item_amount * exchange_rate),
+        else_=item_amount,
+    )
+
+    q1 = (
+        select(func.coalesce(func.sum(krw_amount), 0.0))
+        .select_from(DeliveryHistory)
+        .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+        .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+        .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+        .join(Product, SalesOrderItem.product_id == Product.id)
+        .where(
+            SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
+            EFFECTIVE_SALES_DATE.is_not(None),
+            get_month_filter(EFFECTIVE_SALES_DATE, year, month),
+        )
+    )
+
+    q2 = (
+        select(krw_amount.label("amt"), DeliveryHistory.statement_json.label("stmt_json"))
+        .select_from(DeliveryHistory)
+        .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+        .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+        .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+        .join(Product, SalesOrderItem.product_id == Product.id)
+        .where(
+            SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
+            DeliveryHistory.statement_json.isnot(None),
+            EFFECTIVE_SALES_DATE.is_not(None),
+            get_month_filter(EFFECTIVE_SALES_DATE, year, month),
+        )
+    )
+
+    if major_group_id is not None:
+        subq = select(ProductGroup.id).where(ProductGroup.parent_id == major_group_id)
+        group_filter = and_(Product.group_id.in_(subq) | (Product.group_id == major_group_id))
+        q1 = q1.where(group_filter)
+        q2 = q2.where(group_filter)
+
+    total = float((await db.execute(q1)).scalar() or 0.0)
+    for amt, stmt_j in (await db.execute(q2)).all():
+        if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
+            continue
+        total += float(amt or 0.0)
+    return round(total, 2)
+
+
 @router.get("/accounting-summary")
 async def get_settlement_accounting_summary(
     year: int = Query(...),
@@ -1148,8 +1211,503 @@ async def get_settlement_accounting_summary(
     exchange_rate: float = Query(default=1350.0),
     db: AsyncSession = Depends(get_db),
 ):
-    """결산관리 매출내역 탭용 회계자료 별도 집계 조회"""
-    return await _aggregate_accounting(db, year, month, major_group_id, exchange_rate)
+    """결산관리 매출내역 탭용 회계자료 별도 집계 및 전년(회계/시스템) 비교 조회"""
+    curr_acc = await _aggregate_accounting(db, year, month, major_group_id, exchange_rate)
+    prev_acc = await _aggregate_accounting(db, year - 1, month, major_group_id, exchange_rate)
+    prev_sys_sales = await _get_system_sales_total_krw(db, year - 1, month, major_group_id, exchange_rate)
+
+    curr_acc["prev_year_comparison"] = {
+        "year": year - 1,
+        "accounting_has_data": prev_acc["has_data"],
+        "accounting_sales": prev_acc["total_sales"],
+        "system_sales": prev_sys_sales,
+    }
+    return curr_acc
+
+
+@router.get("/annual-analysis")
+async def get_annual_analysis(
+    year: int = Query(...),
+    past_years: int = Query(default=3, ge=1, le=5),
+    exchange_rate: float = Query(default=1350.0),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    연간실적분석:
+    - 월별로 회계자료가 입력된 경우 회계자료를 우선 사용하고, 미입력 월은 시스템자료를 사용
+    - 당해연도 월별 매출/매입(사업부별) + 전년대비(%)
+    - 당해연도 + 과거 N년(기본 3년) 월별 매출 비교 차트 데이터
+    """
+    import re as _re_aa
+    from datetime import date as _date_aa
+
+    target_years = list(range(year - past_years, year + 1))
+    prev_year = year - 1
+
+    # 1. 사업부(대그룹) 및 그룹 매핑 로드
+    pg_rows = (await db.execute(
+        select(ProductGroup.id, ProductGroup.name, ProductGroup.type, ProductGroup.parent_id)
+        .order_by(ProductGroup.id)
+    )).all()
+
+    major_groups: List[Dict[str, Any]] = []
+    group_to_major: Dict[int, Optional[int]] = {}
+    name_to_major_key: Dict[str, str] = {}
+    div_meta: Dict[str, Dict[str, Any]] = {}
+    bearing_key: Optional[str] = None
+    rnd_key: Optional[str] = None
+    rnd_major_id: Optional[int] = None
+
+    for gid, gname, gtype, parent_id in pg_rows:
+        if gtype == "MAJOR":
+            dkey = f"group:{gid}"
+            is_rnd = "연구소" in (gname or "")
+            major_groups.append({"key": dkey, "major_group_id": gid, "name": gname, "is_rnd": is_rnd})
+            div_meta[dkey] = {"key": dkey, "name": gname, "is_major": True, "is_rnd": is_rnd, "major_group_id": gid}
+            group_to_major[gid] = gid
+            if gname:
+                name_to_major_key[gname.strip()] = dkey
+            if bearing_key is None and "베어링" in (gname or ""):
+                bearing_key = dkey
+            if rnd_key is None and is_rnd:
+                rnd_key = dkey
+                rnd_major_id = gid
+        elif parent_id:
+            group_to_major[gid] = parent_id
+        else:
+            group_to_major[gid] = None
+
+    def ensure_div_meta(dkey: str, name: str, is_major: bool = False, is_rnd: bool = False, mg_id: Optional[int] = None):
+        if dkey not in div_meta:
+            div_meta[dkey] = {
+                "key": dkey,
+                "name": name,
+                "is_major": is_major,
+                "is_rnd": is_rnd,
+                "major_group_id": mg_id,
+            }
+
+    # 데이터 버킷: [year][month][div_key] -> amount
+    acc_sales: Dict[int, Dict[int, Dict[str, float]]] = {y: {m: {} for m in range(1, 13)} for y in target_years}
+    acc_purchase: Dict[int, Dict[int, Dict[str, float]]] = {y: {m: {} for m in range(1, 13)} for y in [prev_year, year]}
+    sys_sales: Dict[int, Dict[int, Dict[str, float]]] = {y: {m: {} for m in range(1, 13)} for y in target_years}
+    sys_purchase: Dict[int, Dict[int, Dict[str, float]]] = {y: {m: {} for m in range(1, 13)} for y in [prev_year, year]}
+
+    # 2. 회계자료 로드 (target_years 전체)
+    acc_rows = (await db.execute(
+        select(AccountingMonthlyRecord).where(AccountingMonthlyRecord.year.in_(target_years))
+    )).scalars().all()
+
+    for r in acc_rows:
+        y_int = int(r.year or 0)
+        m_int = int(r.month or 0)
+        if y_int not in acc_sales or not (1 <= m_int <= 12):
+            continue
+        raw_name = (r.division_name or "").strip()
+        if "연구소" in raw_name and r.division_key != "custom:연구기타":
+            # 연구소는 회계 입력 제외 대상 (베어링에 통합 입력됨)
+            continue
+
+        if r.division_key == "custom:연구기타" or raw_name in ("연구기타", "사업부외(연구기타)"):
+            dkey = "custom:연구기타"
+            dname = "사업부외(연구기타)"
+            ensure_div_meta(dkey, dname)
+        elif r.major_group_id and f"group:{r.major_group_id}" in div_meta:
+            dkey = f"group:{r.major_group_id}"
+        elif raw_name in name_to_major_key:
+            dkey = name_to_major_key[raw_name]
+        else:
+            dname = raw_name or "기타"
+            dkey = f"custom:{dname}"
+            ensure_div_meta(dkey, dname)
+
+        s_amt = float(r.sales_amount or 0.0)
+        if s_amt != 0.0:
+            acc_sales[y_int][m_int][dkey] = acc_sales[y_int][m_int].get(dkey, 0.0) + s_amt
+
+        if y_int in acc_purchase:
+            p_amt = sum(float(getattr(r, k, 0.0) or 0.0) for k, _ in ACCOUNTING_EXPENSE_FIELDS)
+            if p_amt != 0.0:
+                acc_purchase[y_int][m_int][dkey] = acc_purchase[y_int][m_int].get(dkey, 0.0) + p_amt
+
+    # 3. 시스템 월별 매출 로드 (target_years 전체)
+    s_yr_expr = extract("year", EFFECTIVE_SALES_DATE)
+    s_mo_expr = extract("month", EFFECTIVE_SALES_DATE)
+    dhi_amt = DeliveryHistoryItem.quantity * SalesOrderItem.unit_price
+    s_krw_val = case((SalesOrderItem.currency == "USD", dhi_amt * exchange_rate), else_=dhi_amt)
+
+    q_sys_sales_full = (
+        select(
+            s_yr_expr.label("yy"),
+            s_mo_expr.label("mm"),
+            Product.group_id.label("gid"),
+            func.coalesce(func.sum(s_krw_val), 0.0).label("v"),
+        )
+        .select_from(DeliveryHistory)
+        .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+        .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+        .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+        .outerjoin(Product, SalesOrderItem.product_id == Product.id)
+        .where(
+            SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
+            EFFECTIVE_SALES_DATE.is_not(None),
+            s_yr_expr.in_(target_years),
+        )
+        .group_by(s_yr_expr, s_mo_expr, Product.group_id)
+    )
+
+    q_sys_sales_partial = (
+        select(
+            s_yr_expr.label("yy"),
+            s_mo_expr.label("mm"),
+            Product.group_id.label("gid"),
+            s_krw_val.label("v"),
+            DeliveryHistory.statement_json.label("stmt_json"),
+        )
+        .select_from(DeliveryHistory)
+        .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+        .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+        .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+        .outerjoin(Product, SalesOrderItem.product_id == Product.id)
+        .where(
+            SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
+            DeliveryHistory.statement_json.isnot(None),
+            EFFECTIVE_SALES_DATE.is_not(None),
+            s_yr_expr.in_(target_years),
+        )
+    )
+
+    def _gid_to_key(gid: Optional[int]) -> str:
+        mg_id = group_to_major.get(gid) if gid else None
+        if mg_id and f"group:{mg_id}" in div_meta:
+            return f"group:{mg_id}"
+        ensure_div_meta("other:미분류", "미분류")
+        return "other:미분류"
+
+    for yy, mm, gid, v in (await db.execute(q_sys_sales_full)).all():
+        if not yy or not mm:
+            continue
+        y_int, m_int = int(yy), int(mm)
+        if y_int in sys_sales and 1 <= m_int <= 12:
+            dk = _gid_to_key(gid)
+            sys_sales[y_int][m_int][dk] = sys_sales[y_int][m_int].get(dk, 0.0) + float(v or 0.0)
+
+    for yy, mm, gid, v, stmt_j in (await db.execute(q_sys_sales_partial)).all():
+        if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
+            continue
+        if not yy or not mm:
+            continue
+        y_int, m_int = int(yy), int(mm)
+        if y_int in sys_sales and 1 <= m_int <= 12:
+            dk = _gid_to_key(gid)
+            sys_sales[y_int][m_int][dk] = sys_sales[y_int][m_int].get(dk, 0.0) + float(v or 0.0)
+
+    # 4. 시스템 월별 매입 로드 (prev_year, year 대상: 구매발주 + 외주발주 + 대금지급기안)
+    pur_years = [prev_year, year]
+    po_yr_expr = extract("year", PurchaseOrder.actual_delivery_date)
+    po_mo_expr = extract("month", PurchaseOrder.actual_delivery_date)
+    po_amt = PurchaseOrderItem.quantity * PurchaseOrderItem.unit_price
+    po_krw = case((PurchaseOrderItem.currency == "USD", po_amt * exchange_rate), else_=po_amt)
+
+    q_po_non_cons = (
+        select(
+            po_yr_expr.label("yy"),
+            po_mo_expr.label("mm"),
+            Product.group_id.label("gid"),
+            func.coalesce(func.sum(po_krw), 0.0).label("v"),
+        )
+        .select_from(PurchaseOrderItem)
+        .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
+        .outerjoin(Product, PurchaseOrderItem.product_id == Product.id)
+        .where(
+            PurchaseOrder.status == PurchaseStatus.COMPLETED,
+            PurchaseOrder.purchase_type != "CONSUMABLE",
+            PurchaseOrder.actual_delivery_date.is_not(None),
+            po_yr_expr.in_(pur_years),
+        )
+        .group_by(po_yr_expr, po_mo_expr, Product.group_id)
+    )
+    for yy, mm, gid, v in (await db.execute(q_po_non_cons)).all():
+        if not yy or not mm:
+            continue
+        y_int, m_int = int(yy), int(mm)
+        if y_int in sys_purchase and 1 <= m_int <= 12:
+            dk = _gid_to_key(gid)
+            sys_purchase[y_int][m_int][dk] = sys_purchase[y_int][m_int].get(dk, 0.0) + float(v or 0.0)
+
+    q_po_cons = (
+        select(
+            po_yr_expr.label("yy"),
+            po_mo_expr.label("mm"),
+            func.coalesce(func.sum(po_krw), 0.0).label("v"),
+        )
+        .select_from(PurchaseOrderItem)
+        .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
+        .where(
+            PurchaseOrder.status == PurchaseStatus.COMPLETED,
+            PurchaseOrder.purchase_type == "CONSUMABLE",
+            PurchaseOrder.actual_delivery_date.is_not(None),
+            po_yr_expr.in_(pur_years),
+        )
+        .group_by(po_yr_expr, po_mo_expr)
+    )
+    for yy, mm, v in (await db.execute(q_po_cons)).all():
+        if not yy or not mm:
+            continue
+        y_int, m_int = int(yy), int(mm)
+        val = float(v or 0.0)
+        if y_int in sys_purchase and 1 <= m_int <= 12 and val > 0:
+            ensure_div_meta("custom:소모품", "소모품")
+            sys_purchase[y_int][m_int]["custom:소모품"] = sys_purchase[y_int][m_int].get("custom:소모품", 0.0) + val
+
+    oo_yr_expr = extract("year", OutsourcingOrder.actual_delivery_date)
+    oo_mo_expr = extract("month", OutsourcingOrder.actual_delivery_date)
+    oo_amt = OutsourcingOrderItem.unit_price * OutsourcingOrderItem.quantity
+    q_oo = (
+        select(
+            oo_yr_expr.label("yy"),
+            oo_mo_expr.label("mm"),
+            Product.group_id.label("gid"),
+            func.coalesce(func.sum(oo_amt), 0.0).label("v"),
+        )
+        .select_from(OutsourcingOrderItem)
+        .join(OutsourcingOrder, OutsourcingOrderItem.outsourcing_order_id == OutsourcingOrder.id)
+        .outerjoin(Product, OutsourcingOrderItem.product_id == Product.id)
+        .where(
+            OutsourcingOrder.status == OutsourcingStatus.COMPLETED,
+            OutsourcingOrder.actual_delivery_date.is_not(None),
+            oo_yr_expr.in_(pur_years),
+        )
+        .group_by(oo_yr_expr, oo_mo_expr, Product.group_id)
+    )
+    for yy, mm, gid, v in (await db.execute(q_oo)).all():
+        if not yy or not mm:
+            continue
+        y_int, m_int = int(yy), int(mm)
+        if y_int in sys_purchase and 1 <= m_int <= 12:
+            dk = _gid_to_key(gid)
+            sys_purchase[y_int][m_int][dk] = sys_purchase[y_int][m_int].get(dk, 0.0) + float(v or 0.0)
+
+    pay_docs = (await db.execute(
+        select(ApprovalDocument).where(
+            ApprovalDocument.doc_type == DocumentType.INTERNAL_DRAFT,
+            ApprovalDocument.status == ApprovalStatus.COMPLETED,
+            ApprovalDocument.deleted_at == None,
+        )
+    )).scalars().all()
+    for doc in pay_docs:
+        cnt = doc.content or {}
+        if cnt.get("draft_type") != "PAYMENT":
+            continue
+        req_str = cnt.get("request_date")
+        try:
+            fallback_dt = _date_aa.fromisoformat(req_str) if req_str else None
+        except Exception:
+            fallback_dt = None
+        if not fallback_dt and doc.created_at:
+            fallback_dt = doc.created_at.date()
+        cur = cnt.get("currency", "KRW")
+        dept_raw = (cnt.get("dept") or "").strip()
+        if dept_raw in name_to_major_key:
+            dk = name_to_major_key[dept_raw]
+        elif dept_raw:
+            dk = f"custom:{dept_raw}"
+            ensure_div_meta(dk, dept_raw)
+        else:
+            dk = "custom:기타(대금지급)"
+            ensure_div_meta(dk, "기타(대금지급)")
+
+        for item in (cnt.get("items") or []):
+            amt = float(item.get("amount", 0) or 0)
+            if amt == 0:
+                continue
+            td_str = item.get("trade_date", "")
+            try:
+                item_dt = _date_aa.fromisoformat(td_str) if td_str else None
+            except Exception:
+                item_dt = None
+            eff_dt = item_dt or fallback_dt
+            if not eff_dt or eff_dt.year not in sys_purchase:
+                continue
+            amt_krw = amt * exchange_rate if cur == "USD" else amt
+            sys_purchase[eff_dt.year][eff_dt.month][dk] = sys_purchase[eff_dt.year][eff_dt.month].get(dk, 0.0) + amt_krw
+
+    # 5. 월별 회계 우선 / 미입력 시 시스템 대체 적용
+    eff_sales: Dict[int, Dict[int, Dict[str, float]]] = {y: {} for y in target_years}
+    sales_sources: Dict[int, List[str]] = {y: [] for y in target_years}
+
+    for y in target_years:
+        for m in range(1, 13):
+            acc_m = acc_sales[y][m]
+            sys_m = sys_sales[y][m]
+            if sum(acc_m.values()) > 0:
+                merged = dict(acc_m)
+                if bearing_key and rnd_key:
+                    b_amt = float(merged.get(bearing_key, 0.0))
+                    r_sys = float(sys_m.get(rnd_key, 0.0))
+                    if b_amt > 0 and r_sys > 0:
+                        alloc = min(r_sys, b_amt)
+                        merged[bearing_key] = round(b_amt - alloc, 2)
+                        merged[rnd_key] = round(merged.get(rnd_key, 0.0) + alloc, 2)
+                eff_sales[y][m] = merged
+                sales_sources[y].append("accounting")
+            elif sum(sys_m.values()) > 0:
+                eff_sales[y][m] = dict(sys_m)
+                sales_sources[y].append("system")
+            else:
+                eff_sales[y][m] = {}
+                sales_sources[y].append("none")
+
+    eff_purchase: Dict[int, Dict[int, Dict[str, float]]] = {y: {} for y in pur_years}
+    purchase_sources: Dict[int, List[str]] = {y: [] for y in pur_years}
+    for y in pur_years:
+        for m in range(1, 13):
+            acc_m = acc_purchase[y][m]
+            sys_m = sys_purchase[y][m]
+            if sum(acc_m.values()) > 0:
+                eff_purchase[y][m] = dict(acc_m)
+                purchase_sources[y].append("accounting")
+            elif sum(sys_m.values()) > 0:
+                eff_purchase[y][m] = dict(sys_m)
+                purchase_sources[y].append("system")
+            else:
+                eff_purchase[y][m] = {}
+                purchase_sources[y].append("none")
+
+    # 표시할 사업부 순서 정리 (대그룹 -> custom:연구기타 -> 기타)
+    ordered_keys: List[str] = [mg["key"] for mg in major_groups]
+    if "custom:연구기타" in div_meta:
+        ordered_keys.append("custom:연구기타")
+    for dk in div_meta.keys():
+        if dk not in ordered_keys:
+            ordered_keys.append(dk)
+
+    # 6. 당해연도 월별 매출실적 / 매입실적 표 구성
+    def _build_table(eff_data: Dict[int, Dict[int, Dict[str, float]]], sources_map: Dict[int, List[str]], include_rnd_note: bool = False):
+        rows = []
+        month_totals = [0.0] * 12
+        prev_month_totals = [0.0] * 12
+
+        for dk in ordered_keys:
+            meta = div_meta[dk]
+            curr_m = [round(eff_data[year][m].get(dk, 0.0), 2) for m in range(1, 13)]
+            prev_m = [round(eff_data[prev_year][m].get(dk, 0.0), 2) for m in range(1, 13)]
+            curr_sum = round(sum(curr_m), 2)
+            prev_sum = round(sum(prev_m), 2)
+
+            if not meta["is_major"] and curr_sum == 0 and prev_sum == 0:
+                continue
+
+            for idx in range(12):
+                month_totals[idx] += curr_m[idx]
+                prev_month_totals[idx] += prev_m[idx]
+
+            row_obj = {
+                "key": dk,
+                "name": meta["name"],
+                "is_rnd": meta["is_rnd"],
+                "monthly": curr_m,
+                "prev_monthly": prev_m,
+                "total": curr_sum,
+                "prev_total": prev_sum,
+                "yoy_pct": _calc_yoy_pct(curr_sum, prev_sum),
+            }
+            if include_rnd_note and meta["is_rnd"] and "accounting" in sources_map[year] and curr_sum == 0:
+                row_obj["rnd_merged_note"] = True
+            rows.append(row_obj)
+
+        month_totals = [round(v, 2) for v in month_totals]
+        prev_month_totals = [round(v, 2) for v in prev_month_totals]
+        grand_curr = round(sum(month_totals), 2)
+        grand_prev = round(sum(prev_month_totals), 2)
+
+        return {
+            "month_sources": sources_map[year],
+            "prev_month_sources": sources_map[prev_year],
+            "rows": rows,
+            "totals": {
+                "monthly": month_totals,
+                "prev_monthly": prev_month_totals,
+                "monthly_yoy_pct": [_calc_yoy_pct(month_totals[i], prev_month_totals[i]) for i in range(12)],
+                "total": grand_curr,
+                "prev_total": grand_prev,
+                "yoy_pct": _calc_yoy_pct(grand_curr, grand_prev),
+            },
+        }
+
+    sales_table = _build_table(eff_sales, sales_sources, include_rnd_note=False)
+    purchase_table = _build_table(eff_purchase, purchase_sources, include_rnd_note=True)
+
+    s_tot = sales_table["totals"]["total"]
+    s_prev = sales_table["totals"]["prev_total"]
+    p_tot = purchase_table["totals"]["total"]
+    p_prev = purchase_table["totals"]["prev_total"]
+    profit_curr = round(s_tot - p_tot, 2)
+    profit_prev = round(s_prev - p_prev, 2)
+
+    # 7. 다개년 월별 매출 막대그래프 데이터 구성
+    chart_divisions = [{"key": "ALL", "name": "전체 사업부"}]
+    active_chart_keys: List[str] = []
+    for dk in ordered_keys:
+        meta = div_meta[dk]
+        has_any = any(eff_sales[y][m].get(dk, 0.0) > 0 for y in target_years for m in range(1, 13))
+        if meta["is_major"] or has_any:
+            chart_divisions.append({"key": dk, "name": meta["name"]})
+            active_chart_keys.append(dk)
+
+    by_division_chart: Dict[str, List[Dict[str, Any]]] = {}
+    annual_totals_chart: Dict[str, Dict[str, float]] = {}
+
+    for div_item in chart_divisions:
+        dk = div_item["key"]
+        series = []
+        yr_totals = {str(y): 0.0 for y in target_years}
+        for m in range(1, 13):
+            vals = {}
+            srcs = {}
+            for y in target_years:
+                if dk == "ALL":
+                    v = round(sum(eff_sales[y][m].values()), 2)
+                else:
+                    v = round(eff_sales[y][m].get(dk, 0.0), 2)
+                vals[str(y)] = v
+                srcs[str(y)] = sales_sources[y][m - 1]
+                yr_totals[str(y)] += v
+            series.append({
+                "month": m,
+                "label": f"{m}월",
+                "values": vals,
+                "sources": srcs,
+            })
+        by_division_chart[dk] = series
+        annual_totals_chart[dk] = {k: round(v, 2) for k, v in yr_totals.items()}
+
+    return {
+        "year": year,
+        "prev_year": prev_year,
+        "past_years": past_years,
+        "years": target_years,
+        "summary": {
+            "sales_total": s_tot,
+            "prev_sales_total": s_prev,
+            "sales_yoy_pct": _calc_yoy_pct(s_tot, s_prev),
+            "purchase_total": p_tot,
+            "prev_purchase_total": p_prev,
+            "purchase_yoy_pct": _calc_yoy_pct(p_tot, p_prev),
+            "profit_total": profit_curr,
+            "prev_profit_total": profit_prev,
+            "profit_diff": round(profit_curr - profit_prev, 2),
+            "profit_yoy_pct": _calc_yoy_pct(profit_curr, profit_prev),
+        },
+        "sales_table": sales_table,
+        "purchase_table": purchase_table,
+        "chart": {
+            "years": target_years,
+            "divisions": chart_divisions,
+            "by_division": by_division_chart,
+            "annual_totals": annual_totals_chart,
+        },
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1385,25 +1943,26 @@ async def get_annual_performance(
     exchange_rate: float = Query(default=1350.0),
     db: AsyncSession = Depends(get_db)
 ):
-    """품목별 연간 실적: 고객사별 -> 제품별 -> 월별(1~12) 집계"""
+    """품목별 연간 실적: 고객사별 -> 제품별 -> 월별(1~12) 집계 (전년도 시스템 실적 포함)"""
     from app.models.sales import DeliveryHistory, DeliveryHistoryItem, SalesOrderItem, SalesOrder
-    
-    # CASE expression for currency conversion
-    amount_expr = SalesOrderItem.quantity * SalesOrderItem.unit_price # Base item unit price
-    # But we need to use the quantity FROM delivery_history_item
+
+    prev_year = year - 1
     item_amount = DeliveryHistoryItem.quantity * SalesOrderItem.unit_price
-    
     krw_amount = case(
         (SalesOrderItem.currency == 'USD', item_amount * exchange_rate),
         else_=item_amount
     )
+
+    yr_expr = extract('year', EFFECTIVE_SALES_DATE)
+    mo_expr = extract('month', EFFECTIVE_SALES_DATE)
 
     query = select(
         Partner.name.label("partner_name"),
         Product.id.label("product_id"),
         Product.name.label("product_name"),
         Product.specification.label("specification"),
-        extract('month', EFFECTIVE_SALES_DATE).label("month"),
+        yr_expr.label("yr"),
+        mo_expr.label("month"),
         func.sum(DeliveryHistoryItem.quantity).label("total_qty"),
         func.sum(krw_amount).label("total_amount")
     ).select_from(DeliveryHistoryItem)\
@@ -1413,14 +1972,16 @@ async def get_annual_performance(
      .join(Partner, SalesOrder.partner_id == Partner.id)\
      .join(Product, SalesOrderItem.product_id == Product.id)\
      .where(
-         extract('year', EFFECTIVE_SALES_DATE) == year
+         EFFECTIVE_SALES_DATE.is_not(None),
+         yr_expr.in_([year, prev_year])
      )\
      .group_by(
          Partner.name,
          Product.id,
          Product.name,
          Product.specification,
-         extract('month', EFFECTIVE_SALES_DATE)
+         yr_expr,
+         mo_expr
      )
 
     if major_group_id:
@@ -1430,17 +1991,19 @@ async def get_annual_performance(
     result = await db.execute(query)
     rows = [dict(r._mapping) for r in result]
 
-    # Post-process into the nested structure requested by frontend
-    # customers -> products -> monthly_data[12]
+    # customers -> products -> monthly_data[12] (당해 + 전년)
     structured = {}
     for r in rows:
         p_name = r["partner_name"]
         pid = r["product_id"]
-        month = int(r["month"]) # 1-12
-        
+        yr = int(r["yr"])
+        month = int(r["month"])  # 1-12
+        if not (1 <= month <= 12):
+            continue
+
         if p_name not in structured:
             structured[p_name] = {"partner_name": p_name, "products": {}}
-        
+
         if pid not in structured[p_name]["products"]:
             structured[p_name]["products"][pid] = {
                 "product_id": pid,
@@ -1449,46 +2012,69 @@ async def get_annual_performance(
                 "monthly_qty": [0] * 12,
                 "monthly_amount": [0] * 12,
                 "annual_qty": 0,
-                "annual_amount": 0
+                "annual_amount": 0,
+                "prev_monthly_qty": [0] * 12,
+                "prev_monthly_amount": [0] * 12,
+                "prev_annual_qty": 0,
+                "prev_annual_amount": 0,
             }
-        
+
         target = structured[p_name]["products"][pid]
         idx = month - 1
         qty = r["total_qty"] or 0
         amt = r["total_amount"] or 0
-        
-        target["monthly_qty"][idx] = qty
-        target["monthly_amount"][idx] = amt
-        target["annual_qty"] += qty
-        target["annual_amount"] += amt
+
+        if yr == year:
+            target["monthly_qty"][idx] += qty
+            target["monthly_amount"][idx] += amt
+            target["annual_qty"] += qty
+            target["annual_amount"] += amt
+        elif yr == prev_year:
+            target["prev_monthly_qty"][idx] += qty
+            target["prev_monthly_amount"][idx] += amt
+            target["prev_annual_qty"] += qty
+            target["prev_annual_amount"] += amt
 
     # Convert maps to sorted lists
     final_list = []
     overall_total_qty = 0
     overall_total_amount = 0
+    prev_overall_total_qty = 0
+    prev_overall_total_amount = 0
 
     for p_name in sorted(structured.keys()):
         cust_data = structured[p_name]
         cust_products = []
         cust_total_qty = 0
         cust_total_amount = 0
-        
+        prev_cust_total_qty = 0
+        prev_cust_total_amount = 0
+
         for pid in sorted(cust_data["products"].keys()):
             prod = cust_data["products"][pid]
             cust_products.append(prod)
             cust_total_qty += prod["annual_qty"]
             cust_total_amount += prod["annual_amount"]
-        
+            prev_cust_total_qty += prod["prev_annual_qty"]
+            prev_cust_total_amount += prod["prev_annual_amount"]
+
         cust_data["products"] = cust_products
         cust_data["customer_total_qty"] = cust_total_qty
         cust_data["customer_total_amount"] = cust_total_amount
-        
+        cust_data["prev_customer_total_qty"] = prev_cust_total_qty
+        cust_data["prev_customer_total_amount"] = prev_cust_total_amount
+
         overall_total_qty += cust_total_qty
         overall_total_amount += cust_total_amount
+        prev_overall_total_qty += prev_cust_total_qty
+        prev_overall_total_amount += prev_cust_total_amount
         final_list.append(cust_data)
 
     return {
+        "prev_year": prev_year,
         "overall_total_qty": overall_total_qty,
         "overall_total_amount": overall_total_amount,
+        "prev_overall_total_qty": prev_overall_total_qty,
+        "prev_overall_total_amount": prev_overall_total_amount,
         "data": final_list
     }

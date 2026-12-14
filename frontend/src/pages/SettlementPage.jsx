@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import api from '../lib/api';
 import { 
     FileText, 
@@ -21,6 +21,7 @@ import { applyNumberFormatToSheet, formatDisplayWidth } from '../lib/excelUtils'
 import ResizableTable from '../components/ResizableTable';
 import { formatCurrency } from '../utils/currency';
 import SettlementChartTab from '../components/SettlementChartTab';
+import SettlementAnnualAnalysisTab from '../components/SettlementAnnualAnalysisTab';
 
 /* ══════════════════════════════════════════════════════════════════════
    원가분석 탭 컴포넌트
@@ -316,19 +317,21 @@ const SettlementPage = () => {
     const [rateDate, setRateDate] = useState(null);
     const [availableYears, setAvailableYears] = useState([today.getFullYear()]);
     const [basis, setBasis] = useState("amount"); // "amount" or "qty"
-    const [annualData, setAnnualData] = useState({ data: [], overall_total_qty: 0, overall_total_amount: 0 });
+    const [annualData, setAnnualData] = useState({ data: [], overall_total_qty: 0, overall_total_amount: 0, prev_overall_total_qty: 0, prev_overall_total_amount: 0, prev_year: today.getFullYear() - 1 });
     const [accountingSummary, setAccountingSummary] = useState(null);
+    const annualAnalysisExportRef = useRef(null);
 
     const tabs = [
-        { id: "orders",        label: "수주내역" },
-        { id: "sales",         label: "매출내역" },
-        { id: "purchases",     label: "매입내역" },
-        { id: "production",    label: "생산내역" },
-        { id: "defects",       label: "불량내역" },
-        { id: "complaints",    label: "고객불만" },
-        { id: "annual",        label: "품목별 연간실적" },
-        { id: "cost-analysis", label: "원가분석" },
-        { id: "chart",         label: "차트 분석" },
+        { id: "orders",          label: "수주내역" },
+        { id: "sales",           label: "매출내역" },
+        { id: "purchases",       label: "매입내역" },
+        { id: "production",      label: "생산내역" },
+        { id: "defects",         label: "불량내역" },
+        { id: "complaints",      label: "고객불만" },
+        { id: "annual",          label: "품목별 연간실적" },
+        { id: "annual-analysis", label: "연간실적분석" },
+        { id: "cost-analysis",   label: "원가분석" },
+        { id: "chart",           label: "차트 분석" },
     ];
 
     useEffect(() => {
@@ -379,7 +382,7 @@ const SettlementPage = () => {
         if (activeTab !== 'purchases' && majorGroupId === '소모품') {
             setMajorGroupId('');
         }
-        if (activeTab !== 'chart' && activeTab !== 'cost-analysis') fetchData();
+        if (activeTab !== 'chart' && activeTab !== 'cost-analysis' && activeTab !== 'annual-analysis') fetchData();
     }, [year, month, majorGroupId, activeTab, exchangeRate, basis]);
 
     const fetchData = async () => {
@@ -389,7 +392,7 @@ const SettlementPage = () => {
                 const params = { year, exchange_rate: exchangeRate };
                 if (majorGroupId && majorGroupId !== '소모품') params.major_group_id = majorGroupId;
                 const res = await api.get('/settlement/annual-performance', { params });
-                setAnnualData(res.data || { data: [], overall_total_qty: 0, overall_total_amount: 0 });
+                setAnnualData(res.data || { data: [], overall_total_qty: 0, overall_total_amount: 0, prev_overall_total_qty: 0, prev_overall_total_amount: 0, prev_year: year - 1 });
                 setData([]); // Clear standard data
                 setAccountingSummary(null);
             } else {
@@ -600,6 +603,10 @@ const SettlementPage = () => {
     }, [data, activeTab, exchangeRate, annualData, basis]);
 
     const handleDownloadExcel = () => {
+        if (activeTab === 'annual-analysis') {
+            annualAnalysisExportRef.current?.();
+            return;
+        }
         const tabLabel = tabs.find(t => t.id === activeTab)?.label || "";
         const groupName = majorGroupId ? (groups.find(g => g.id === parseInt(majorGroupId))?.name || "") : "전체";
         const dateStr = format(new Date(), 'yyyy-MM-dd');
@@ -607,37 +614,45 @@ const SettlementPage = () => {
         if (activeTab === 'annual') {
             if (!annualData.data || annualData.data.length === 0) return;
             const fileName = `연간실적-${groupName}-${year}-${dateStr.replace(/-/g, '')}.xlsx`;
-            
-            const head1 = [`${year}년 품목별 연간 실적 (${basis === 'amount' ? '금액기준' : '수량기준'})`];
+            const overallTotal = basis === 'amount' ? annualData.overall_total_amount : annualData.overall_total_qty;
+            const prevYearLabel = annualData.prev_year || (year - 1);
+
+            const head1 = [`${year}년 품목별 연간 실적 (${basis === 'amount' ? '금액기준' : '수량기준'}, 전년: ${prevYearLabel}년)`];
             const head2 = [`사업부: ${groupName}`, `기준연도: ${year}년`, `작성일: ${dateStr}`, `기준단위: ${basis === 'amount' ? '원(KRW)' : 'EA'}`, `적용환율: 1 USD = ${exchangeRate.toLocaleString()} KRW`];
-            const head3 = ["고객사", "품명", "규격", "1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월", "누적합계", "비율(%)"];
-            
+            const head3 = ["고객사", "품명", "규격", "1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월", "누적합계", `전년(${prevYearLabel}) 누적`, "비율(%)"];
+
             const body = [];
             annualData.data.forEach(cust => {
                 cust.products.forEach((prod, pidx) => {
+                    const currAnn = basis === 'amount' ? prod.annual_amount : prod.annual_qty;
+                    const prevAnn = basis === 'amount' ? (prod.prev_annual_amount || 0) : (prod.prev_annual_qty || 0);
+                    const pct = overallTotal > 0 ? ((currAnn / overallTotal) * 100).toFixed(1) : '0.0';
                     const row = [
                         pidx === 0 ? cust.partner_name : "",
                         prod.product_name,
                         prod.specification || "",
                         ...(basis === 'amount' ? prod.monthly_amount : prod.monthly_qty),
-                        basis === 'amount' ? prod.annual_amount : prod.annual_qty,
-                        ((basis === 'amount' ? prod.annual_amount : prod.annual_qty) / 
-                         (basis === 'amount' ? annualData.overall_total_amount : annualData.overall_total_qty) * 100).toFixed(1) + "%"
+                        currAnn,
+                        prevAnn,
+                        pct + "%"
                     ];
                     body.push(row);
                 });
                 // Customer Total Row
+                const custAnn = basis === 'amount' ? cust.customer_total_amount : cust.customer_total_qty;
+                const custPrevAnn = basis === 'amount' ? (cust.prev_customer_total_amount || 0) : (cust.prev_customer_total_qty || 0);
+                const custPct = overallTotal > 0 ? ((custAnn / overallTotal) * 100).toFixed(1) : '0.0';
                 body.push([
-                    `${cust.partner_name} 합계`, "", "", 
+                    `${cust.partner_name} 합계`, "", "",
                     ...Array(12).fill(""),
-                    basis === 'amount' ? cust.customer_total_amount : cust.customer_total_qty,
-                    ((basis === 'amount' ? cust.customer_total_amount : cust.customer_total_qty) / 
-                     (basis === 'amount' ? annualData.overall_total_amount : annualData.overall_total_qty) * 100).toFixed(1) + "%"
+                    custAnn,
+                    custPrevAnn,
+                    custPct + "%"
                 ]);
             });
 
             const ws = XLSX.utils.aoa_to_sheet([head1, [], head2, head3, ...body]);
-            applyNumberFormatToSheet(ws, { colIndices: Array.from({ length: 13 }, (_, i) => i + 3), startRow: 4 });
+            applyNumberFormatToSheet(ws, { colIndices: Array.from({ length: 14 }, (_, i) => i + 3), startRow: 4 });
 
             // 열 너비 자동 맞춤
             const colWidths = head3.map((h, i) => {
@@ -786,12 +801,12 @@ const SettlementPage = () => {
                     </div>
                 </div>
 
-                <div className={`space-y-1.5 transition-opacity ${activeTab === 'annual' ? 'opacity-30 pointer-events-none' : ''}`}>
+                <div className={`space-y-1.5 transition-opacity ${activeTab === 'annual' || activeTab === 'annual-analysis' ? 'opacity-30 pointer-events-none' : ''}`}>
                     <label className="text-xs text-gray-500 font-medium">조회 월</label>
                     <select 
                         value={month ?? ''}
                         onChange={(e) => setMonth(e.target.value === '' ? null : parseInt(e.target.value))}
-                        disabled={activeTab === 'annual'}
+                        disabled={activeTab === 'annual' || activeTab === 'annual-analysis'}
                         className="bg-gray-900 border border-gray-700 text-white rounded-lg px-4 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none w-24 appearance-none disabled:bg-gray-800"
                     >
                         <option value="">전체</option>
@@ -812,13 +827,13 @@ const SettlementPage = () => {
                     </div>
                 )}
 
-                <div className={`space-y-1.5 flex-1 min-w-[200px] transition-opacity ${activeTab === 'chart' ? 'opacity-30 pointer-events-none' : ''}`}>
+                <div className={`space-y-1.5 flex-1 min-w-[200px] transition-opacity ${activeTab === 'chart' || activeTab === 'annual-analysis' ? 'opacity-30 pointer-events-none' : ''}`}>
                     <label className="text-xs text-gray-500 font-medium">사업부(대그룹)</label>
                     <div className="relative">
                         <Layers className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                         <select 
                             value={majorGroupId} onChange={(e) => setMajorGroupId(e.target.value)}
-                            disabled={activeTab === 'chart'}
+                            disabled={activeTab === 'chart' || activeTab === 'annual-analysis'}
                             className="bg-gray-900 border border-gray-700 text-white rounded-lg pl-10 pr-4 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none w-full appearance-none disabled:bg-gray-800"
                         >
                         <option value="">전체 사업부</option>
@@ -923,6 +938,8 @@ const SettlementPage = () => {
             {/* Table or Chart */}
             {activeTab === 'chart' ? (
                 <SettlementChartTab year={year} month={month} exchangeRate={exchangeRate} />
+            ) : activeTab === 'annual-analysis' ? (
+                <SettlementAnnualAnalysisTab year={year} exchangeRate={exchangeRate} exportRef={annualAnalysisExportRef} />
             ) : activeTab === 'cost-analysis' ? (
                 <CostAnalysisTab
                     majorGroupId={majorGroupId}
@@ -931,95 +948,232 @@ const SettlementPage = () => {
                     exchangeRate={exchangeRate}
                 />
             ) : activeTab === 'annual' ? (
-                <div className="bg-gray-900 rounded-xl border border-gray-800 shadow-xl overflow-hidden min-h-[500px]">
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-sm text-left border-collapse">
-                            <thead className="bg-gray-800/80 text-gray-400 font-semibold text-xs uppercase tracking-wider border-b border-gray-700">
-                                <tr>
-                                    <th className="px-4 py-3 border-r border-gray-700 text-center" rowSpan={2}>고객사</th>
-                                    <th className="px-4 py-3 border-r border-gray-700 text-center" rowSpan={2}>생산제품</th>
-                                    <th className="px-4 py-3 border-r border-gray-700 text-center" rowSpan={2}>규격</th>
-                                    <th className="px-4 py-3 border-b border-gray-700 text-center" colSpan={12}>{year}년 월별 실적 ({basis === 'amount' ? '금액: 원' : '수량: EA'})</th>
-                                    <th className="px-4 py-3 border-l border-gray-700 text-center" rowSpan={2}>연간 누적</th>
-                                    <th className="px-4 py-3 border-l border-gray-700 text-center" rowSpan={2}>비율(%)</th>
-                                </tr>
-                                <tr>
-                                    {months.map(m => (
-                                        <th key={m} className="px-2 py-2 text-center border-r border-gray-700/50 min-w-[60px]">{m}월</th>
-                                    ))}
-                                </tr>
-                            </thead>
-                            <tbody className="text-gray-300">
-                                {loading ? (
-                                    <tr><td colSpan={17} className="px-4 py-20 text-center animate-pulse">데이터를 불러오는 중...</td></tr>
-                                ) : annualData.data.length > 0 ? (
-                                    annualData.data.map((cust, cidx) => (
-                                        <React.Fragment key={cust.partner_name}>
-                                            {cust.products.map((prod, pidx) => (
-                                                <tr key={prod.product_id} className="hover:bg-gray-800/40 border-b border-gray-800">
-                                                    {pidx === 0 && (
-                                                        <td className="px-4 py-3 border-r border-gray-700 font-bold text-gray-100 align-top" rowSpan={cust.products.length + 1}>
-                                                            {cust.partner_name}
-                                                        </td>
-                                                    )}
-                                                    <td className="px-4 py-3 border-r border-gray-700">{prod.product_name}</td>
-                                                    <td className="px-4 py-3 border-r border-gray-700 text-xs text-gray-500">{prod.specification || '-'}</td>
-                                                    {(basis === 'amount' ? prod.monthly_amount : prod.monthly_qty).map((val, midx) => (
-                                                        <td key={midx} className="px-2 py-3 text-right border-r border-gray-800/50 font-mono text-xs">
-                                                            {val === 0 ? '-' : val.toLocaleString()}
-                                                        </td>
-                                                    ))}
-                                                    <td className="px-4 py-3 text-right font-bold bg-blue-500/5 text-blue-400">
-                                                        {(basis === 'amount' ? prod.annual_amount : prod.annual_qty).toLocaleString()}
-                                                    </td>
-                                                    <td className="px-4 py-3 text-right text-xs font-semibold text-gray-400">
-                                                        {((basis === 'amount' ? prod.annual_amount : prod.annual_qty) / 
-                                                          (basis === 'amount' ? annualData.overall_total_amount : annualData.overall_total_qty) * 100).toFixed(1)}%
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                            {/* Customer Total row */}
-                                            <tr className="bg-gray-800/20 border-b-2 border-gray-700">
-                                                <td className="px-4 py-2 text-right font-bold text-emerald-400" colSpan={2}>
-                                                    {cust.partner_name} 소계
-                                                </td>
-                                                <td className="px-2 py-2 text-center" colSpan={12}>
-                                                    <div className="h-px bg-gray-700/50 w-full" />
-                                                </td>
-                                                <td className="px-4 py-2 text-right font-black text-emerald-400 bg-emerald-500/5">
-                                                    {(basis === 'amount' ? cust.customer_total_amount : cust.customer_total_qty).toLocaleString()}
-                                                </td>
-                                                <td className="px-4 py-2 text-right font-bold text-emerald-500 bg-emerald-500/5">
-                                                    {((basis === 'amount' ? cust.customer_total_amount : cust.customer_total_qty) / 
-                                                      (basis === 'amount' ? annualData.overall_total_amount : annualData.overall_total_qty) * 100).toFixed(1)}%
-                                                </td>
-                                            </tr>
-                                        </React.Fragment>
-                                    ))
-                                ) : (
-                                    <tr><td colSpan={17} className="px-4 py-20 text-center text-gray-500">데이터가 없습니다.</td></tr>
+                (() => {
+                    const prevYearLabel = annualData.prev_year || (year - 1);
+                    const overallTotal = basis === 'amount' ? (annualData.overall_total_amount || 0) : (annualData.overall_total_qty || 0);
+                    const prevOverallTotal = basis === 'amount' ? (annualData.prev_overall_total_amount || 0) : (annualData.prev_overall_total_qty || 0);
+                    const overallYoY = prevOverallTotal > 0 ? ((overallTotal - prevOverallTotal) / Math.abs(prevOverallTotal)) * 100 : null;
+                    const fmtYoY = (pct) => pct === null ? '-' : `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+
+                    return (
+                        <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-900/70 border border-gray-800 rounded-xl px-4 py-2.5 text-xs">
+                                <div className="flex items-center gap-2 text-gray-300">
+                                    <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                                        전년 비교 안내
+                                    </span>
+                                    <span>
+                                        각 셀의 <span className="text-amber-300 font-semibold">(괄호)</span>는 전년도(<strong className="text-amber-300">{prevYearLabel}년</strong>) 시스템 납품 실적입니다. (전년 실적만 있는 품목 포함)
+                                    </span>
+                                </div>
+                                {prevOverallTotal > 0 && (
+                                    <div className="text-gray-300 font-mono tabular-nums">
+                                        {prevYearLabel}년 총계: <span className="text-amber-300 font-bold">{prevOverallTotal.toLocaleString()}</span>
+                                        {overallYoY !== null && (
+                                            <span className={`ml-2 font-bold ${overallYoY > 0 ? 'text-emerald-400' : overallYoY < 0 ? 'text-red-400' : 'text-gray-400'}`}>
+                                                (전년대비 {fmtYoY(overallYoY)})
+                                            </span>
+                                        )}
+                                    </div>
                                 )}
-                            </tbody>
-                            <tfoot className="bg-blue-600/10 border-t border-blue-500/50 font-bold">
-                                <tr>
-                                    <td className="px-4 py-4 text-center text-blue-400" colSpan={3}>전체 총계 (Grand Total)</td>
-                                    <td className="px-2 py-4 text-center" colSpan={12}>
-                                        <div className="flex items-center justify-center gap-2">
-                                            <Calendar className="w-3 h-3" />
-                                            <span className="text-[10px] uppercase tracking-tighter opacity-50">연간 누적 실적</span>
-                                        </div>
-                                    </td>
-                                    <td className="px-4 py-4 text-right text-lg text-blue-400">
-                                        {(basis === 'amount' ? annualData.overall_total_amount : annualData.overall_total_qty).toLocaleString()}
-                                    </td>
-                                    <td className="px-4 py-4 text-right text-blue-400">100.0%</td>
-                                </tr>
-                            </tfoot>
-                        </table>
-                    </div>
-                </div>
+                            </div>
+
+                            <div className="bg-gray-900 rounded-xl border border-gray-800 shadow-xl overflow-hidden min-h-[500px]">
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-sm text-left border-collapse">
+                                        <thead className="bg-gray-800/80 text-gray-400 font-semibold text-xs uppercase tracking-wider border-b border-gray-700">
+                                            <tr>
+                                                <th className="px-4 py-3 border-r border-gray-700 text-center" rowSpan={2}>고객사</th>
+                                                <th className="px-4 py-3 border-r border-gray-700 text-center" rowSpan={2}>생산제품</th>
+                                                <th className="px-4 py-3 border-r border-gray-700 text-center" rowSpan={2}>규격</th>
+                                                <th className="px-4 py-3 border-b border-gray-700 text-center" colSpan={12}>
+                                                    {year}년 월별 실적 ({basis === 'amount' ? '금액: 원' : '수량: EA'}) <span className="text-amber-300 font-normal ml-1">/ (전년 {prevYearLabel}년)</span>
+                                                </th>
+                                                <th className="px-4 py-3 border-l border-gray-700 text-center" rowSpan={2}>연간 누적</th>
+                                                <th className="px-4 py-3 border-l border-gray-700 text-center" rowSpan={2}>비율(%)</th>
+                                            </tr>
+                                            <tr>
+                                                {months.map(m => (
+                                                    <th key={m} className="px-2 py-2 text-center border-r border-gray-700/50 min-w-[74px]">{m}월</th>
+                                                ))}
+                                            </tr>
+                                        </thead>
+                                        <tbody className="text-gray-300">
+                                            {loading ? (
+                                                <tr><td colSpan={17} className="px-4 py-20 text-center animate-pulse">데이터를 불러오는 중...</td></tr>
+                                            ) : annualData.data.length > 0 ? (
+                                                annualData.data.map((cust) => {
+                                                    const custCurr = basis === 'amount' ? cust.customer_total_amount : cust.customer_total_qty;
+                                                    const custPrev = basis === 'amount' ? (cust.prev_customer_total_amount || 0) : (cust.prev_customer_total_qty || 0);
+                                                    const custPct = overallTotal > 0 ? ((custCurr / overallTotal) * 100).toFixed(1) : '0.0';
+                                                    return (
+                                                        <React.Fragment key={cust.partner_name}>
+                                                            {cust.products.map((prod, pidx) => {
+                                                                const currArr = basis === 'amount' ? prod.monthly_amount : prod.monthly_qty;
+                                                                const prevArr = basis === 'amount' ? (prod.prev_monthly_amount || []) : (prod.prev_monthly_qty || []);
+                                                                const currAnn = basis === 'amount' ? prod.annual_amount : prod.annual_qty;
+                                                                const prevAnn = basis === 'amount' ? (prod.prev_annual_amount || 0) : (prod.prev_annual_qty || 0);
+                                                                const prodPct = overallTotal > 0 ? ((currAnn / overallTotal) * 100).toFixed(1) : '0.0';
+                                                                return (
+                                                                    <tr key={prod.product_id} className="hover:bg-gray-800/40 border-b border-gray-800">
+                                                                        {pidx === 0 && (
+                                                                            <td className="px-4 py-3 border-r border-gray-700 font-bold text-gray-100 align-top" rowSpan={cust.products.length + 1}>
+                                                                                {cust.partner_name}
+                                                                            </td>
+                                                                        )}
+                                                                        <td className="px-4 py-3 border-r border-gray-700">{prod.product_name}</td>
+                                                                        <td className="px-4 py-3 border-r border-gray-700 text-xs text-gray-500">{prod.specification || '-'}</td>
+                                                                        {currArr.map((val, midx) => {
+                                                                            const pVal = prevArr[midx] || 0;
+                                                                            return (
+                                                                                <td key={midx} className="px-2 py-2.5 text-right border-r border-gray-800/50 font-mono text-xs align-top">
+                                                                                    <div>{val === 0 ? <span className="text-gray-600">-</span> : val.toLocaleString()}</div>
+                                                                                    {pVal > 0 && (
+                                                                                        <div className="text-[11px] text-amber-300 font-normal leading-tight mt-0.5">
+                                                                                            ({pVal.toLocaleString()})
+                                                                                        </div>
+                                                                                    )}
+                                                                                </td>
+                                                                            );
+                                                                        })}
+                                                                        <td className="px-4 py-2.5 text-right font-bold bg-blue-500/5 text-blue-400 align-top">
+                                                                            <div>{currAnn === 0 ? '-' : currAnn.toLocaleString()}</div>
+                                                                            {prevAnn > 0 && (
+                                                                                <div className="text-[11px] text-amber-300 font-mono font-normal leading-tight mt-0.5">
+                                                                                    ({prevAnn.toLocaleString()})
+                                                                                </div>
+                                                                            )}
+                                                                        </td>
+                                                                        <td className="px-4 py-3 text-right text-xs font-semibold text-gray-400 align-top">
+                                                                            {prodPct}%
+                                                                        </td>
+                                                                    </tr>
+                                                                );
+                                                            })}
+                                                            {/* Customer Total row */}
+                                                            <tr className="bg-gray-800/20 border-b-2 border-gray-700">
+                                                                <td className="px-4 py-2 text-right font-bold text-emerald-400" colSpan={2}>
+                                                                    {cust.partner_name} 소계
+                                                                </td>
+                                                                <td className="px-2 py-2 text-center" colSpan={12}>
+                                                                    <div className="h-px bg-gray-700/50 w-full" />
+                                                                </td>
+                                                                <td className="px-4 py-2 text-right font-black text-emerald-400 bg-emerald-500/5">
+                                                                    <div>{custCurr.toLocaleString()}</div>
+                                                                    {custPrev > 0 && (
+                                                                        <div className="text-[11px] text-amber-300 font-mono font-semibold leading-tight mt-0.5">
+                                                                            ({custPrev.toLocaleString()})
+                                                                        </div>
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-4 py-2 text-right font-bold text-emerald-500 bg-emerald-500/5">
+                                                                    {custPct}%
+                                                                </td>
+                                                            </tr>
+                                                        </React.Fragment>
+                                                    );
+                                                })
+                                            ) : (
+                                                <tr><td colSpan={17} className="px-4 py-20 text-center text-gray-500">데이터가 없습니다.</td></tr>
+                                            )}
+                                        </tbody>
+                                        <tfoot className="bg-blue-600/10 border-t border-blue-500/50 font-bold">
+                                            <tr>
+                                                <td className="px-4 py-4 text-center text-blue-400" colSpan={3}>전체 총계 (Grand Total)</td>
+                                                <td className="px-2 py-4 text-center" colSpan={12}>
+                                                    <div className="flex items-center justify-center gap-2">
+                                                        <Calendar className="w-3 h-3" />
+                                                        <span className="text-[10px] uppercase tracking-tighter opacity-70">
+                                                            연간 누적 실적 {overallYoY !== null ? `· 전년대비 ${fmtYoY(overallYoY)}` : ''}
+                                                        </span>
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-4 text-right text-lg text-blue-400">
+                                                    <div>{overallTotal.toLocaleString()}</div>
+                                                    {prevOverallTotal > 0 && (
+                                                        <div className="text-xs text-amber-300 font-mono font-semibold mt-0.5">
+                                                            ({prevOverallTotal.toLocaleString()})
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td className="px-4 py-4 text-right text-blue-400">100.0%</td>
+                                            </tr>
+                                        </tfoot>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()
             ) : (
                 <div className="space-y-5">
+                    {activeTab === 'sales' && accountingSummary?.prev_year_comparison && (() => {
+                        const prevComp = accountingSummary.prev_year_comparison;
+                        const prevYearNum = prevComp.year || (year - 1);
+                        const currSysSales = totalSums?.converted || 0;
+                        const hasCurrAcc = !!accountingSummary.has_data;
+                        const currAccBase = hasCurrAcc ? (accountingSummary.total_sales || 0) : currSysSales;
+                        const prevAccSales = prevComp.accounting_sales || 0;
+                        const prevSysSales = prevComp.system_sales || 0;
+
+                        const accYoY = prevAccSales > 0 ? ((currAccBase - prevAccSales) / Math.abs(prevAccSales)) * 100 : null;
+                        const sysYoY = prevSysSales > 0 ? ((currSysSales - prevSysSales) / Math.abs(prevSysSales)) * 100 : null;
+                        const fmtYoY = (pct) => pct === null ? '-' : `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+
+                        return (
+                            <div className="bg-gray-900/80 border border-gray-800 rounded-xl p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                    <div className="flex items-center gap-2">
+                                        <span className="px-2 py-0.5 rounded text-xs font-bold bg-blue-500/20 text-blue-300 border border-blue-500/40">
+                                            전년 실적 대비 비교
+                                        </span>
+                                        <span className="text-xs text-gray-400">
+                                            {year}년 {month ? `${month}월` : '전체'} vs {prevYearNum}년 {month ? `${month}월` : '전체'}
+                                        </span>
+                                    </div>
+                                    <span className="text-[11px] text-gray-400">
+                                        전년 회계자료 대비 기준: {hasCurrAcc ? '당해 회계 매출' : '당해 시스템 매출(회계 미입력)'} · 전년 시스템 대비 기준: 당해 시스템 매출(환산)
+                                    </span>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                    <div className="bg-gray-800/40 border border-gray-800 rounded-lg p-3">
+                                        <div className="text-[11px] text-gray-400">당해 전체 합계 ({year}년)</div>
+                                        <div className="text-base font-extrabold text-blue-300 tabular-nums mt-0.5">
+                                            시스템: {formatCurrency(currSysSales, 'KRW')}
+                                        </div>
+                                        {hasCurrAcc && (
+                                            <div className="text-xs text-amber-300 font-bold tabular-nums mt-0.5">
+                                                회계: {formatCurrency(accountingSummary.total_sales || 0, 'KRW')}
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="bg-gray-800/40 border border-gray-800 rounded-lg p-3">
+                                        <div className="flex items-center justify-between text-[11px] text-gray-400">
+                                            <span>전년 회계자료 합계 ({prevYearNum}년)</span>
+                                            <span className={`font-mono font-bold ${accYoY === null ? 'text-gray-500' : accYoY > 0 ? 'text-emerald-400' : accYoY < 0 ? 'text-red-400' : 'text-gray-400'}`}>
+                                                전년대비 {fmtYoY(accYoY)}
+                                            </span>
+                                        </div>
+                                        <div className="text-base font-extrabold text-amber-300 tabular-nums mt-0.5">
+                                            {prevComp.accounting_has_data ? formatCurrency(prevAccSales, 'KRW') : <span className="text-gray-500 text-sm font-normal">미입력</span>}
+                                        </div>
+                                    </div>
+                                    <div className="bg-gray-800/40 border border-gray-800 rounded-lg p-3">
+                                        <div className="flex items-center justify-between text-[11px] text-gray-400">
+                                            <span>전년 시스템자료 합계 ({prevYearNum}년)</span>
+                                            <span className={`font-mono font-bold ${sysYoY === null ? 'text-gray-500' : sysYoY > 0 ? 'text-emerald-400' : sysYoY < 0 ? 'text-red-400' : 'text-gray-400'}`}>
+                                                전년대비 {fmtYoY(sysYoY)}
+                                            </span>
+                                        </div>
+                                        <div className="text-base font-extrabold text-emerald-300 tabular-nums mt-0.5">
+                                            {formatCurrency(prevSysSales, 'KRW')}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+
                     {activeTab === 'sales' && accountingSummary?.has_data && (
                         <div className="bg-amber-950/20 border border-amber-700/40 rounded-xl p-5 space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
