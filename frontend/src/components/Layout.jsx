@@ -1,6 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useRef, useEffect } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import api from '../lib/api';
 import { initGlobalSubTableAutoFit } from '../lib/globalTableEnhancer';
 import {
     LayoutDashboard,
@@ -25,7 +24,6 @@ import {
     Blocks,
     Cpu,
     Plus,
-    Mail, Send,
     AlertCircle,
     Calculator,
     Code2,
@@ -41,7 +39,6 @@ import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useTheme } from '../contexts/ThemeContext';
 import usePushNotifications from '../hooks/usePushNotifications';
 import TodayDutyBanner from './TodayDutyBanner';
-import { Dialog, DialogTitle, DialogContent, DialogActions, TextField, Button, Fab } from '@mui/material';
 
 const SidebarItem = ({ icon: Icon, label, to, active, badge }) => {
     return (
@@ -104,8 +101,6 @@ const Layout = () => {
         }
     };
     
-    const [contactModalOpen, setContactModalOpen] = useState(false);
-    const [contactForm, setContactForm] = useState({ subject: '', content: '' });
     const mainRef = useRef(null);
 
     useEffect(() => {
@@ -121,17 +116,6 @@ const Layout = () => {
             'weight_calc',
             `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
         );
-    };
-
-    const handleSendSysadmin = async () => {
-        try {
-            await api.post('/basics/sysadmin/contact', contactForm);
-            alert('관리자에게 메일이 성공적으로 발송되었습니다.');
-            setContactModalOpen(false);
-            setContactForm({ subject: '', content: '' });
-        } catch (e) {
-            alert('발송 실패: 등록된 관리자 이메일이 없거나 서버 오류입니다.');
-        }
     };
 
     const navItems = [
@@ -232,14 +216,6 @@ const Layout = () => {
                     </button>
 
                     <button
-                        onClick={() => setContactModalOpen(true)}
-                        className="flex items-center gap-2 px-3 py-2 w-full text-sm text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-md transition-colors"
-                    >
-                        <Mail className="w-4 h-4" />
-                        <span>시스템 관리자 문의</span>
-                    </button>
-
-                    <button
                         onClick={() => openWeightCalculator()}
                         className="flex items-center gap-2 px-3 py-2 w-full text-sm text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 rounded-md transition-colors font-semibold"
                     >
@@ -307,34 +283,6 @@ const Layout = () => {
                     </div>
                 </div>
             </main>
-
-
-            <Dialog open={contactModalOpen} onClose={() => setContactModalOpen(false)} maxWidth="sm" fullWidth>
-                <DialogTitle sx={{ fontWeight: 'bold', color: '#d32f2f' }}>🛠️ 시스템 관리자 문의</DialogTitle>
-                <DialogContent dividers className="flex flex-col gap-4">
-                    <TextField 
-                        label="제목" 
-                        fullWidth 
-                        value={contactForm.subject} 
-                        onChange={e => setContactForm({...contactForm, subject: e.target.value})} 
-                    />
-                    <TextField 
-                        label="문의 내용" 
-                        multiline 
-                        rows={6} 
-                        fullWidth 
-                        placeholder="발생한 오류나 요청사항을 상세히 적어주세요."
-                        value={contactForm.content} 
-                        onChange={e => setContactForm({...contactForm, content: e.target.value})} 
-                    />
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={() => setContactModalOpen(false)}>취소</Button>
-                    <Button onClick={handleSendSysadmin} variant="contained" color="error" startIcon={<Send className="w-4 h-4"/>}>
-                        메일 발송
-                    </Button>
-                </DialogActions>
-            </Dialog>
         </div>
     );
 };
