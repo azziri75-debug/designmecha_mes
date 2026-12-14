@@ -149,7 +149,7 @@ async def _handle_production_completion_effects(db: AsyncSession, plan: Producti
     for item in plan.items:
         # 1. Update Purchase Items
         for po_item in item.purchase_items:
-            if po_item.quantity > po_item.received_quantity:
+            if (po_item.quantity or 0) > (po_item.received_quantity or 0):
                 po_item.received_quantity = po_item.quantity
                 db.add(po_item)
             affected_po_ids.add(po_item.purchase_order_id)
@@ -169,7 +169,7 @@ async def _handle_production_completion_effects(db: AsyncSession, plan: Producti
         po_result = await db.execute(po_query)
         po = po_result.scalars().first()
         if po:
-            all_received = all(i.received_quantity >= i.quantity for i in po.items)
+            all_received = all((i.received_quantity or 0) >= (i.quantity or 0) for i in po.items)
             if all_received:
                 po.status = PurchaseStatus.COMPLETED
                 po.delivery_date = now_kst().date()
@@ -590,11 +590,11 @@ def _serialize_work_log_item_simple(wl: WorkLogItem) -> dict:
     }
 
 
-def _serialize_plan_item_full(item: ProductionPlanItem) -> dict:
+def _serialize_plan_item_full(item: ProductionPlanItem, include_plan: bool = False) -> dict:
     d = _serialize_plan_item_lite(
         item,
         completed_qty=calculate_completed_quantity(item),
-        include_plan=False,
+        include_plan=include_plan,
     )
     d["equipment"] = _serialize_equipment_lite(item.equipment)
     d["worker"] = _serialize_staff_lite(item.worker)
@@ -609,6 +609,92 @@ def _serialize_plan_full(plan: ProductionPlan) -> dict:
         **_serialize_plan_simple_lite(plan),
         "items": [_serialize_plan_item_full(it) for it in (plan.items or [])],
     }
+
+
+def _build_plan_full_load_options() -> list:
+    return [
+        selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
+            noload(Product.standard_processes),
+            noload(Product.bom_items),
+            noload(Product.price_history)
+        ),
+        selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.equipment),
+        selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.worker),
+        selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
+        selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
+        selectinload(ProductionPlan.order).options(
+            selectinload(SalesOrder.partner).options(noload(Partner.contacts))
+        ),
+        selectinload(ProductionPlan.stock_production).options(
+            selectinload(StockProduction.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history)
+            ),
+            selectinload(StockProduction.partner).options(noload(Partner.contacts))
+        ),
+        selectinload(ProductionPlan.stock_production_order).options(
+            selectinload(StockProductionOrder.partner).options(noload(Partner.contacts))
+        ),
+        selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.work_log_items).options(
+            selectinload(WorkLogItem.work_log),
+            selectinload(WorkLogItem.worker)
+        )
+    ]
+
+
+async def _fetch_plan_full_dict(db: AsyncSession, plan_id: int) -> Optional[dict]:
+    result = await db.execute(
+        select(ProductionPlan)
+        .options(*_build_plan_full_load_options())
+        .where(ProductionPlan.id == plan_id)
+    )
+    plan = result.scalars().first()
+    if not plan:
+        return None
+    return _serialize_plan_full(plan)
+
+
+async def _fetch_plan_item_full_dict(db: AsyncSession, item_id: int) -> Optional[dict]:
+    result = await db.execute(
+        select(ProductionPlanItem)
+        .options(
+            selectinload(ProductionPlanItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history)
+            ),
+            selectinload(ProductionPlanItem.equipment),
+            selectinload(ProductionPlanItem.worker),
+            selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
+            selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
+            selectinload(ProductionPlanItem.work_log_items).options(
+                selectinload(WorkLogItem.work_log),
+                selectinload(WorkLogItem.worker)
+            ),
+            selectinload(ProductionPlanItem.plan).options(
+                selectinload(ProductionPlan.order).options(
+                    selectinload(SalesOrder.partner).options(noload(Partner.contacts))
+                ),
+                selectinload(ProductionPlan.stock_production).options(
+                    selectinload(StockProduction.product).options(
+                        noload(Product.standard_processes),
+                        noload(Product.bom_items),
+                        noload(Product.price_history)
+                    ),
+                    selectinload(StockProduction.partner).options(noload(Partner.contacts))
+                ),
+                selectinload(ProductionPlan.stock_production_order).options(
+                    selectinload(StockProductionOrder.partner).options(noload(Partner.contacts))
+                ),
+            ),
+        )
+        .where(ProductionPlanItem.id == item_id)
+    )
+    item = result.scalars().first()
+    if not item:
+        return None
+    return _serialize_plan_item_full(item, include_plan=True)
 
 
 @router.get("/plans", response_model=List[schemas.ProductionPlan])
@@ -830,43 +916,10 @@ async def read_production_plan(
     db: AsyncSession = Depends(deps.get_db),
 ):
     """단일 생산계획 상세 조회 (모바일 공정선택/실적입력용)"""
-    result = await db.execute(
-        select(ProductionPlan)
-        .options(
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
-                noload(Product.standard_processes),
-                noload(Product.bom_items),
-                noload(Product.price_history)
-            ),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.equipment),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.worker),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-            selectinload(ProductionPlan.order).options(
-                selectinload(SalesOrder.partner).options(noload(Partner.contacts))
-            ),
-            selectinload(ProductionPlan.stock_production).options(
-                selectinload(StockProduction.product).options(
-                    noload(Product.standard_processes),
-                    noload(Product.bom_items),
-                    noload(Product.price_history)
-                ),
-                selectinload(StockProduction.partner).options(noload(Partner.contacts))
-            ),
-            selectinload(ProductionPlan.stock_production_order).options(
-                selectinload(StockProductionOrder.partner).options(noload(Partner.contacts))
-            ),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.work_log_items).options(
-                selectinload(WorkLogItem.work_log),
-                selectinload(WorkLogItem.worker)
-            )
-        )
-        .where(ProductionPlan.id == plan_id)
-    )
-    plan = result.scalars().first()
-    if not plan:
+    plan_dict = await _fetch_plan_full_dict(db, plan_id)
+    if not plan_dict:
         raise HTTPException(status_code=404, detail="Production plan not found")
-    return _serialize_plan_full(plan)
+    return plan_dict
 
 @router.post("/plans", response_model=schemas.ProductionPlan)
 async def create_production_plan(
@@ -1368,44 +1421,7 @@ async def create_production_plan(
         await db.commit()
         await db.refresh(plan)
         
-        # Reload logic (Update options to include stock_production and stock_production_order)
-        result = await db.execute(
-            select(ProductionPlan)
-            .options(
-                selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
-                    selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                    selectinload(Product.bom_items).selectinload(BOM.child_product)
-                ),
-                selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.equipment),
-                selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.worker),
-                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                selectinload(ProductionPlan.stock_production).options(
-                    selectinload(StockProduction.product),
-                    selectinload(StockProduction.partner),
-                    selectinload(StockProduction.order).selectinload(StockProductionOrder.partner)
-                ),
-                selectinload(ProductionPlan.stock_production_order).options(
-                    selectinload(StockProductionOrder.partner)
-                ),
-                selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.plan).options(
-                    selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                    selectinload(ProductionPlan.stock_production).selectinload(StockProduction.product),
-                    selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner)
-                ),
-                selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
-                selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-                selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.work_log_items).options(
-                    selectinload(WorkLogItem.work_log).selectinload(WorkLog.worker),
-                    selectinload(WorkLogItem.worker)
-                )
-            )
-            .where(ProductionPlan.id == plan.id)
-        )
-
-        plan = result.scalars().first()
-        for item in plan.items:
-            item.completed_quantity = calculate_completed_quantity(item)
-        return plan
+        return await _fetch_plan_full_dict(db, plan.id)
     except MultipleResultsFound:
         raise HTTPException(status_code=400, detail="데이터 중복 오류: 동일 품목에 대해 여러 개의 수주 또는 마스터 데이터가 발견되었습니다. 관리자에게 문의하세요.")
 
@@ -1581,40 +1597,8 @@ async def update_production_plan(
             await calculate_and_record_mrp(db, plan_id=plan.id)
             print(f"[update_plan] MRP recalculated for IN_PROGRESS plan {plan_id} due to item qty change.")
     
-    # 4. Re-fetch with full options for response
-    result = await db.execute(
-        select(ProductionPlan)
-        .options(
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
-                selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                selectinload(Product.bom_items).selectinload(BOM.child_product)
-            ),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.equipment),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.worker),
-            selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-            selectinload(ProductionPlan.stock_production).options(
-                selectinload(StockProduction.product),
-                selectinload(StockProduction.partner)
-            ),
-            selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.plan).options(
-                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                selectinload(ProductionPlan.stock_production).selectinload(StockProduction.product),
-                selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner)
-            ),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.work_log_items).options(
-                selectinload(WorkLogItem.work_log).selectinload(WorkLog.worker),
-                selectinload(WorkLogItem.worker)
-            )
-        )
-        .where(ProductionPlan.id == plan_id)
-    )
-    plan = result.scalars().first()
-    for item in plan.items:
-        item.completed_quantity = calculate_completed_quantity(item)
-    return plan
+    # 4. Re-fetch as plain dict to avoid MissingGreenlet during response serialization
+    return await _fetch_plan_full_dict(db, plan_id)
 
 @router.post("/plans/{plan_id}/export_excel", response_model=schemas.ProductionPlan)
 async def export_production_plan_excel(
@@ -1839,26 +1823,7 @@ async def export_production_plan_excel(
 
     db.add(plan)
     await db.commit()
-    
-    result = await db.execute(
-        select(ProductionPlan)
-        .options(
-            selectinload(ProductionPlan.items).options(
-                selectinload(ProductionPlanItem.product).selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                selectinload(ProductionPlanItem.equipment),
-                selectinload(ProductionPlanItem.worker),
-                selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
-                selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-                selectinload(ProductionPlanItem.work_log_items).options(
-                    selectinload(WorkLogItem.work_log).selectinload(WorkLog.worker),
-                    selectinload(WorkLogItem.worker)
-                )
-            ),
-            selectinload(ProductionPlan.order).selectinload(SalesOrder.partner)
-        )
-        .where(ProductionPlan.id == plan.id)
-    )
-    return result.scalars().first()
+    return await _fetch_plan_full_dict(db, plan.id)
 
 
 @router.delete("/plans/{plan_id}", status_code=200)
@@ -2127,6 +2092,8 @@ async def update_production_plan_status(
         
         # Auto-Complete Logic
         if status == ProductionStatus.COMPLETED:
+            if not plan.actual_completion_date:
+                plan.actual_completion_date = now_kst().date()
             affected_po_ids = set()
             affected_oo_ids = set()
             
@@ -2139,7 +2106,7 @@ async def update_production_plan_status(
                 # 1. Update Purchase Items
                 for po_item in item.purchase_items:
                     # Set received quantity to full
-                    if po_item.quantity > po_item.received_quantity:
+                    if (po_item.quantity or 0) > (po_item.received_quantity or 0):
                         po_item.received_quantity = po_item.quantity
                         db.add(po_item)
                     affected_po_ids.add(po_item.purchase_order_id)
@@ -2161,7 +2128,7 @@ async def update_production_plan_status(
                 
                 if po:
                     # Check if all items are fully received
-                    all_received = all(i.received_quantity >= i.quantity for i in po.items)
+                    all_received = all((i.received_quantity or 0) >= (i.quantity or 0) for i in po.items)
                     if all_received:
                         po.status = PurchaseStatus.COMPLETED
                         po.delivery_date = now_kst().date() # Set actual delivery date?
@@ -2318,35 +2285,8 @@ async def update_production_plan_status(
             
         await db.commit()
         
-        # Re-fetch with full options for response
-        result = await db.execute(
-            select(ProductionPlan)
-            .options(
-                selectinload(ProductionPlan.items).options(
-                    selectinload(ProductionPlanItem.product).selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                    selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
-                    selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-                    selectinload(ProductionPlanItem.plan).options(
-                        selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                        selectinload(ProductionPlan.stock_production).options(
-                            selectinload(StockProduction.product),
-                            selectinload(StockProduction.partner),
-                        ),
-                        selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner),
-                    ),
-                    selectinload(ProductionPlanItem.work_log_items),  # Fix: MissingGreenlet
-                    selectinload(ProductionPlanItem.equipment),
-                    selectinload(ProductionPlanItem.worker),
-                ),
-                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                selectinload(ProductionPlan.order).selectinload(SalesOrder.items).selectinload(SalesOrderItem.product),
-                selectinload(ProductionPlan.stock_production).selectinload(StockProduction.product),
-                selectinload(ProductionPlan.stock_production).selectinload(StockProduction.partner),
-                selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner)
-            )
-            .where(ProductionPlan.id == plan_id)
-        )
-        return result.scalars().first()
+        # Re-fetch as plain dict to avoid MissingGreenlet during response serialization
+        return await _fetch_plan_full_dict(db, plan_id)
     except MultipleResultsFound:
         raise HTTPException(status_code=400, detail="데이터 중복 오류: 동일 품목에 대해 여러 개의 재고 레코드가 발견되었습니다. 관리자에게 문의하세요.")
 
@@ -2419,29 +2359,8 @@ async def update_production_plan_item(
             await check_and_complete_production_plan(db, item.plan_id)
             await db.commit()
     
-    # Reload for full schema
-    result = await db.execute(
-        select(ProductionPlanItem)
-        .options(
-            selectinload(ProductionPlanItem.product).selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-            selectinload(ProductionPlanItem.plan).options(
-                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                selectinload(ProductionPlan.stock_production).options(
-                    selectinload(StockProduction.product).options(
-                        selectinload(Product.standard_processes).selectinload(ProductProcess.process)
-                    ),
-                    selectinload(StockProduction.partner)
-                ),
-                selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner)
-            ),
-            selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-            selectinload(ProductionPlanItem.work_log_items)
-        )
-        .where(ProductionPlanItem.id == item_id)
-    )
-    item = result.scalars().first()
-    item.completed_quantity = calculate_completed_quantity(item)
-    return item
+    # Reload as plain dict to avoid MissingGreenlet during response serialization
+    return await _fetch_plan_item_full_dict(db, item_id)
 
 # --- Work Log Endpoints ---
 
