@@ -245,3 +245,48 @@ export function initGlobalSubTableAutoFit(rootEl) {
         if (observer) observer.disconnect();
     };
 }
+
+const ROW_FOCUS_EXCLUDE_SELECTOR =
+    '.a4-paper-root, .a4-wrapper, .tsm-form-paper, .idf-resizable-table, .print-safe-area, .is-capturing, [data-no-row-focus]';
+
+/**
+ * Enable persistent click-selection highlight (`mes-row-selected`) across all
+ * eligible data list tables without interfering with existing row handlers.
+ */
+export function initGlobalTableRowFocus() {
+    if (typeof document === 'undefined') return () => {};
+
+    const handleClick = (e) => {
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+
+        const tr = target.closest('tbody > tr');
+        if (!tr) return;
+        if (tr.closest(ROW_FOCUS_EXCLUDE_SELECTOR)) return;
+
+        // Skip empty/loading/expanded-detail wrapper rows (single colspan cell or nested table host)
+        if (tr.cells.length === 1 && tr.cells[0].colSpan > 1) return;
+        if (tr.querySelector('table')) return;
+
+        const table = tr.closest('table');
+        if (!table) return;
+
+        // Clear previous selection only within the direct rows of the same table
+        const bodies = Array.from(table.tBodies || []);
+        for (let b = 0; b < bodies.length; b++) {
+            const rows = Array.from(bodies[b].rows || []);
+            for (let r = 0; r < rows.length; r++) {
+                if (rows[r] !== tr && rows[r].classList.contains('mes-row-selected')) {
+                    rows[r].classList.remove('mes-row-selected');
+                }
+            }
+        }
+
+        tr.classList.add('mes-row-selected');
+    };
+
+    document.addEventListener('click', handleClick);
+    return () => {
+        document.removeEventListener('click', handleClick);
+    };
+}

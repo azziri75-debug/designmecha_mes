@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { initGlobalSubTableAutoFit } from '../lib/globalTableEnhancer';
+import { initGlobalSubTableAutoFit, initGlobalTableRowFocus } from '../lib/globalTableEnhancer';
 import {
     LayoutDashboard,
     Package,
@@ -104,7 +104,12 @@ const Layout = () => {
     const mainRef = useRef(null);
 
     useEffect(() => {
-        return initGlobalSubTableAutoFit(mainRef.current);
+        const cleanupAutoFit = initGlobalSubTableAutoFit(mainRef.current);
+        const cleanupRowFocus = initGlobalTableRowFocus();
+        return () => {
+            cleanupAutoFit();
+            cleanupRowFocus();
+        };
     }, []);
 
     const openWeightCalculator = () => {

@@ -401,7 +401,6 @@ html.light-mode textarea:not(.no-theme) {
 
 /* 테이블 */
 html.light-mode table thead { background-color: #e2e8f0 !important; }
-html.light-mode table tbody tr:hover { background-color: #f0f4f8 !important; }
 html.light-mode table th, html.light-mode table td { border-color: #cbd5e1 !important; color: #1e293b; }
 html.light-mode .text-gray-100 th, html.light-mode .text-gray-100 td { color: #1e293b; }
 html.light-mode .bg-gray-900 table { background-color: #f8fafc !important; }
@@ -446,7 +445,13 @@ html.light-mode .mes-chatbot-root textarea {
         box-shadow: -4px 0 8px -2px rgba(0, 0, 0, 0.2);
     }
     table.mes-sticky-actions tbody tr:hover > td:last-child {
-        background-color: #1e293b;
+        background-color: #1a2b46 !important;
+    }
+    table.mes-sticky-actions tbody tr.mes-row-selected > td:last-child {
+        background-color: #203960 !important;
+    }
+    table.mes-sticky-actions tbody tr.mes-row-selected:hover > td:last-child {
+        background-color: #24426e !important;
     }
     table.mes-sticky-actions tbody tr > td[colspan] {
         position: static !important;
@@ -462,6 +467,84 @@ html.light-mode .mes-chatbot-root textarea {
         box-shadow: -4px 0 8px -2px rgba(15, 23, 42, 0.08);
     }
     html.light-mode table.mes-sticky-actions tbody tr:hover > td:last-child {
-        background-color: #f8fafc !important;
+        background-color: #dbeafe !important;
+    }
+    html.light-mode table.mes-sticky-actions tbody tr.mes-row-selected > td:last-child {
+        background-color: #bfdbfe !important;
+    }
+    html.light-mode table.mes-sticky-actions tbody tr.mes-row-selected:hover > td:last-child {
+        background-color: #b3d4fc !important;
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   리스트 테이블 행(Row) 호버 및 클릭 선택 포커스 강조
+   - 인쇄/문서 양식(.a4-paper-root, .a4-wrapper 등)과
+     빈 안내/하위 상세 래퍼 행(colspan 단일 셀 또는 중첩 테이블) 제외
+   ═══════════════════════════════════════════════════════════ */
+@media screen {
+    html:not(.light-mode) table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr:not(:has(> td[colspan]:only-child)):not(:has(table)) {
+        transition: background-color 0.12s ease;
+    }
+
+    html:not(.light-mode) table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr:not(:has(> td[colspan]:only-child)):not(:has(table)):hover {
+        background-color: rgba(59, 130, 246, 0.16) !important;
+    }
+
+    html:not(.light-mode) table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr:not(:has(> td[colspan]:only-child)):not(:has(table)):hover > td:first-child {
+        box-shadow: inset 3px 0 0 0 #60a5fa;
+    }
+
+    html:not(.light-mode) table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr.mes-row-selected:not(:has(> td[colspan]:only-child)):not(:has(table)) {
+        background-color: rgba(59, 130, 246, 0.26) !important;
+    }
+
+    html:not(.light-mode) table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr.mes-row-selected:not(:has(> td[colspan]:only-child)):not(:has(table)) > td {
+        box-shadow: inset 0 1px 0 rgba(96, 165, 250, 0.45), inset 0 -1px 0 rgba(96, 165, 250, 0.45);
+    }
+
+    html:not(.light-mode) table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr.mes-row-selected:not(:has(> td[colspan]:only-child)):not(:has(table)) > td:first-child {
+        box-shadow: inset 4px 0 0 0 #3b82f6, inset 0 1px 0 rgba(96, 165, 250, 0.45), inset 0 -1px 0 rgba(96, 165, 250, 0.45);
+    }
+
+    html:not(.light-mode) table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr.mes-row-selected:not(:has(> td[colspan]:only-child)):not(:has(table)):hover {
+        background-color: rgba(59, 130, 246, 0.32) !important;
+    }
+
+    /* 라이트 모드 행 포커스 */
+    html.light-mode table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr:not(:has(> td[colspan]:only-child)):not(:has(table)) {
+        transition: background-color 0.12s ease;
+    }
+
+    html.light-mode table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr:not(:has(> td[colspan]:only-child)):not(:has(table)):hover {
+        background-color: #dbeafe !important;
+    }
+
+    html.light-mode table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr:not(:has(> td[colspan]:only-child)):not(:has(table)):hover > td:first-child {
+        box-shadow: inset 3px 0 0 0 #3b82f6;
+    }
+
+    html.light-mode table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr.mes-row-selected:not(:has(> td[colspan]:only-child)):not(:has(table)) {
+        background-color: #bfdbfe !important;
+    }
+
+    html.light-mode table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr.mes-row-selected:not(:has(> td[colspan]:only-child)):not(:has(table)) > td {
+        box-shadow: inset 0 1px 0 rgba(37, 99, 235, 0.35), inset 0 -1px 0 rgba(37, 99, 235, 0.35);
+    }
+
+    html.light-mode table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr.mes-row-selected:not(:has(> td[colspan]:only-child)):not(:has(table)) > td:first-child {
+        box-shadow: inset 4px 0 0 0 #2563eb, inset 0 1px 0 rgba(37, 99, 235, 0.35), inset 0 -1px 0 rgba(37, 99, 235, 0.35);
+    }
+
+    html.light-mode table:not(.idf-resizable-table):not(.a4-paper-root table):not(.a4-wrapper table):not(.tsm-form-paper table):not(.print-safe-area table):not(.is-capturing table):not([data-no-row-focus] table) tbody > tr.mes-row-selected:not(:has(> td[colspan]:only-child)):not(:has(table)):hover {
+        background-color: #b3d4fc !important;
+    }
+}
+
+@media print {
+    tr.mes-row-selected,
+    tr.mes-row-selected > td {
+        background-color: transparent !important;
+        box-shadow: none !important;
     }
 }
