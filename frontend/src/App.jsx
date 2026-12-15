@@ -29,6 +29,7 @@ const ApprovalDraftPage = lazy(() => import('./components/ApprovalDraftPage'));
 const SettlementPage = lazy(() => import('./pages/SettlementPage'));
 const WeightCalculatorPage = lazy(() => import('./pages/WeightCalculatorPage'));
 const MobileInventoryPage = lazy(() => import('./pages/MobileInventoryPage'));
+const CalendarPage = lazy(() => import('./pages/CalendarPage'));
 
 const PageLoader = () => (
   <div className="flex items-center justify-center h-64">
@@ -82,6 +83,7 @@ const App = () => {
             <Route index element={<Dashboard />} />
           </Route>
           <Route element={<Layout />}>
+            <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
             <Route path="/basics" element={<ProtectedRoute menuKey="basics"><BasicsPage /></ProtectedRoute>} />
             <Route path="/products/produced" element={<ProtectedRoute menuKey="products_produced"><ProductsPage type="PRODUCED" /></ProtectedRoute>} />
             <Route path="/products/parts" element={<ProtectedRoute menuKey="products_parts"><ProductsPage type="PART" /></ProtectedRoute>} />

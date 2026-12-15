@@ -11,6 +11,7 @@ import {
     ClipboardCheck,
     Truck,
     BarChart3,
+    CalendarDays,
     Menu,
     DollarSign,
     LogOut,
@@ -125,6 +126,7 @@ const Layout = () => {
 
     const navItems = [
         { icon: LayoutDashboard, label: '대시보드', to: '/', menuKey: 'dashboard' },
+        { icon: CalendarDays, label: '공유 캘린더', to: '/calendar' },
         { icon: Users, label: '기초정보', to: '/basics', menuKey: 'basics' },
         { icon: Blocks, label: '생산제품관리', to: '/products/produced', menuKey: 'products_produced' },
         { icon: Cpu, label: '부품관리', to: '/products/parts', menuKey: 'products_parts' },

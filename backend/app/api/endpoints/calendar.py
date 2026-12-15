@@ -1,0 +1,955 @@
+import calendar as py_calendar
+from datetime import date, timedelta
+from typing import List, Optional, Dict, Any
+
+import holidays
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import or_, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from sqlalchemy.orm import selectinload, noload
+from sqlalchemy.orm.attributes import flag_modified
+
+from app.api import deps
+from app.core.timezone import now_kst
+from app.models.approval import ApprovalDocument, ApprovalStatus
+from app.models.basics import (
+    Staff,
+    Partner,
+    EmployeeTimeRecord,
+    CommonDutyConfig,
+    CommonDutySchedule,
+)
+from app.models.calendar import CalendarEvent, DeliverySchedule
+from app.models.inventory import StockProduction, StockProductionOrder
+from app.models.product import Product
+from app.models.production import ProductionPlan, ProductionPlanItem, ProductionStatus
+from app.models.purchasing import (
+    PurchaseOrder,
+    PurchaseOrderItem,
+    PurchaseStatus,
+    OutsourcingOrder,
+    OutsourcingOrderItem,
+    OutsourcingStatus,
+)
+from app.models.sales import SalesOrder, SalesOrderItem, OrderStatus
+
+router = APIRouter()
+
+_kr_holidays_cache: Dict[int, Any] = {}
+
+EVENT_CATEGORY_META = {
+    "MEETING": {"label": "회의", "color": "#3b82f6"},
+    "BUSINESS_TRIP": {"label": "출장", "color": "#6366f1"},
+    "TRAINING": {"label": "교육", "color": "#06b6d4"},
+    "VISITOR": {"label": "외부방문", "color": "#ec4899"},
+    "OTHER": {"label": "기타", "color": "#64748b"},
+}
+
+LEAVE_CATEGORY_LABELS = {
+    "ANNUAL": "연차",
+    "HALF_DAY": "반차",
+    "SICK": "병가",
+    "EARLY_LEAVE": "조퇴",
+    "OUTING": "외출",
+    "EVENT_LEAVE": "경조휴가",
+    "OVERTIME": "야근/특근",
+    "SPECIAL": "특근/기타",
+}
+
+
+def _get_holidays_in_range(start_dt: date, end_dt: date) -> Dict[str, str]:
+    years = range(start_dt.year, end_dt.year + 1)
+    result: Dict[str, str] = {}
+    for yr in years:
+        if yr not in _kr_holidays_cache:
+            _kr_holidays_cache[yr] = holidays.KR(years=yr)
+        for dt, name in _kr_holidays_cache[yr].items():
+            if start_dt <= dt <= end_dt:
+                result[dt.isoformat()] = name
+    return result
+
+
+def _is_calendar_admin(user: Staff) -> bool:
+    return (getattr(user, "user_type", None) == "ADMIN") or bool(getattr(user, "is_sysadmin", False))
+
+
+def _require_calendar_admin(current_user: Staff) -> None:
+    if not _is_calendar_admin(current_user):
+        raise HTTPException(status_code=403, detail="일정 등록 및 수정은 관리자만 가능합니다.")
+
+
+async def _resolve_creator(db: AsyncSession, current_user: Staff):
+    uid = getattr(current_user, "id", None)
+    uname = getattr(current_user, "name", None) or "관리자"
+    if not uid:
+        return None, uname
+    exists = (await db.execute(select(Staff.id).where(Staff.id == uid))).scalar_one_or_none()
+    return (uid if exists is not None else None), uname
+
+
+def _safe_parse_date(val: Any) -> Optional[date]:
+    if not val:
+        return None
+    if isinstance(val, date):
+        return val
+    try:
+        return date.fromisoformat(str(val).split("T")[0].strip())
+    except Exception:
+        return None
+
+
+# --- Pydantic Schemas ---
+
+class CalendarEventCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    category: str = "MEETING"
+    start_date: date
+    end_date: Optional[date] = None
+    is_all_day: bool = True
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    location: Optional[str] = None
+    description: Optional[str] = None
+    participant_ids: List[int] = Field(default_factory=list)
+    is_all_staff: bool = False
+    recurrence_type: str = "NONE"  # NONE, WEEKLY, MONTHLY, YEARLY
+    recurrence_weekdays: List[int] = Field(default_factory=list)
+    recurrence_day: Optional[int] = None
+    recurrence_end_date: Optional[date] = None
+
+
+class CalendarEventUpdate(BaseModel):
+    title: Optional[str] = None
+    category: Optional[str] = None
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+    is_all_day: Optional[bool] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    location: Optional[str] = None
+    description: Optional[str] = None
+    participant_ids: Optional[List[int]] = None
+    is_all_staff: Optional[bool] = None
+    recurrence_type: Optional[str] = None
+    recurrence_weekdays: Optional[List[int]] = None
+    recurrence_day: Optional[int] = None
+    recurrence_end_date: Optional[date] = None
+    excluded_dates: Optional[List[str]] = None
+
+
+class DeliveryScheduleItemIn(BaseModel):
+    order_id: int
+    order_item_id: Optional[int] = None
+    planned_date: date
+    planned_quantity: int = Field(0, ge=0)
+    note: Optional[str] = None
+
+
+class DeliveryScheduleBatchCreate(BaseModel):
+    items: List[DeliveryScheduleItemIn] = Field(..., min_length=1)
+
+
+class DeliveryScheduleUpdate(BaseModel):
+    planned_date: Optional[date] = None
+    planned_quantity: Optional[int] = Field(None, ge=0)
+    note: Optional[str] = None
+    status: Optional[str] = None
+
+
+def _expand_event_occurrences(
+    ev: CalendarEvent,
+    grid_start: date,
+    grid_end: date,
+) -> List[date]:
+    excluded = set(ev.excluded_dates or [])
+    rec_type = (ev.recurrence_type or "NONE").upper()
+    s_dt = ev.start_date
+    e_dt = ev.end_date or s_dt
+    if e_dt < s_dt:
+        e_dt = s_dt
+
+    dates_out: List[date] = []
+    if rec_type == "NONE":
+        cur = max(s_dt, grid_start)
+        last = min(e_dt, grid_end)
+        while cur <= last:
+            if cur.isoformat() not in excluded:
+                dates_out.append(cur)
+            cur += timedelta(days=1)
+        return dates_out
+
+    rec_start = max(s_dt, grid_start)
+    rec_end = min(ev.recurrence_end_date, grid_end) if ev.recurrence_end_date else grid_end
+    if rec_end < rec_start:
+        return []
+
+    if rec_type == "WEEKLY":
+        w_set = set(int(w) for w in (ev.recurrence_weekdays or []))
+        if not w_set:
+            w_set = {s_dt.weekday()}
+        cur = rec_start
+        while cur <= rec_end:
+            if cur.weekday() in w_set and cur.isoformat() not in excluded:
+                dates_out.append(cur)
+            cur += timedelta(days=1)
+    elif rec_type == "MONTHLY":
+        target_day = ev.recurrence_day if ev.recurrence_day is not None else s_dt.day
+        cur_ym = (rec_start.year, rec_start.month)
+        end_ym = (rec_end.year, rec_end.month)
+        y, m = cur_ym
+        while (y, m) <= end_ym:
+            _, last_day = py_calendar.monthrange(y, m)
+            d_num = last_day if (target_day == -1 or target_day > last_day) else max(1, target_day)
+            cand = date(y, m, d_num)
+            if rec_start <= cand <= rec_end and cand.isoformat() not in excluded:
+                dates_out.append(cand)
+            if m == 12:
+                y, m = y + 1, 1
+            else:
+                m += 1
+    elif rec_type == "YEARLY":
+        t_m, t_d = s_dt.month, s_dt.day
+        for yr in range(rec_start.year, rec_end.year + 1):
+            _, last_day = py_calendar.monthrange(yr, t_m)
+            cand = date(yr, t_m, min(t_d, last_day))
+            if rec_start <= cand <= rec_end and cand.isoformat() not in excluded:
+                dates_out.append(cand)
+    return dates_out
+
+
+@router.get("/month")
+async def get_calendar_month(
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """공유 캘린더 월간 통합 조회 (일정/근태/당번/납품계획/입고예정/생산완료예정 + 공휴일)"""
+    today_kst = now_kst().date()
+    first_of_month = date(year, month, 1)
+    _, last_day = py_calendar.monthrange(year, month)
+    end_of_month = date(year, month, last_day)
+
+    # 일요일 시작 ~ 토요일 종료 캘린더 그리드 계산 (Python weekday: 월=0..일=6)
+    days_since_sunday = (first_of_month.weekday() + 1) % 7
+    grid_start = first_of_month - timedelta(days=days_since_sunday)
+    days_until_saturday = (5 - end_of_month.weekday()) % 7
+    grid_end = end_of_month + timedelta(days=days_until_saturday)
+
+    # 직원 이름 매핑
+    staff_rows = (await db.execute(select(Staff.id, Staff.name, Staff.department, Staff.role))).all()
+    staff_map = {
+        sid: {"id": sid, "name": sname, "department": sdept or "", "role": srole or ""}
+        for sid, sname, sdept, srole in staff_rows
+    }
+
+    items: List[Dict[str, Any]] = []
+
+    # ── 1. 일반/정기 공유 일정 (CalendarEvent) ──
+    ev_stmt = select(CalendarEvent).where(
+        CalendarEvent.start_date <= grid_end,
+        or_(
+            CalendarEvent.recurrence_type != "NONE",
+            func.coalesce(CalendarEvent.end_date, CalendarEvent.start_date) >= grid_start,
+        ),
+    )
+    events = (await db.execute(ev_stmt)).scalars().all()
+    for ev in events:
+        if ev.recurrence_type != "NONE" and ev.recurrence_end_date and ev.recurrence_end_date < grid_start:
+            continue
+        cat_meta = EVENT_CATEGORY_META.get(ev.category, EVENT_CATEGORY_META["OTHER"])
+        pids = [int(pid) for pid in (ev.participant_ids or []) if int(pid) in staff_map]
+        participant_names = ["전직원"] if ev.is_all_staff else [staff_map[pid]["name"] for pid in pids]
+
+        time_prefix = ""
+        if not ev.is_all_day and ev.start_time:
+            time_prefix = f"{ev.start_time} "
+
+        subtitle_parts = []
+        if participant_names:
+            if len(participant_names) <= 3:
+                subtitle_parts.append(", ".join(participant_names))
+            else:
+                subtitle_parts.append(f"{participant_names[0]} 외 {len(participant_names) - 1}명")
+        if ev.location:
+            subtitle_parts.append(ev.location)
+
+        occ_dates = _expand_event_occurrences(ev, grid_start, grid_end)
+        for dt in occ_dates:
+            items.append({
+                "uid": f"ev-{ev.id}-{dt.isoformat()}",
+                "layer": "EVENT",
+                "sub_type": ev.category,
+                "sub_label": cat_meta["label"],
+                "date": dt.isoformat(),
+                "title": f"[{cat_meta['label']}] {time_prefix}{ev.title}",
+                "raw_title": ev.title,
+                "subtitle": " · ".join(subtitle_parts),
+                "color": cat_meta["color"],
+                "is_overdue": False,
+                "meta": {
+                    "event_id": ev.id,
+                    "category": ev.category,
+                    "start_date": ev.start_date.isoformat(),
+                    "end_date": (ev.end_date or ev.start_date).isoformat(),
+                    "is_all_day": ev.is_all_day,
+                    "start_time": ev.start_time,
+                    "end_time": ev.end_time,
+                    "location": ev.location or "",
+                    "description": ev.description or "",
+                    "participant_ids": pids,
+                    "participant_names": participant_names,
+                    "is_all_staff": ev.is_all_staff,
+                    "recurrence_type": ev.recurrence_type,
+                    "recurrence_weekdays": ev.recurrence_weekdays or [],
+                    "recurrence_day": ev.recurrence_day,
+                    "recurrence_end_date": ev.recurrence_end_date.isoformat() if ev.recurrence_end_date else None,
+                    "excluded_dates": ev.excluded_dates or [],
+                    "created_by_name": ev.created_by_name or "",
+                    "occurrence_date": dt.isoformat(),
+                },
+            })
+
+    # ── 2. 근태/휴가/조퇴/외출 (EmployeeTimeRecord + 결재 대기 결재문서) ──
+    APPROVAL_CATEGORIES = {"ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE"}
+    LEAVE_DISPLAY_CATS = ["ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE", "OVERTIME", "SPECIAL"]
+
+    etr_stmt = (
+        select(EmployeeTimeRecord)
+        .options(
+            selectinload(EmployeeTimeRecord.staff),
+            selectinload(EmployeeTimeRecord.approval_doc),
+        )
+        .where(
+            EmployeeTimeRecord.record_date >= grid_start,
+            EmployeeTimeRecord.record_date <= grid_end,
+            EmployeeTimeRecord.category.in_(LEAVE_DISPLAY_CATS),
+        )
+        .order_by(EmployeeTimeRecord.record_date.asc(), EmployeeTimeRecord.id.asc())
+    )
+    etr_rows = (await db.execute(etr_stmt)).scalars().all()
+    seen_approval_ids = set()
+
+    for rec in etr_rows:
+        if rec.status in ("REJECTED", "CANCELLED"):
+            continue
+        if rec.category in APPROVAL_CATEGORIES:
+            if not rec.approval_id:
+                continue
+            doc = rec.approval_doc
+            if not doc or doc.deleted_at is not None or doc.status in (ApprovalStatus.REJECTED, ApprovalStatus.CANCELLED):
+                continue
+        if rec.approval_id:
+            seen_approval_ids.add(rec.approval_id)
+
+        staff_name = rec.staff.name if rec.staff else staff_map.get(rec.staff_id, {}).get("name", "-")
+        cat_label = LEAVE_CATEGORY_LABELS.get(rec.category, rec.category)
+        if rec.category == "HALF_DAY" and rec.content:
+            if "오전" in rec.content:
+                cat_label = "오전반차"
+            elif "오후" in rec.content:
+                cat_label = "오후반차"
+
+        items.append({
+            "uid": f"etr-{rec.id}",
+            "layer": "LEAVE",
+            "sub_type": rec.category,
+            "sub_label": cat_label,
+            "date": rec.record_date.isoformat(),
+            "title": f"[{cat_label}] {staff_name}",
+            "subtitle": rec.content or "",
+            "color": "#ef4444" if rec.category in ("ANNUAL", "HALF_DAY", "SICK", "EVENT_LEAVE") else "#f97316",
+            "is_overdue": False,
+            "meta": {
+                "staff_name": staff_name,
+                "category_label": cat_label,
+                "content": rec.content or "",
+                "hours": rec.hours or 0,
+                "status": rec.status or "APPROVED",
+                "approval_id": rec.approval_id,
+            },
+        })
+
+    # 결재 진행 중인 휴가/조퇴·외출/야근 문서도 표시 (중복 제외)
+    pending_docs_stmt = (
+        select(ApprovalDocument)
+        .options(selectinload(ApprovalDocument.author))
+        .where(
+            ApprovalDocument.doc_type.in_(["LEAVE_REQUEST", "VACATION", "EARLY_LEAVE", "OVERTIME"]),
+            ApprovalDocument.status.in_([ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]),
+            ApprovalDocument.deleted_at.is_(None),
+        )
+    )
+    pending_docs = (await db.execute(pending_docs_stmt)).scalars().all()
+    for doc in pending_docs:
+        if doc.id in seen_approval_ids:
+            continue
+        cnt = doc.content or {}
+        author_name = doc.author.name if doc.author else staff_map.get(doc.author_id, {}).get("name", "-")
+
+        if doc.doc_type in ("LEAVE_REQUEST", "VACATION"):
+            s_dt = _safe_parse_date(cnt.get("start_date"))
+            e_dt = _safe_parse_date(cnt.get("end_date")) or s_dt
+            if not s_dt:
+                continue
+            v_type = cnt.get("vacation_type") or "휴가"
+            cur = max(s_dt, grid_start)
+            last = min(e_dt, grid_end)
+            while cur <= last:
+                items.append({
+                    "uid": f"app-{doc.id}-{cur.isoformat()}",
+                    "layer": "LEAVE",
+                    "sub_type": "PENDING_LEAVE",
+                    "sub_label": f"{v_type}(결재중)",
+                    "date": cur.isoformat(),
+                    "title": f"[{v_type}·결재중] {author_name}",
+                    "subtitle": cnt.get("reason") or "",
+                    "color": "#fb7185",
+                    "is_overdue": False,
+                    "meta": {
+                        "staff_name": author_name,
+                        "category_label": f"{v_type} (결재대기)",
+                        "content": cnt.get("reason") or "",
+                        "status": "PENDING",
+                        "approval_id": doc.id,
+                    },
+                })
+                cur += timedelta(days=1)
+        elif doc.doc_type == "EARLY_LEAVE":
+            d_dt = _safe_parse_date(cnt.get("date"))
+            if d_dt and grid_start <= d_dt <= grid_end:
+                l_type = cnt.get("leave_type") or cnt.get("type") or "조퇴/외출"
+                t1 = cnt.get("leave_time") or cnt.get("time") or ""
+                t2 = cnt.get("return_time") or cnt.get("end_time") or ""
+                time_txt = f"{t1}~{t2}" if t2 else t1
+                items.append({
+                    "uid": f"app-{doc.id}-{d_dt.isoformat()}",
+                    "layer": "LEAVE",
+                    "sub_type": "PENDING_EARLY",
+                    "sub_label": f"{l_type}(결재중)",
+                    "date": d_dt.isoformat(),
+                    "title": f"[{l_type}·결재중] {author_name}",
+                    "subtitle": f"{time_txt} {cnt.get('reason') or ''}".strip(),
+                    "color": "#fb923c",
+                    "is_overdue": False,
+                    "meta": {
+                        "staff_name": author_name,
+                        "category_label": f"{l_type} (결재대기)",
+                        "content": f"{time_txt} {cnt.get('reason') or ''}".strip(),
+                        "status": "PENDING",
+                        "approval_id": doc.id,
+                    },
+                })
+        elif doc.doc_type == "OVERTIME":
+            d_dt = _safe_parse_date(cnt.get("date"))
+            if d_dt and grid_start <= d_dt <= grid_end:
+                t1 = cnt.get("start_time") or ""
+                t2 = cnt.get("end_time") or ""
+                items.append({
+                    "uid": f"app-{doc.id}-{d_dt.isoformat()}",
+                    "layer": "LEAVE",
+                    "sub_type": "PENDING_OVERTIME",
+                    "sub_label": "야근/특근(결재중)",
+                    "date": d_dt.isoformat(),
+                    "title": f"[야근·결재중] {author_name}",
+                    "subtitle": f"{t1}~{t2} {cnt.get('reason') or ''}".strip(),
+                    "color": "#f59e0b",
+                    "is_overdue": False,
+                    "meta": {
+                        "staff_name": author_name,
+                        "category_label": "야근/특근 (결재대기)",
+                        "content": f"{t1}~{t2} {cnt.get('reason') or ''}".strip(),
+                        "status": "PENDING",
+                        "approval_id": doc.id,
+                    },
+                })
+
+    # ── 3. 공용관리 당번 (CommonDutySchedule) ──
+    duty_stmt = (
+        select(CommonDutySchedule)
+        .options(
+            selectinload(CommonDutySchedule.config),
+            selectinload(CommonDutySchedule.staff),
+        )
+        .where(
+            CommonDutySchedule.duty_date >= grid_start,
+            CommonDutySchedule.duty_date <= grid_end,
+            CommonDutySchedule.status != "SKIPPED",
+        )
+        .order_by(CommonDutySchedule.duty_date.asc(), CommonDutySchedule.id.asc())
+    )
+    duty_rows = (await db.execute(duty_stmt)).scalars().all()
+    for ds in duty_rows:
+        cfg_name = ds.config.name if ds.config else "당번"
+        cfg_color = ds.config.color if (ds.config and ds.config.color) else "#10b981"
+        sname = ds.staff.name if ds.staff else staff_map.get(ds.staff_id, {}).get("name", "-")
+        items.append({
+            "uid": f"duty-{ds.id}",
+            "layer": "DUTY",
+            "sub_type": ds.status or "ASSIGNED",
+            "sub_label": cfg_name,
+            "date": ds.duty_date.isoformat(),
+            "title": f"[{cfg_name}] {sname}",
+            "subtitle": "완료" if ds.status == "DONE" else (ds.note or ""),
+            "color": cfg_color,
+            "is_overdue": False,
+            "meta": {
+                "duty_name": cfg_name,
+                "staff_name": sname,
+                "status": ds.status,
+                "note": ds.note or "",
+            },
+        })
+
+    # ── 4. 영업 납품계획 (DeliverySchedule) ──
+    ds_stmt = (
+        select(DeliverySchedule)
+        .options(
+            selectinload(DeliverySchedule.order).options(
+                selectinload(SalesOrder.partner).options(noload(Partner.contacts))
+            ),
+            selectinload(DeliverySchedule.order_item).selectinload(SalesOrderItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+        )
+        .where(
+            DeliverySchedule.planned_date >= grid_start,
+            DeliverySchedule.planned_date <= grid_end,
+        )
+        .order_by(DeliverySchedule.planned_date.asc(), DeliverySchedule.id.asc())
+    )
+    deliv_plans = (await db.execute(ds_stmt)).scalars().all()
+    for dp in deliv_plans:
+        ord_obj = dp.order
+        ord_item = dp.order_item
+        partner_name = ord_obj.partner.name if (ord_obj and ord_obj.partner) else "-"
+        prod_name = (
+            ord_item.product.name
+            if (ord_item and ord_item.product)
+            else (ord_item.product_name if ord_item else "수주 전체")
+        )
+        spec = ord_item.product.specification if (ord_item and ord_item.product) else ""
+        ord_qty = int(ord_item.quantity or 0) if ord_item else 0
+        deliv_qty = int(ord_item.delivered_quantity or 0) if ord_item else 0
+        rem_qty = max(0, ord_qty - deliv_qty) if ord_item else 0
+        ord_status = getattr(ord_obj.status, "value", str(ord_obj.status)) if ord_obj else ""
+        is_completed = ord_status in ("DELIVERY_COMPLETED", "DELIVERED") or (ord_item is not None and rem_qty <= 0)
+        is_overdue = (not is_completed) and (dp.planned_date < today_kst)
+
+        qty_str = f" ({dp.planned_quantity:,}EA)" if dp.planned_quantity else ""
+        items.append({
+            "uid": f"dp-{dp.id}",
+            "layer": "DELIVERY_PLAN",
+            "sub_type": "DELIVERY_PLAN",
+            "sub_label": "납품완료" if is_completed else "납품계획",
+            "date": dp.planned_date.isoformat(),
+            "title": f"[납품{'완료' if is_completed else '계획'}] {partner_name} - {prod_name}{qty_str}",
+            "subtitle": ord_obj.order_no if ord_obj else "",
+            "color": "#10b981" if is_completed else "#0ea5e9",
+            "is_overdue": is_overdue,
+            "meta": {
+                "schedule_id": dp.id,
+                "order_id": dp.order_id,
+                "order_item_id": dp.order_item_id,
+                "order_no": ord_obj.order_no if ord_obj else "",
+                "order_date": ord_obj.order_date.isoformat() if (ord_obj and ord_obj.order_date) else None,
+                "due_date": ord_obj.delivery_date.isoformat() if (ord_obj and ord_obj.delivery_date) else None,
+                "planned_date": dp.planned_date.isoformat(),
+                "partner_name": partner_name,
+                "product_name": prod_name,
+                "specification": spec or "",
+                "planned_quantity": dp.planned_quantity,
+                "remaining_quantity": rem_qty,
+                "is_completed": is_completed,
+                "note": dp.note or "",
+                "created_by_name": dp.created_by_name or "",
+            },
+        })
+
+    # ── 5. 자재구매 / 외주발주 미입고 입고예정일 (PurchaseOrder & OutsourcingOrder) ──
+    po_stmt = (
+        select(PurchaseOrder)
+        .options(
+            selectinload(PurchaseOrder.partner).options(noload(Partner.contacts)),
+            selectinload(PurchaseOrder.items).selectinload(PurchaseOrderItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+        )
+        .where(
+            PurchaseOrder.status.in_([PurchaseStatus.PENDING, PurchaseStatus.ORDERED, PurchaseStatus.PARTIAL]),
+            PurchaseOrder.delivery_date.is_not(None),
+            PurchaseOrder.delivery_date >= grid_start,
+            PurchaseOrder.delivery_date <= grid_end,
+        )
+    )
+    po_rows = (await db.execute(po_stmt)).scalars().all()
+    for po in po_rows:
+        p_name = po.partner.name if po.partner else "-"
+        po_items = po.items or []
+        first_item = po_items[0].product.name if (po_items and po_items[0].product) else "품목"
+        item_desc = f"{first_item} 외 {len(po_items) - 1}건" if len(po_items) > 1 else first_item
+        is_cons = po.purchase_type == "CONSUMABLE"
+        tag = "소모품입고" if is_cons else "자재입고"
+        is_overdue = po.delivery_date < today_kst
+        items.append({
+            "uid": f"po-{po.id}",
+            "layer": "INBOUND",
+            "sub_type": "PURCHASE",
+            "sub_label": tag,
+            "date": po.delivery_date.isoformat(),
+            "title": f"[{tag}] {p_name} - {item_desc}",
+            "subtitle": po.order_no or "",
+            "color": "#f59e0b",
+            "is_overdue": is_overdue,
+            "meta": {
+                "kind": "PURCHASE",
+                "is_consumable": is_cons,
+                "order_no": po.order_no,
+                "partner_name": p_name,
+                "order_date": po.order_date.isoformat() if po.order_date else None,
+                "delivery_date": po.delivery_date.isoformat(),
+                "status": getattr(po.status, "value", str(po.status)),
+                "item_summary": item_desc,
+                "items": [
+                    {
+                        "product_name": it.product.name if it.product else "-",
+                        "specification": it.product.specification if it.product else "",
+                        "quantity": it.quantity or 0,
+                        "received_quantity": it.received_quantity or 0,
+                    }
+                    for it in po_items
+                ],
+                "note": po.note or "",
+            },
+        })
+
+    oo_stmt = (
+        select(OutsourcingOrder)
+        .options(
+            selectinload(OutsourcingOrder.partner).options(noload(Partner.contacts)),
+            selectinload(OutsourcingOrder.items).selectinload(OutsourcingOrderItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+        )
+        .where(
+            OutsourcingOrder.status.in_([OutsourcingStatus.PENDING, OutsourcingStatus.ORDERED, OutsourcingStatus.PARTIAL]),
+            OutsourcingOrder.delivery_date.is_not(None),
+            OutsourcingOrder.delivery_date >= grid_start,
+            OutsourcingOrder.delivery_date <= grid_end,
+        )
+    )
+    oo_rows = (await db.execute(oo_stmt)).scalars().all()
+    for oo in oo_rows:
+        p_name = oo.partner.name if oo.partner else "-"
+        oo_items = oo.items or []
+        first_item = oo_items[0].product.name if (oo_items and oo_items[0].product) else "외주가공"
+        item_desc = f"{first_item} 외 {len(oo_items) - 1}건" if len(oo_items) > 1 else first_item
+        is_overdue = oo.delivery_date < today_kst
+        items.append({
+            "uid": f"oo-{oo.id}",
+            "layer": "INBOUND",
+            "sub_type": "OUTSOURCING",
+            "sub_label": "외주입고",
+            "date": oo.delivery_date.isoformat(),
+            "title": f"[외주입고] {p_name} - {item_desc}",
+            "subtitle": oo.order_no or "",
+            "color": "#ea580c",
+            "is_overdue": is_overdue,
+            "meta": {
+                "kind": "OUTSOURCING",
+                "order_no": oo.order_no,
+                "partner_name": p_name,
+                "order_date": oo.order_date.isoformat() if oo.order_date else None,
+                "delivery_date": oo.delivery_date.isoformat(),
+                "status": getattr(oo.status, "value", str(oo.status)),
+                "item_summary": item_desc,
+                "items": [
+                    {
+                        "product_name": it.product.name if it.product else "-",
+                        "specification": it.product.specification if it.product else "",
+                        "quantity": it.quantity or 0,
+                        "received_quantity": it.received_quantity or 0,
+                    }
+                    for it in oo_items
+                ],
+                "note": oo.note or "",
+            },
+        })
+
+    # ── 6. 생산계획 완료예정일 (ProductionPlan: 미완료 건) ──
+    plan_stmt = (
+        select(ProductionPlan)
+        .options(
+            selectinload(ProductionPlan.order).options(
+                selectinload(SalesOrder.partner).options(noload(Partner.contacts))
+            ),
+            selectinload(ProductionPlan.stock_production).options(
+                selectinload(StockProduction.partner).options(noload(Partner.contacts)),
+                selectinload(StockProduction.product).options(
+                    noload(Product.standard_processes),
+                    noload(Product.bom_items),
+                    noload(Product.price_history),
+                ),
+            ),
+            selectinload(ProductionPlan.stock_production_order).options(
+                selectinload(StockProductionOrder.partner).options(noload(Partner.contacts))
+            ),
+            selectinload(ProductionPlan.items).selectinload(ProductionPlanItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+        )
+        .where(ProductionPlan.status.not_in([ProductionStatus.COMPLETED, ProductionStatus.CANCELED]))
+    )
+    plan_rows = (await db.execute(plan_stmt)).scalars().all()
+    for plan in plan_rows:
+        p_items = plan.items or []
+        end_dates = [it.end_date for it in p_items if it.end_date is not None]
+        due_dt: Optional[date] = max(end_dates) if end_dates else None
+        due_source = "공정종료일"
+        if not due_dt and plan.order and plan.order.delivery_date:
+            due_dt = plan.order.delivery_date
+            due_source = "수주납기일"
+        if not due_dt and plan.stock_production and plan.stock_production.target_date:
+            due_dt = plan.stock_production.target_date
+            due_source = "목표완료일"
+        if not due_dt or not (grid_start <= due_dt <= grid_end):
+            continue
+
+        if plan.order:
+            partner_name = plan.order.partner.name if plan.order.partner else "-"
+            ref_no = plan.order.order_no
+        elif plan.stock_production_order:
+            partner_name = plan.stock_production_order.partner.name if plan.stock_production_order.partner else "사내 재고"
+            ref_no = plan.stock_production_order.order_no
+        elif plan.stock_production:
+            partner_name = plan.stock_production.partner.name if plan.stock_production.partner else "사내 재고"
+            ref_no = plan.stock_production.production_no or f"Plan#{plan.id}"
+        else:
+            partner_name = "사내 재고"
+            ref_no = f"Plan#{plan.id}"
+
+        prod_names = []
+        seen_pids = set()
+        for it in p_items:
+            if it.product_id not in seen_pids and it.product:
+                seen_pids.add(it.product_id)
+                prod_names.append(it.product.name)
+        prod_summary = (
+            f"{prod_names[0]} 외 {len(prod_names) - 1}건"
+            if len(prod_names) > 1
+            else (prod_names[0] if prod_names else "생산품목")
+        )
+
+        total_steps = len(p_items)
+        done_steps = sum(1 for it in p_items if it.status == ProductionStatus.COMPLETED)
+        pct = int(round((done_steps / total_steps) * 100)) if total_steps > 0 else 0
+        is_overdue = due_dt < today_kst
+
+        items.append({
+            "uid": f"plan-{plan.id}",
+            "layer": "PRODUCTION_DUE",
+            "sub_type": getattr(plan.status, "value", str(plan.status)),
+            "sub_label": "생산완료예정",
+            "date": due_dt.isoformat(),
+            "title": f"[생산완료예정] {partner_name} - {prod_summary} ({pct}%)",
+            "subtitle": f"{ref_no} · {done_steps}/{total_steps} 공정",
+            "color": "#8b5cf6",
+            "is_overdue": is_overdue,
+            "meta": {
+                "plan_id": plan.id,
+                "ref_no": ref_no,
+                "partner_name": partner_name,
+                "product_summary": prod_summary,
+                "due_date": due_dt.isoformat(),
+                "due_source": due_source,
+                "plan_date": plan.plan_date.isoformat() if plan.plan_date else None,
+                "status": getattr(plan.status, "value", str(plan.status)),
+                "completed_steps": done_steps,
+                "total_steps": total_steps,
+                "progress_pct": pct,
+            },
+        })
+
+    items.sort(key=lambda x: (x["date"], x["layer"], x["title"]))
+
+    return {
+        "year": year,
+        "month": month,
+        "today": today_kst.isoformat(),
+        "grid_start": grid_start.isoformat(),
+        "grid_end": grid_end.isoformat(),
+        "holidays": _get_holidays_in_range(grid_start, grid_end),
+        "items": items,
+    }
+
+
+@router.post("/events")
+async def create_calendar_event(
+    payload: CalendarEventCreate,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    _require_calendar_admin(current_user)
+    creator_id, creator_name = await _resolve_creator(db, current_user)
+    end_dt = payload.end_date or payload.start_date
+    if end_dt < payload.start_date:
+        end_dt = payload.start_date
+
+    ev = CalendarEvent(
+        title=payload.title.strip(),
+        category=payload.category or "MEETING",
+        start_date=payload.start_date,
+        end_date=end_dt,
+        is_all_day=payload.is_all_day,
+        start_time=None if payload.is_all_day else payload.start_time,
+        end_time=None if payload.is_all_day else payload.end_time,
+        location=(payload.location or "").strip() or None,
+        description=(payload.description or "").strip() or None,
+        participant_ids=[] if payload.is_all_staff else list(dict.fromkeys(payload.participant_ids or [])),
+        is_all_staff=payload.is_all_staff,
+        recurrence_type=(payload.recurrence_type or "NONE").upper(),
+        recurrence_weekdays=payload.recurrence_weekdays or [],
+        recurrence_day=payload.recurrence_day,
+        recurrence_end_date=payload.recurrence_end_date,
+        excluded_dates=[],
+        created_by_id=creator_id,
+        created_by_name=creator_name,
+    )
+    db.add(ev)
+    await db.commit()
+    await db.refresh(ev)
+    return {"id": ev.id, "status": "created"}
+
+
+@router.put("/events/{event_id}")
+async def update_calendar_event(
+    event_id: int,
+    payload: CalendarEventUpdate,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    _require_calendar_admin(current_user)
+    ev = (await db.execute(select(CalendarEvent).where(CalendarEvent.id == event_id))).scalar_one_or_none()
+    if not ev:
+        raise HTTPException(status_code=404, detail="일정을 찾을 수 없습니다.")
+
+    data = payload.model_dump(exclude_unset=True)
+    for k, v in data.items():
+        if k == "title" and v is not None:
+            v = v.strip()
+        elif k in ("location", "description") and v is not None:
+            v = v.strip() or None
+        setattr(ev, k, v)
+        if k in ("participant_ids", "recurrence_weekdays", "excluded_dates"):
+            flag_modified(ev, k)
+
+    if ev.end_date and ev.end_date < ev.start_date:
+        ev.end_date = ev.start_date
+    if ev.is_all_staff:
+        ev.participant_ids = []
+        flag_modified(ev, "participant_ids")
+
+    db.add(ev)
+    await db.commit()
+    return {"id": ev.id, "status": "updated"}
+
+
+@router.delete("/events/{event_id}")
+async def delete_calendar_event(
+    event_id: int,
+    exclude_date: Optional[date] = Query(None),
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    _require_calendar_admin(current_user)
+    ev = (await db.execute(select(CalendarEvent).where(CalendarEvent.id == event_id))).scalar_one_or_none()
+    if not ev:
+        raise HTTPException(status_code=404, detail="일정을 찾을 수 없습니다.")
+
+    if exclude_date and (ev.recurrence_type or "NONE").upper() != "NONE":
+        ex_list = list(ev.excluded_dates or [])
+        d_str = exclude_date.isoformat()
+        if d_str not in ex_list:
+            ex_list.append(d_str)
+            ev.excluded_dates = ex_list
+            flag_modified(ev, "excluded_dates")
+            db.add(ev)
+            await db.commit()
+        return {"id": ev.id, "status": "excluded", "excluded_date": d_str}
+
+    await db.delete(ev)
+    await db.commit()
+    return {"id": event_id, "status": "deleted"}
+
+
+@router.post("/delivery-schedules")
+async def create_delivery_schedules(
+    payload: DeliveryScheduleBatchCreate,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    _require_calendar_admin(current_user)
+    creator_id, creator_name = await _resolve_creator(db, current_user)
+    created_ids = []
+    for item in payload.items:
+        ds = DeliverySchedule(
+            planned_date=item.planned_date,
+            order_id=item.order_id,
+            order_item_id=item.order_item_id,
+            planned_quantity=item.planned_quantity,
+            note=(item.note or "").strip() or None,
+            status="PLANNED",
+            created_by_id=creator_id,
+            created_by_name=creator_name,
+        )
+        db.add(ds)
+        await db.flush()
+        created_ids.append(ds.id)
+    await db.commit()
+    return {"created_ids": created_ids, "count": len(created_ids)}
+
+
+@router.put("/delivery-schedules/{schedule_id}")
+async def update_delivery_schedule(
+    schedule_id: int,
+    payload: DeliveryScheduleUpdate,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    _require_calendar_admin(current_user)
+    ds = (await db.execute(select(DeliverySchedule).where(DeliverySchedule.id == schedule_id))).scalar_one_or_none()
+    if not ds:
+        raise HTTPException(status_code=404, detail="납품계획을 찾을 수 없습니다.")
+
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        if k == "note" and v is not None:
+            v = v.strip() or None
+        setattr(ds, k, v)
+    db.add(ds)
+    await db.commit()
+    return {"id": ds.id, "status": "updated"}
+
+
+@router.delete("/delivery-schedules/{schedule_id}")
+async def delete_delivery_schedule(
+    schedule_id: int,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    _require_calendar_admin(current_user)
+    ds = (await db.execute(select(DeliverySchedule).where(DeliverySchedule.id == schedule_id))).scalar_one_or_none()
+    if not ds:
+        raise HTTPException(status_code=404, detail="납품계획을 찾을 수 없습니다.")
+    await db.delete(ds)
+    await db.commit()
+    return {"id": schedule_id, "status": "deleted"}
