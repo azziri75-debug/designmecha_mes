@@ -64,6 +64,7 @@ async def login(
             "role": "시스템 관리자",
             "user_type": "ADMIN",
             "is_sysadmin": True,
+            "is_accounting": True,
             "login_id": "admin",
             "can_access_external": True,
             "can_view_others": True,
@@ -171,6 +172,7 @@ async def login(
         "role": staff.role,
         "user_type": staff.user_type or "USER",
         "is_sysadmin": staff.is_sysadmin,
+        "is_accounting": bool(staff.is_accounting),
         "login_id": staff.login_id,
         "staff_no": staff.staff_no,
         "department": (staff.dept.name if staff.dept else staff.department) or "",
@@ -1409,13 +1411,39 @@ async def _build_accounting_payload(
     }
 
 
+def _has_accounting_access(user: Staff) -> bool:
+    return (
+        (getattr(user, "login_id", "") or "").lower() == "admin"
+        or bool(getattr(user, "is_sysadmin", False))
+        or bool(getattr(user, "is_accounting", False))
+    )
+
+
+def _require_accounting_access(user: Staff) -> None:
+    if not _has_accounting_access(user):
+        raise HTTPException(
+            status_code=403,
+            detail="회계자료는 시스템 관리자 또는 회계담당자만 접근할 수 있습니다.",
+        )
+
+
+@router.get("/accounting-records/access")
+async def check_accounting_access(
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """회계자료 메뉴 접근 권한 확인 (시스템 관리자 또는 회계담당자)"""
+    return {"allowed": _has_accounting_access(current_user)}
+
+
 @router.get("/accounting-records")
 async def get_accounting_records(
     year: int = Query(...),
     month: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db),
+    current_user: Staff = Depends(deps.get_current_user),
 ):
     """연도별·월별 회계자료 조회 (month 미지정 시 해당 연도 전체 월 반환)"""
+    _require_accounting_access(current_user)
     if month is not None and not (1 <= month <= 12):
         raise HTTPException(status_code=400, detail="월은 1~12 사이여야 합니다.")
     return await _build_accounting_payload(db, year, month)
@@ -1425,8 +1453,10 @@ async def get_accounting_records(
 async def save_accounting_records(
     payload: AccountingMonthSaveRequest,
     db: AsyncSession = Depends(get_db),
+    current_user: Staff = Depends(deps.get_current_user),
 ):
     """특정 연·월의 회계자료 일괄 저장 (upsert, 전 항목 0인 행은 삭제)"""
+    _require_accounting_access(current_user)
     if not (1 <= payload.month <= 12):
         raise HTTPException(status_code=400, detail="월은 1~12 사이여야 합니다.")
 
@@ -1458,8 +1488,10 @@ async def save_accounting_records(
 async def save_accounting_records_by_division(
     payload: AccountingDivisionYearSaveRequest,
     db: AsyncSession = Depends(get_db),
+    current_user: Staff = Depends(deps.get_current_user),
 ):
     """특정 연·사업부의 1~12월 회계자료 일괄 저장 (upsert, 전 항목 0인 월은 삭제)"""
+    _require_accounting_access(current_user)
     for row in payload.months:
         if not (1 <= row.month <= 12):
             raise HTTPException(status_code=400, detail="월은 1~12 사이여야 합니다.")
@@ -1493,8 +1525,10 @@ async def delete_accounting_records(
     year: int = Query(...),
     month: int = Query(...),
     db: AsyncSession = Depends(get_db),
+    current_user: Staff = Depends(deps.get_current_user),
 ):
     """특정 연·월의 회계자료 초기화(삭제)"""
+    _require_accounting_access(current_user)
     if not (1 <= month <= 12):
         raise HTTPException(status_code=400, detail="월은 1~12 사이여야 합니다.")
     res = await db.execute(
@@ -1512,8 +1546,10 @@ async def delete_accounting_records_by_division(
     year: int = Query(...),
     division_key: str = Query(...),
     db: AsyncSession = Depends(get_db),
+    current_user: Staff = Depends(deps.get_current_user),
 ):
     """특정 연·사업부의 1~12월 회계자료 전체 초기화(삭제)"""
+    _require_accounting_access(current_user)
     res = await db.execute(
         delete(AccountingMonthlyRecord).where(
             AccountingMonthlyRecord.year == year,

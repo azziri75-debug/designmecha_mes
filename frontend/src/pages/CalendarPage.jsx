@@ -424,9 +424,10 @@ const CalendarPage = () => {
                                 key={dateStr}
                                 onClick={() => setSelectedDay(dateStr)}
                                 className={cn(
-                                    "min-h-[132px] border-b border-r border-gray-800/90 p-1.5 flex flex-col gap-1 cursor-pointer transition-colors hover:bg-gray-800/35",
-                                    !isCurrentMonth && "bg-gray-950/55 opacity-60",
-                                    isToday && "ring-2 ring-inset ring-blue-500/80 bg-blue-950/15"
+                                    "mes-cal-cell min-h-[132px] border-b border-r border-gray-800/90 p-1.5 flex flex-col gap-1 cursor-pointer transition-all",
+                                    !isCurrentMonth && "mes-cal-cell-outside bg-gray-950/55 opacity-60",
+                                    isToday && "ring-2 ring-inset ring-blue-500/80 bg-blue-950/15",
+                                    selectedDay === dateStr && "mes-cal-cell-active"
                                 )}
                             >
                                 {/* 날짜 상단 */}
@@ -469,7 +470,7 @@ const CalendarPage = () => {
                                             }}
                                             title={`${it.title}${it.subtitle ? `\n${it.subtitle}` : ''}`}
                                             className={cn(
-                                                "w-full text-left px-1.5 py-0.5 rounded text-[11px] font-medium truncate flex items-center gap-1 border transition-opacity hover:opacity-90",
+                                                "mes-cal-chip w-full text-left px-1.5 py-0.5 rounded text-[11px] font-medium truncate flex items-center gap-1 border transition-all",
                                                 it.is_overdue
                                                     ? "bg-red-500/20 border-red-500/50 text-red-200"
                                                     : "bg-gray-800/80 border-gray-700/70 text-gray-100"
@@ -535,7 +536,7 @@ const CalendarPage = () => {
                                     <div
                                         key={it.uid}
                                         onClick={() => openItemDetail(it)}
-                                        className="p-3 rounded-xl bg-gray-800/50 hover:bg-gray-800 border border-gray-700/80 cursor-pointer transition-colors flex items-start justify-between gap-3"
+                                        className="mes-cal-detail-item p-3 rounded-xl bg-gray-800/50 hover:bg-gray-800 border border-gray-700/80 cursor-pointer transition-all flex items-start justify-between gap-3"
                                         style={{ borderLeftWidth: 4, borderLeftColor: it.color }}
                                     >
                                         <div className="min-w-0">

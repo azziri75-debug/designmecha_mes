@@ -110,6 +110,21 @@ const BasicsPageContent = () => {
     const isSystemAdmin = 
         user?.login_id?.toLowerCase() === 'admin' || 
         user?.is_sysadmin === true;
+    const [canAccessAccounting, setCanAccessAccounting] = useState(
+        isSystemAdmin || user?.is_accounting === true
+    );
+
+    useEffect(() => {
+        const localAllowed = isSystemAdmin || user?.is_accounting === true;
+        setCanAccessAccounting(localAllowed);
+        if (!user?.id) return;
+        api.get('/basics/accounting-records/access')
+            .then((res) => {
+                setCanAccessAccounting(Boolean(res.data?.allowed));
+            })
+            .catch(() => {});
+    }, [user?.id, isSystemAdmin, user?.is_accounting]);
+
     const [showStaffPassword, setShowStaffPassword] = useState(false);
 
     const [partners, setPartners] = useState([]);
@@ -895,17 +910,19 @@ const BasicsPageContent = () => {
                     >
                         공용관리 당번
                     </button>
-                    <button
-                        onClick={() => setActiveTab('accounting')}
-                        className={cn(
-                            "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
-                            activeTab === 'accounting'
-                                ? 'bg-blue-600 text-white shadow-sm'
-                                : 'text-gray-400 hover:text-white hover:bg-gray-700'
-                        )}
-                    >
-                        회계자료
-                    </button>
+                    {canAccessAccounting && (
+                        <button
+                            onClick={() => setActiveTab('accounting')}
+                            className={cn(
+                                "px-3.5 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
+                                activeTab === 'accounting'
+                                    ? 'bg-blue-600 text-white shadow-sm'
+                                    : 'text-gray-400 hover:text-white hover:bg-gray-700'
+                            )}
+                        >
+                            회계자료
+                        </button>
+                    )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                     {['partners', 'staff', 'equipments', 'instruments'].includes(activeTab) && (
@@ -947,7 +964,14 @@ const BasicsPageContent = () => {
             ) : activeTab === 'common_duties' ? (
                 <CommonDutyTab />
             ) : activeTab === 'accounting' ? (
-                <AccountingDataTab />
+                canAccessAccounting ? (
+                    <AccountingDataTab />
+                ) : (
+                    <Card className="p-8 text-center">
+                        <p className="text-red-400 text-base font-bold">⚠ 접근 권한이 없습니다</p>
+                        <p className="text-gray-400 text-sm mt-1">회계자료는 시스템 관리자 또는 회계담당자만 열람·입력할 수 있습니다.</p>
+                    </Card>
+                )
             ) : (
             <>
 
