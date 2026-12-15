@@ -14,6 +14,7 @@ import FileViewerModal from '../components/FileViewerModal';
 import TransactionStatementModal from '../components/TransactionStatementModal';
 import CommercialInvoiceModal from '../components/CommercialInvoiceModal';
 import LoadMoreFooter from '../components/LoadMoreFooter';
+import UndeliveredItemsTab from '../components/UndeliveredItemsTab';
 import { formatCurrency } from '../utils/currency';
 
 const DELIVERY_PAGE_SIZE = 50;
@@ -35,6 +36,8 @@ const DELIVERY_COLS = [
 
 const DeliveryPage = () => {
     const { isDark } = useTheme();
+    const [activeTab, setActiveTab] = useState('list'); // 'list' | 'undelivered'
+    const [undeliveredRefreshKey, setUndeliveredRefreshKey] = useState(0);
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
     const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
@@ -275,6 +278,27 @@ const DeliveryPage = () => {
         setShowDeliveryModal(true);
     };
 
+    const handleOpenDeliveryByOrderId = async (orderId) => {
+        if (!orderId) return;
+        const found = orders.find((o) => o.id === orderId);
+        if (found) {
+            handleDeliveryClick(found);
+            return;
+        }
+        try {
+            const res = await api.get(`/sales/delivery-status?order_id=${orderId}`);
+            const orderObj = Array.isArray(res.data) ? res.data[0] : null;
+            if (orderObj) {
+                handleDeliveryClick(orderObj);
+            } else {
+                alert('해당 수주 정보를 찾을 수 없습니다.');
+            }
+        } catch (err) {
+            console.error('Failed to fetch order for delivery modal', err);
+            alert('수주 정보를 불러오는 데 실패했습니다.');
+        }
+    };
+
     const handleExpandToggle = (orderId) => {
         setExpandedOrder(expandedOrder === orderId ? null : orderId);
     };
@@ -312,6 +336,7 @@ const DeliveryPage = () => {
         try {
             await api.delete(`/sales/delivery-histories/${dhId}`);
             fetchOrders({ append: false });
+            setUndeliveredRefreshKey((k) => k + 1);
         } catch (err) {
             alert('삭제 실패: ' + (err?.response?.data?.detail || err.message));
         }
@@ -323,6 +348,7 @@ const DeliveryPage = () => {
         try {
             await api.patch(`/sales/orders/${ord.id}/status`, { status: 'DELIVERY_COMPLETED' });
             fetchOrders({ append: false });
+            setUndeliveredRefreshKey((k) => k + 1);
         } catch (err) {
             alert('처리 실패: ' + (err?.response?.data?.detail || err.message));
         }
@@ -342,6 +368,7 @@ const DeliveryPage = () => {
             });
             setEditHistoryModal(null);
             fetchOrders({ append: false });
+            setUndeliveredRefreshKey((k) => k + 1);
         } catch (err) {
             alert('수정 실패: ' + (err?.response?.data?.detail || err.message));
         }
@@ -383,6 +410,43 @@ const DeliveryPage = () => {
                     </div>
                 </div>
 
+                {/* Tabs */}
+                <div className="flex items-center gap-2 border-b border-gray-800 pb-0">
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('list')}
+                        className={cn(
+                            "px-4 py-2.5 text-sm font-bold border-b-2 transition-colors whitespace-nowrap",
+                            activeTab === 'list'
+                                ? "border-blue-500 text-blue-400"
+                                : "border-transparent text-gray-400 hover:text-gray-200"
+                        )}
+                    >
+                        납품현황 리스트
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setActiveTab('undelivered')}
+                        className={cn(
+                            "px-4 py-2.5 text-sm font-bold border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5",
+                            activeTab === 'undelivered'
+                                ? "border-amber-400 text-amber-300"
+                                : "border-transparent text-gray-400 hover:text-gray-200"
+                        )}
+                    >
+                        <Package className="w-4 h-4" />
+                        <span>품목별 미납현황</span>
+                    </button>
+                </div>
+
+                {activeTab === 'undelivered' ? (
+                    <UndeliveredItemsTab
+                        groups={groups}
+                        refreshKey={undeliveredRefreshKey}
+                        onOpenDeliveryByOrderId={handleOpenDeliveryByOrderId}
+                    />
+                ) : (
+                    <>
                 {/* Filter section */}
                 <Card sx={{
                     bgcolor: isDark ? '#111' : '#f8fafc',
@@ -794,6 +858,8 @@ const DeliveryPage = () => {
                         </div>
                     )}
                 </Card>
+                    </>
+                )}
             </div>
 
             {showDeliveryModal && selectedOrder && (
@@ -803,7 +869,10 @@ const DeliveryPage = () => {
                         setShowDeliveryModal(false);
                         setSelectedOrder(null);
                     }}
-                    onSuccess={() => fetchOrders({ append: false })}
+                    onSuccess={() => {
+                        fetchOrders({ append: false });
+                        setUndeliveredRefreshKey((k) => k + 1);
+                    }}
                     order={selectedOrder}
                 />
             )}

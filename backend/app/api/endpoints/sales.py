@@ -1,5 +1,5 @@
 from typing import List, Optional, Union
-from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile, Response
+from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile, Response, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import desc, or_, func
 from sqlalchemy.future import select
@@ -567,6 +567,100 @@ async def create_order(
     
     return result.scalars().first()
 
+async def _fetch_production_progress_by_order_product(db: AsyncSession, order_ids: List[int]):
+    """수주 및 (수주, 품목) 단위 생산 공정 진행률/완료 여부 일괄 조회"""
+    plan_rows_by_order = {}
+    plan_rows_by_order_prod = {}
+    if not order_ids:
+        return plan_rows_by_order, plan_rows_by_order_prod
+
+    pi_rows = (await db.execute(
+        select(
+            ProductionPlan.order_id,
+            ProductionPlan.status.label("plan_status"),
+            ProductionPlanItem.id.label("plan_item_id"),
+            ProductionPlanItem.product_id,
+            ProductionPlanItem.status.label("item_status"),
+            ProductionPlanItem.quantity,
+        )
+        .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
+        .where(
+            ProductionPlan.order_id.in_(order_ids),
+            ProductionPlan.status != ProductionStatus.CANCELED,
+        )
+    )).all()
+
+    in_progress_ids = [
+        r.plan_item_id for r in pi_rows
+        if r.item_status != ProductionStatus.COMPLETED
+        and r.plan_status != ProductionStatus.COMPLETED
+        and (r.quantity or 0) > 0
+    ]
+    wl_good_map = {}
+    po_rec_map = {}
+    os_rec_map = {}
+    if in_progress_ids:
+        wl_rows = (await db.execute(
+            select(
+                WorkLogItem.plan_item_id,
+                func.coalesce(func.sum(WorkLogItem.good_quantity), 0).label("good_sum"),
+            )
+            .where(WorkLogItem.plan_item_id.in_(in_progress_ids))
+            .group_by(WorkLogItem.plan_item_id)
+        )).all()
+        wl_good_map = {r.plan_item_id: float(r.good_sum or 0) for r in wl_rows}
+
+        po_rec_rows = (await db.execute(
+            select(
+                PurchaseOrderItem.production_plan_item_id,
+                func.coalesce(func.sum(PurchaseOrderItem.received_quantity), 0).label("rec_sum"),
+            )
+            .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
+            .where(
+                PurchaseOrderItem.production_plan_item_id.in_(in_progress_ids),
+                PurchaseOrder.status != PurchaseStatus.CANCELED,
+            )
+            .group_by(PurchaseOrderItem.production_plan_item_id)
+        )).all()
+        po_rec_map = {r.production_plan_item_id: float(r.rec_sum or 0) for r in po_rec_rows}
+
+        os_rec_rows = (await db.execute(
+            select(
+                OutsourcingOrderItem.production_plan_item_id,
+                func.coalesce(func.sum(OutsourcingOrderItem.received_quantity), 0).label("rec_sum"),
+            )
+            .join(OutsourcingOrder, OutsourcingOrderItem.outsourcing_order_id == OutsourcingOrder.id)
+            .where(
+                OutsourcingOrderItem.production_plan_item_id.in_(in_progress_ids),
+                OutsourcingOrder.status != OutsourcingStatus.CANCELED,
+            )
+            .group_by(OutsourcingOrderItem.production_plan_item_id)
+        )).all()
+        os_rec_map = {r.production_plan_item_id: float(r.rec_sum or 0) for r in os_rec_rows}
+
+    for r in pi_rows:
+        qty = float(r.quantity or 0)
+        is_done = (
+            r.item_status == ProductionStatus.COMPLETED
+            or r.plan_status == ProductionStatus.COMPLETED
+            or qty <= 0
+        )
+        if is_done:
+            ratio = 1.0
+        else:
+            good = max(
+                wl_good_map.get(r.plan_item_id, 0.0),
+                po_rec_map.get(r.plan_item_id, 0.0),
+                os_rec_map.get(r.plan_item_id, 0.0),
+            )
+            ratio = min(1.0, max(0.0, good / qty))
+        entry = {"ratio": ratio, "is_done": is_done}
+        plan_rows_by_order.setdefault(r.order_id, []).append(entry)
+        plan_rows_by_order_prod.setdefault((r.order_id, r.product_id), []).append(entry)
+
+    return plan_rows_by_order, plan_rows_by_order_prod
+
+
 @router.get("/orders/", response_model=List[schemas.SalesOrder])
 async def read_orders(
     skip: int = 0,
@@ -725,92 +819,7 @@ async def read_orders(
 
     # ── 수주 및 품목별 생산 진행율/상태 일괄 계산 (commit 이후 설정하여 만료 방지) ──
     order_ids = [o.id for o in orders]
-    plan_rows_by_order = {}
-    plan_rows_by_order_prod = {}
-    if order_ids:
-        pi_rows = (await db.execute(
-            select(
-                ProductionPlan.order_id,
-                ProductionPlan.status.label("plan_status"),
-                ProductionPlanItem.id.label("plan_item_id"),
-                ProductionPlanItem.product_id,
-                ProductionPlanItem.status.label("item_status"),
-                ProductionPlanItem.quantity,
-            )
-            .join(ProductionPlan, ProductionPlanItem.plan_id == ProductionPlan.id)
-            .where(
-                ProductionPlan.order_id.in_(order_ids),
-                ProductionPlan.status != ProductionStatus.CANCELED,
-            )
-        )).all()
-
-        in_progress_ids = [
-            r.plan_item_id for r in pi_rows
-            if r.item_status != ProductionStatus.COMPLETED
-            and r.plan_status != ProductionStatus.COMPLETED
-            and (r.quantity or 0) > 0
-        ]
-        wl_good_map = {}
-        po_rec_map = {}
-        os_rec_map = {}
-        if in_progress_ids:
-            wl_rows = (await db.execute(
-                select(
-                    WorkLogItem.plan_item_id,
-                    func.coalesce(func.sum(WorkLogItem.good_quantity), 0).label("good_sum"),
-                )
-                .where(WorkLogItem.plan_item_id.in_(in_progress_ids))
-                .group_by(WorkLogItem.plan_item_id)
-            )).all()
-            wl_good_map = {r.plan_item_id: float(r.good_sum or 0) for r in wl_rows}
-
-            po_rec_rows = (await db.execute(
-                select(
-                    PurchaseOrderItem.production_plan_item_id,
-                    func.coalesce(func.sum(PurchaseOrderItem.received_quantity), 0).label("rec_sum"),
-                )
-                .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
-                .where(
-                    PurchaseOrderItem.production_plan_item_id.in_(in_progress_ids),
-                    PurchaseOrder.status != PurchaseStatus.CANCELED,
-                )
-                .group_by(PurchaseOrderItem.production_plan_item_id)
-            )).all()
-            po_rec_map = {r.production_plan_item_id: float(r.rec_sum or 0) for r in po_rec_rows}
-
-            os_rec_rows = (await db.execute(
-                select(
-                    OutsourcingOrderItem.production_plan_item_id,
-                    func.coalesce(func.sum(OutsourcingOrderItem.received_quantity), 0).label("rec_sum"),
-                )
-                .join(OutsourcingOrder, OutsourcingOrderItem.outsourcing_order_id == OutsourcingOrder.id)
-                .where(
-                    OutsourcingOrderItem.production_plan_item_id.in_(in_progress_ids),
-                    OutsourcingOrder.status != OutsourcingStatus.CANCELED,
-                )
-                .group_by(OutsourcingOrderItem.production_plan_item_id)
-            )).all()
-            os_rec_map = {r.production_plan_item_id: float(r.rec_sum or 0) for r in os_rec_rows}
-
-        for r in pi_rows:
-            qty = float(r.quantity or 0)
-            is_done = (
-                r.item_status == ProductionStatus.COMPLETED
-                or r.plan_status == ProductionStatus.COMPLETED
-                or qty <= 0
-            )
-            if is_done:
-                ratio = 1.0
-            else:
-                good = max(
-                    wl_good_map.get(r.plan_item_id, 0.0),
-                    po_rec_map.get(r.plan_item_id, 0.0),
-                    os_rec_map.get(r.plan_item_id, 0.0),
-                )
-                ratio = min(1.0, max(0.0, good / qty))
-            entry = {"ratio": ratio, "is_done": is_done}
-            plan_rows_by_order.setdefault(r.order_id, []).append(entry)
-            plan_rows_by_order_prod.setdefault((r.order_id, r.product_id), []).append(entry)
+    plan_rows_by_order, plan_rows_by_order_prod = await _fetch_production_progress_by_order_product(db, order_ids)
 
     for order in orders:
         st_val = getattr(order.status, 'value', str(order.status))
@@ -1971,6 +1980,7 @@ async def batch_complete_order(
 @router.get("/delivery-status/", response_model=List[schemas.DeliveryStatusResponse], include_in_schema=False)
 async def read_delivery_status(
     response: Response,
+    order_id: Optional[int] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     partner_name: Optional[str] = None,
@@ -1986,6 +1996,9 @@ async def read_delivery_status(
     납품 현황 조회를 위한 수주 목록 (배송 이력 포함)
     """
     base_query = select(SalesOrder)
+
+    if order_id is not None:
+        base_query = base_query.where(SalesOrder.id == order_id)
 
     # 1. Date Type Filtering
     if date_type == "delivery":
@@ -2061,6 +2074,191 @@ async def read_delivery_status(
                 if dhi.order_item and dhi.order_item.product:
                     dhi.order_item.specification = dhi.order_item.product.specification
     return orders
+
+
+@router.get("/undelivered-items")
+async def read_undelivered_items(
+    major_group_id: Optional[int] = None,
+    partner_name: Optional[str] = None,
+    product_query: Optional[str] = None,
+    date_type: str = Query(default="order"),  # "order" or "due"
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    overdue_only: bool = False,
+    db: AsyncSession = Depends(deps.get_db),
+):
+    """
+    업체별·품목별 미납현황 조회 (발주건 기준 수주일, 납기요청일, 미납수량, 생산진행현황 포함)
+    """
+    from app.models.product import ProductGroup
+
+    today_kst = now_kst().date()
+    delivered_col = func.coalesce(SalesOrderItem.delivered_quantity, 0)
+    remaining_col = SalesOrderItem.quantity - delivered_col
+
+    prod_name_col = func.coalesce(Product.name, SalesOrderItem.product_name, "-")
+    spec_col = func.coalesce(Product.specification, "")
+
+    stmt = (
+        select(
+            SalesOrderItem.id.label("order_item_id"),
+            SalesOrder.id.label("order_id"),
+            SalesOrder.order_no.label("order_no"),
+            SalesOrder.order_date.label("order_date"),
+            SalesOrder.delivery_date.label("delivery_date"),
+            SalesOrder.status.label("order_status"),
+            SalesOrder.note.label("order_note"),
+            Partner.id.label("partner_id"),
+            func.coalesce(Partner.name, "-").label("partner_name"),
+            SalesOrderItem.product_id.label("product_id"),
+            prod_name_col.label("product_name"),
+            spec_col.label("specification"),
+            SalesOrderItem.quantity.label("order_quantity"),
+            delivered_col.label("delivered_quantity"),
+            remaining_col.label("remaining_quantity"),
+            SalesOrderItem.unit_price.label("unit_price"),
+            SalesOrderItem.currency.label("currency"),
+            SalesOrderItem.note.label("item_note"),
+        )
+        .select_from(SalesOrderItem)
+        .join(SalesOrder, SalesOrderItem.order_id == SalesOrder.id)
+        .outerjoin(Partner, SalesOrder.partner_id == Partner.id)
+        .outerjoin(Product, SalesOrderItem.product_id == Product.id)
+        .where(
+            SalesOrder.status.not_in([
+                OrderStatus.DELIVERY_COMPLETED,
+                OrderStatus.DELIVERED,
+                OrderStatus.CANCELLED,
+            ]),
+            remaining_col > 0,
+        )
+    )
+
+    if major_group_id is not None:
+        sub_grp = select(ProductGroup.id).where(ProductGroup.parent_id == major_group_id)
+        stmt = stmt.where(
+            or_(Product.group_id == major_group_id, Product.group_id.in_(sub_grp))
+        )
+
+    if partner_name:
+        stmt = stmt.where(Partner.name.ilike(f"%{partner_name.strip()}%"))
+
+    if product_query:
+        pq = f"%{product_query.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Product.name.ilike(pq),
+                Product.specification.ilike(pq),
+                SalesOrderItem.product_name.ilike(pq),
+            )
+        )
+
+    date_col = SalesOrder.delivery_date if date_type == "due" else SalesOrder.order_date
+    if start_date:
+        stmt = stmt.where(date_col.is_not(None), date_col >= start_date)
+    if end_date:
+        stmt = stmt.where(date_col.is_not(None), date_col <= end_date)
+
+    if overdue_only:
+        stmt = stmt.where(
+            SalesOrder.delivery_date.is_not(None),
+            SalesOrder.delivery_date < today_kst,
+        )
+
+    stmt = stmt.order_by(
+        Partner.name.asc().nullslast(),
+        prod_name_col.asc(),
+        spec_col.asc(),
+        SalesOrder.delivery_date.asc().nullslast(),
+        SalesOrder.order_date.asc(),
+        SalesOrder.id.asc(),
+        SalesOrderItem.id.asc(),
+    )
+
+    rows = (await db.execute(stmt)).all()
+    unique_order_ids = list({r.order_id for r in rows})
+    _, plan_rows_by_order_prod = await _fetch_production_progress_by_order_product(db, unique_order_ids)
+
+    items = []
+    partner_keys = set()
+    product_keys = set()
+    total_remaining_qty = 0
+    overdue_count = 0
+
+    for r in rows:
+        order_status_val = getattr(r.order_status, "value", str(r.order_status))
+        is_order_prod_done = order_status_val == "PRODUCTION_COMPLETED"
+
+        p_rows = plan_rows_by_order_prod.get((r.order_id, r.product_id), []) if r.product_id else []
+        total_steps = len(p_rows)
+        completed_steps = sum(1 for pr in p_rows if pr["is_done"])
+        has_item_plan = total_steps > 0
+
+        if is_order_prod_done or (has_item_plan and completed_steps == total_steps):
+            prod_status = "PRODUCTION_COMPLETED"
+            prod_progress = 100
+        elif has_item_plan:
+            raw_pct = int(round((sum(pr["ratio"] for pr in p_rows) / total_steps) * 100))
+            prod_progress = min(99, max(0, raw_pct))
+            prod_status = "IN_PROGRESS"
+        else:
+            prod_status = "NO_PLAN"
+            prod_progress = 0
+
+        due_date = r.delivery_date
+        days_diff = (due_date - today_kst).days if due_date else None
+        is_overdue = days_diff is not None and days_diff < 0
+
+        rem_qty = int(r.remaining_quantity or 0)
+        unit_price = float(r.unit_price or 0.0)
+        cur = r.currency or "KRW"
+
+        partner_keys.add(r.partner_id if r.partner_id is not None else r.partner_name)
+        product_keys.add(
+            r.product_id if r.product_id is not None else f"{r.product_name}::{r.specification}"
+        )
+        total_remaining_qty += rem_qty
+        if is_overdue:
+            overdue_count += 1
+
+        items.append({
+            "order_item_id": r.order_item_id,
+            "order_id": r.order_id,
+            "order_no": r.order_no,
+            "order_date": r.order_date.isoformat() if r.order_date else None,
+            "delivery_date": due_date.isoformat() if due_date else None,
+            "order_status": order_status_val,
+            "partner_id": r.partner_id,
+            "partner_name": r.partner_name or "-",
+            "product_id": r.product_id,
+            "product_name": r.product_name or "-",
+            "specification": r.specification or "",
+            "order_quantity": int(r.order_quantity or 0),
+            "delivered_quantity": int(r.delivered_quantity or 0),
+            "remaining_quantity": rem_qty,
+            "unit_price": unit_price,
+            "currency": cur,
+            "remaining_amount": round(rem_qty * unit_price, 2),
+            "note": r.item_note or r.order_note or "",
+            "production_status": prod_status,
+            "production_progress": prod_progress,
+            "completed_processes": completed_steps,
+            "total_processes": total_steps,
+            "days_diff": days_diff,
+            "is_overdue": is_overdue,
+        })
+
+    return {
+        "today": today_kst.isoformat(),
+        "summary": {
+            "partner_count": len(partner_keys),
+            "product_count": len(product_keys),
+            "item_count": len(items),
+            "total_remaining_qty": total_remaining_qty,
+            "overdue_count": overdue_count,
+        },
+        "items": items,
+    }
 
 
 # ─────────────────────────────────────────────────────────────
