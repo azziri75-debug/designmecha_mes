@@ -793,6 +793,316 @@ async def get_calendar_month(
     }
 
 
+WEEKDAY_KR = ["월", "화", "수", "목", "금", "토", "일"]
+
+
+@router.get("/my-upcoming")
+async def get_my_upcoming_schedule(
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """로그인한 사용자의 이번 주(월~일) / 다음 주(월~일) 일정 조회"""
+    today_kst = now_kst().date()
+    this_week_start = today_kst - timedelta(days=today_kst.weekday())
+    this_week_end = this_week_start + timedelta(days=6)
+    next_week_start = this_week_start + timedelta(days=7)
+    next_week_end = this_week_start + timedelta(days=13)
+
+    holidays_map = _get_holidays_in_range(this_week_start, next_week_end)
+    uid = getattr(current_user, "id", None)
+    user_name = getattr(current_user, "name", "") or ""
+
+    all_items: List[Dict[str, Any]] = []
+
+    def _make_item(
+        item_uid: str,
+        dt: date,
+        layer: str,
+        sub_label: str,
+        title: str,
+        subtitle: str = "",
+        time_text: str = "",
+        location: str = "",
+        color: str = "#3b82f6",
+        sort_time: str = "",
+    ) -> Dict[str, Any]:
+        return {
+            "uid": item_uid,
+            "date": dt.isoformat(),
+            "weekday": dt.weekday(),
+            "weekday_label": WEEKDAY_KR[dt.weekday()],
+            "is_today": dt == today_kst,
+            "is_past": dt < today_kst,
+            "holiday_name": holidays_map.get(dt.isoformat()),
+            "layer": layer,
+            "sub_label": sub_label,
+            "title": title,
+            "subtitle": subtitle,
+            "time_text": time_text,
+            "location": location,
+            "color": color,
+            "_sort_time": sort_time,
+        }
+
+    # ── 1. 본인 관련 공유/정기 일정 (CalendarEvent) ──
+    ev_stmt = select(CalendarEvent).where(
+        CalendarEvent.start_date <= next_week_end,
+        or_(
+            CalendarEvent.recurrence_type != "NONE",
+            func.coalesce(CalendarEvent.end_date, CalendarEvent.start_date) >= this_week_start,
+        ),
+    )
+    events = (await db.execute(ev_stmt)).scalars().all()
+    for ev in events:
+        if ev.recurrence_type != "NONE" and ev.recurrence_end_date and ev.recurrence_end_date < this_week_start:
+            continue
+
+        pids = set()
+        for raw_pid in (ev.participant_ids or []):
+            try:
+                pids.add(int(raw_pid))
+            except (TypeError, ValueError):
+                continue
+
+        is_mine = (
+            bool(ev.is_all_staff)
+            or (uid is not None and uid in pids)
+            or (uid is not None and ev.created_by_id == uid)
+            or (
+                uid == 9999
+                and ev.created_by_id is None
+                and bool(user_name.strip())
+                and (ev.created_by_name or "").strip() == user_name.strip()
+            )
+        )
+        if not is_mine:
+            continue
+
+        cat_meta = EVENT_CATEGORY_META.get(ev.category, EVENT_CATEGORY_META["OTHER"])
+        if ev.is_all_day or not ev.start_time:
+            time_text = "종일"
+            sort_time = "00:00"
+        else:
+            time_text = f"{ev.start_time}~{ev.end_time}" if ev.end_time else ev.start_time
+            sort_time = ev.start_time
+
+        subtitle_parts = []
+        if ev.is_all_staff:
+            subtitle_parts.append("전직원")
+        elif len(pids) > 1:
+            subtitle_parts.append(f"참여 {len(pids)}명")
+        if ev.description:
+            desc_line = ev.description.strip().splitlines()[0]
+            subtitle_parts.append(desc_line[:60])
+
+        occ_dates = _expand_event_occurrences(ev, this_week_start, next_week_end)
+        for dt in occ_dates:
+            all_items.append(
+                _make_item(
+                    item_uid=f"my-ev-{ev.id}-{dt.isoformat()}",
+                    dt=dt,
+                    layer="EVENT",
+                    sub_label=cat_meta["label"],
+                    title=ev.title,
+                    subtitle=" · ".join(subtitle_parts),
+                    time_text=time_text,
+                    location=ev.location or "",
+                    color=cat_meta["color"],
+                    sort_time=sort_time,
+                )
+            )
+
+    # ── 2. 본인 근태/휴가/조퇴/외출/야근 (EmployeeTimeRecord + 결재중 ApprovalDocument) ──
+    APPROVAL_CATEGORIES = {"ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE"}
+    LEAVE_DISPLAY_CATS = ["ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE", "OVERTIME", "SPECIAL"]
+    seen_approval_ids = set()
+
+    if uid is not None and uid != 9999:
+        etr_stmt = (
+            select(EmployeeTimeRecord)
+            .options(selectinload(EmployeeTimeRecord.approval_doc))
+            .where(
+                EmployeeTimeRecord.staff_id == uid,
+                EmployeeTimeRecord.record_date >= this_week_start,
+                EmployeeTimeRecord.record_date <= next_week_end,
+                EmployeeTimeRecord.category.in_(LEAVE_DISPLAY_CATS),
+            )
+            .order_by(EmployeeTimeRecord.record_date.asc(), EmployeeTimeRecord.id.asc())
+        )
+        etr_rows = (await db.execute(etr_stmt)).scalars().all()
+
+        for rec in etr_rows:
+            if rec.status in ("REJECTED", "CANCELLED"):
+                continue
+            if rec.category in APPROVAL_CATEGORIES:
+                if not rec.approval_id:
+                    continue
+                doc = rec.approval_doc
+                if not doc or doc.deleted_at is not None or doc.status in (ApprovalStatus.REJECTED, ApprovalStatus.CANCELLED):
+                    continue
+            if rec.approval_id:
+                seen_approval_ids.add(rec.approval_id)
+
+            cat_label = LEAVE_CATEGORY_LABELS.get(rec.category, rec.category)
+            if rec.category == "HALF_DAY" and rec.content:
+                if "오전" in rec.content:
+                    cat_label = "오전반차"
+                elif "오후" in rec.content:
+                    cat_label = "오후반차"
+
+            time_text = ""
+            if rec.category in ("EARLY_LEAVE", "OUTING", "OVERTIME") and rec.approval_doc:
+                cnt = rec.approval_doc.content or {}
+                if rec.category == "OVERTIME":
+                    t1, t2 = cnt.get("start_time") or "", cnt.get("end_time") or ""
+                else:
+                    t1 = cnt.get("leave_time") or cnt.get("time") or ""
+                    t2 = cnt.get("return_time") or cnt.get("end_time") or ""
+                if t1:
+                    time_text = f"{t1}~{t2}" if t2 else t1
+
+            all_items.append(
+                _make_item(
+                    item_uid=f"my-etr-{rec.id}",
+                    dt=rec.record_date,
+                    layer="LEAVE",
+                    sub_label="근태",
+                    title=cat_label,
+                    subtitle=rec.content or "",
+                    time_text=time_text,
+                    color="#ef4444" if rec.category in ("ANNUAL", "HALF_DAY", "SICK", "EVENT_LEAVE") else "#f97316",
+                    sort_time="00:00",
+                )
+            )
+
+        # 결재 진행 중인 본인 휴가/조퇴·외출/야근 문서
+        pending_docs_stmt = select(ApprovalDocument).where(
+            ApprovalDocument.author_id == uid,
+            ApprovalDocument.doc_type.in_(["LEAVE_REQUEST", "VACATION", "EARLY_LEAVE", "OVERTIME"]),
+            ApprovalDocument.status.in_([ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]),
+            ApprovalDocument.deleted_at.is_(None),
+        )
+        pending_docs = (await db.execute(pending_docs_stmt)).scalars().all()
+        for doc in pending_docs:
+            if doc.id in seen_approval_ids:
+                continue
+            cnt = doc.content or {}
+            if doc.doc_type in ("LEAVE_REQUEST", "VACATION"):
+                s_dt = _safe_parse_date(cnt.get("start_date"))
+                e_dt = _safe_parse_date(cnt.get("end_date")) or s_dt
+                if not s_dt:
+                    continue
+                v_type = cnt.get("vacation_type") or "휴가"
+                cur = max(s_dt, this_week_start)
+                last = min(e_dt, next_week_end)
+                while cur <= last:
+                    all_items.append(
+                        _make_item(
+                            item_uid=f"my-app-{doc.id}-{cur.isoformat()}",
+                            dt=cur,
+                            layer="LEAVE",
+                            sub_label="근태(결재중)",
+                            title=f"{v_type} (결재중)",
+                            subtitle=cnt.get("reason") or "",
+                            color="#fb7185",
+                            sort_time="00:00",
+                        )
+                    )
+                    cur += timedelta(days=1)
+            elif doc.doc_type == "EARLY_LEAVE":
+                d_dt = _safe_parse_date(cnt.get("date"))
+                if d_dt and this_week_start <= d_dt <= next_week_end:
+                    l_type = cnt.get("leave_type") or cnt.get("type") or "조퇴/외출"
+                    t1 = cnt.get("leave_time") or cnt.get("time") or ""
+                    t2 = cnt.get("return_time") or cnt.get("end_time") or ""
+                    time_txt = f"{t1}~{t2}" if t2 else t1
+                    all_items.append(
+                        _make_item(
+                            item_uid=f"my-app-{doc.id}-{d_dt.isoformat()}",
+                            dt=d_dt,
+                            layer="LEAVE",
+                            sub_label="근태(결재중)",
+                            title=f"{l_type} (결재중)",
+                            subtitle=cnt.get("reason") or "",
+                            time_text=time_txt,
+                            color="#fb923c",
+                            sort_time=t1 or "00:00",
+                        )
+                    )
+            elif doc.doc_type == "OVERTIME":
+                d_dt = _safe_parse_date(cnt.get("date"))
+                if d_dt and this_week_start <= d_dt <= next_week_end:
+                    t1 = cnt.get("start_time") or ""
+                    t2 = cnt.get("end_time") or ""
+                    time_txt = f"{t1}~{t2}" if t2 else t1
+                    all_items.append(
+                        _make_item(
+                            item_uid=f"my-app-{doc.id}-{d_dt.isoformat()}",
+                            dt=d_dt,
+                            layer="LEAVE",
+                            sub_label="근태(결재중)",
+                            title="야근/특근 (결재중)",
+                            subtitle=cnt.get("reason") or "",
+                            time_text=time_txt,
+                            color="#f59e0b",
+                            sort_time=t1 or "18:00",
+                        )
+                    )
+
+        # ── 3. 본인 공용관리 당번 (CommonDutySchedule) ──
+        duty_stmt = (
+            select(CommonDutySchedule)
+            .options(selectinload(CommonDutySchedule.config))
+            .where(
+                CommonDutySchedule.staff_id == uid,
+                CommonDutySchedule.duty_date >= this_week_start,
+                CommonDutySchedule.duty_date <= next_week_end,
+                CommonDutySchedule.status != "SKIPPED",
+            )
+            .order_by(CommonDutySchedule.duty_date.asc(), CommonDutySchedule.id.asc())
+        )
+        duty_rows = (await db.execute(duty_stmt)).scalars().all()
+        for ds in duty_rows:
+            cfg_name = ds.config.name if ds.config else "당번"
+            cfg_color = ds.config.color if (ds.config and ds.config.color) else "#10b981"
+            all_items.append(
+                _make_item(
+                    item_uid=f"my-duty-{ds.id}",
+                    dt=ds.duty_date,
+                    layer="DUTY",
+                    sub_label="당번",
+                    title=cfg_name,
+                    subtitle="완료" if ds.status == "DONE" else (ds.note or ""),
+                    color=cfg_color,
+                    sort_time="00:00",
+                )
+            )
+
+    layer_order = {"LEAVE": 0, "DUTY": 1, "EVENT": 2}
+    all_items.sort(key=lambda x: (x["date"], layer_order.get(x["layer"], 3), x.get("_sort_time", ""), x["title"]))
+    for item in all_items:
+        item.pop("_sort_time", None)
+
+    tw_s, tw_e = this_week_start.isoformat(), this_week_end.isoformat()
+    nw_s, nw_e = next_week_start.isoformat(), next_week_end.isoformat()
+
+    return {
+        "today": today_kst.isoformat(),
+        "user_name": user_name,
+        "holidays": holidays_map,
+        "this_week": {
+            "start": tw_s,
+            "end": tw_e,
+            "items": [x for x in all_items if tw_s <= x["date"] <= tw_e],
+        },
+        "next_week": {
+            "start": nw_s,
+            "end": nw_e,
+            "items": [x for x in all_items if nw_s <= x["date"] <= nw_e],
+        },
+    }
+
+
 @router.post("/events")
 async def create_calendar_event(
     payload: CalendarEventCreate,

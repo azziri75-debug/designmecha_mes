@@ -6,7 +6,8 @@ import {
 import {
     ShoppingCart, Factory, Truck, Package, TrendingUp,
     Clock, CheckCircle2, AlertTriangle, FileText,
-    Activity, DollarSign, Users, ClipboardList, XCircle, PackageCheck
+    Activity, DollarSign, Users, ClipboardList, XCircle, PackageCheck,
+    CalendarDays, MapPin, ChevronRight
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
@@ -21,6 +22,11 @@ const pct = (a, b) => (b === 0 ? 0 : Math.round((a / b) * 100));
 const todayStr = () => new Date().toLocaleDateString('ko-KR', {
     year: 'numeric', month: 'long', day: 'numeric', weekday: 'long'
 });
+const fmtShortDate = (iso) => {
+    if (!iso || typeof iso !== 'string') return '';
+    const parts = iso.split('-');
+    return parts.length === 3 ? `${Number(parts[1])}/${Number(parts[2])}` : iso;
+};
 
 const STATUS_LABELS = {
     PENDING: '대기',
@@ -221,6 +227,8 @@ const Dashboard = () => {
     const [selectedYear, setSelectedYear] = useState(currentYear);
     const [loading, setLoading] = useState(true);
     const [summary, setSummary] = useState(null);
+    const [mySchedule, setMySchedule] = useState(null);
+    const [scheduleLoading, setScheduleLoading] = useState(true);
     const [mounted, setMounted] = useState(false);
 
     const yearOptions = useMemo(() => {
@@ -251,9 +259,25 @@ const Dashboard = () => {
         }
     }, [selectedYear]);
 
+    const fetchMySchedule = useCallback(async () => {
+        setScheduleLoading(true);
+        try {
+            const res = await api.get('/calendar/my-upcoming');
+            setMySchedule(res.data);
+        } catch (err) {
+            console.error('Failed to fetch my upcoming schedule:', err);
+        } finally {
+            setScheduleLoading(false);
+        }
+    }, []);
+
     useEffect(() => {
         fetchSummary(selectedYear);
     }, [fetchSummary, selectedYear]);
+
+    useEffect(() => {
+        fetchMySchedule();
+    }, [fetchMySchedule]);
 
     useSSE((eventName) => {
         if (eventName === 'approval_updated') {
@@ -269,6 +293,7 @@ const Dashboard = () => {
                     } : prev);
                 }
             }).catch(() => {});
+            fetchMySchedule();
         } else if (eventName === 'production_updated') {
             fetchSummary(selectedYear);
         }
@@ -350,7 +375,10 @@ const Dashboard = () => {
                         ))}
                     </select>
                     <button
-                        onClick={() => fetchSummary(selectedYear)}
+                        onClick={() => {
+                            fetchSummary(selectedYear);
+                            fetchMySchedule();
+                        }}
                         disabled={loading}
                         className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 disabled:opacity-50 text-gray-200 text-xs rounded-lg border border-gray-700 transition-colors"
                     >
@@ -512,6 +540,164 @@ const Dashboard = () => {
                     onClick={() => navigate('/approval?mode=WAITING_FOR_ME')}
                 />
             </div>
+
+            {/* ── Row 3.5: 나의 주간 일정 (이번 주 / 다음 주) ── */}
+            <ChartCard
+                title={mySchedule?.user_name ? `나의 주간 일정 (${mySchedule.user_name})` : '나의 주간 일정'}
+                icon={CalendarDays}
+                action={
+                    <button
+                        type="button"
+                        onClick={() => navigate('/calendar')}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors"
+                    >
+                        <span>공유 캘린더</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                }
+            >
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {[
+                        {
+                            key: 'this_week',
+                            label: '이번 주',
+                            data: mySchedule?.this_week,
+                            badgeClass: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
+                        },
+                        {
+                            key: 'next_week',
+                            label: '다음 주',
+                            data: mySchedule?.next_week,
+                            badgeClass: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30',
+                        },
+                    ].map((weekCol) => {
+                        const weekStart = weekCol.data?.start;
+                        const weekEnd = weekCol.data?.end;
+                        const items = weekCol.data?.items || [];
+                        const weekHolidays = Object.entries(mySchedule?.holidays || {})
+                            .filter(([dt]) => weekStart && weekEnd && dt >= weekStart && dt <= weekEnd)
+                            .sort(([a], [b]) => a.localeCompare(b));
+
+                        return (
+                            <div
+                                key={weekCol.key}
+                                className="bg-gray-900/50 border border-gray-700/60 rounded-xl p-3.5 flex flex-col min-w-0"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-gray-700/60">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <span className="text-sm font-bold text-white">{weekCol.label}</span>
+                                        {weekStart && weekEnd && (
+                                            <span className="text-xs text-gray-400 tabular-nums">
+                                                {fmtShortDate(weekStart)}(월) ~ {fmtShortDate(weekEnd)}(일)
+                                            </span>
+                                        )}
+                                    </div>
+                                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border tabular-nums ${weekCol.badgeClass}`}>
+                                        {items.length}건
+                                    </span>
+                                </div>
+
+                                {weekHolidays.length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5 mb-2.5">
+                                        {weekHolidays.map(([hDate, hName]) => (
+                                            <span
+                                                key={hDate}
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                                            >
+                                                <span>공휴일</span>
+                                                <span className="tabular-nums">{fmtShortDate(hDate)}</span>
+                                                <span>{hName}</span>
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+
+                                <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+                                    {scheduleLoading && !mySchedule ? (
+                                        <p className="text-xs text-gray-400 py-6 text-center">일정을 불러오는 중...</p>
+                                    ) : items.length === 0 ? (
+                                        <p className="text-xs text-gray-500 py-6 text-center">등록된 일정이 없습니다.</p>
+                                    ) : (
+                                        items.map((item) => {
+                                            const dateTextClass = (item.weekday === 6 || item.holiday_name)
+                                                ? 'text-rose-400'
+                                                : item.weekday === 5
+                                                    ? 'text-blue-400'
+                                                    : 'text-gray-300';
+
+                                            return (
+                                                <button
+                                                    key={item.uid}
+                                                    type="button"
+                                                    onClick={() => navigate('/calendar')}
+                                                    className={`w-full text-left flex items-stretch gap-2.5 p-2.5 rounded-lg border transition-colors ${
+                                                        item.is_today
+                                                            ? 'border-blue-500/50 bg-blue-950/25 hover:bg-blue-950/40'
+                                                            : 'border-gray-700/50 bg-gray-800/50 hover:bg-gray-800/80'
+                                                    } ${item.is_past ? 'opacity-65' : ''}`}
+                                                >
+                                                    <div className="w-16 shrink-0 flex flex-col justify-center">
+                                                        <div className={`text-xs font-bold tabular-nums ${dateTextClass}`}>
+                                                            {fmtShortDate(item.date)}({item.weekday_label})
+                                                        </div>
+                                                        {item.is_today && (
+                                                            <span className="mt-0.5 inline-block w-fit px-1.5 py-0.2 rounded text-[10px] font-bold bg-blue-600 text-white">
+                                                                오늘
+                                                            </span>
+                                                        )}
+                                                    </div>
+
+                                                    <div
+                                                        className="w-1 shrink-0 rounded-full my-0.5"
+                                                        style={{ backgroundColor: item.color || '#3b82f6' }}
+                                                    />
+
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <span
+                                                                className="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0"
+                                                                style={{
+                                                                    backgroundColor: `${item.color || '#3b82f6'}26`,
+                                                                    color: item.color || '#93c5fd',
+                                                                }}
+                                                            >
+                                                                {item.sub_label}
+                                                            </span>
+                                                            <span className="text-xs font-semibold text-gray-100 truncate">
+                                                                {item.title}
+                                                            </span>
+                                                        </div>
+
+                                                        {(item.time_text || item.location || item.subtitle) && (
+                                                            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-gray-400">
+                                                                {item.time_text && (
+                                                                    <span className="inline-flex items-center gap-1 shrink-0 tabular-nums">
+                                                                        <Clock className="w-3 h-3 text-gray-500" />
+                                                                        {item.time_text}
+                                                                    </span>
+                                                                )}
+                                                                {item.location && (
+                                                                    <span className="inline-flex items-center gap-1 truncate max-w-[160px]">
+                                                                        <MapPin className="w-3 h-3 text-gray-500 shrink-0" />
+                                                                        <span className="truncate">{item.location}</span>
+                                                                    </span>
+                                                                )}
+                                                                {item.subtitle && (
+                                                                    <span className="truncate text-gray-400">{item.subtitle}</span>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </button>
+                                            );
+                                        })
+                                    )}
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            </ChartCard>
 
             {/* ── Row 4: 월별 수주 · 매출 추이 (사업부별 비교) ── */}
             <ChartCard
