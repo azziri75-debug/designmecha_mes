@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import Select from 'react-select';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -294,12 +295,23 @@ const PurchasePage = ({ type }) => {
 
     const fetchPartners = async () => {
         try {
-            const res = await api.get('/basics/partners/');
-            setPartners(res.data);
+            const res = await api.get('/basics/partners/', { params: { type: 'SUPPLIER' } });
+            setPartners(Array.isArray(res.data) ? res.data : []);
         } catch (err) {
             console.error("Fetch partners failed", err);
         }
     };
+
+    const supplierOptions = useMemo(() => (
+        (partners || [])
+            .filter(p => {
+                if (!p) return false;
+                if (Array.isArray(p.partner_type)) return p.partner_type.includes('SUPPLIER');
+                if (typeof p.partner_type === 'string') return p.partner_type.includes('SUPPLIER');
+                return p.type === 'SUPPLIER';
+            })
+            .map(p => ({ value: p.id, label: p.name }))
+    ), [partners]);
 
 
     const handleApprovalSubmit = async (order) => {
@@ -788,16 +800,42 @@ const PurchasePage = ({ type }) => {
                         </div>
                         <div className="flex-1 min-w-[200px] space-y-1">
                             <label className="text-xs text-gray-400">공급사</label>
-                            <select
-                                value={selectedPartnerId || ''}
-                                onChange={(e) => setSelectedPartnerId(e.target.value || null)}
-                                className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm h-[38px]"
-                            >
-                                <option value="">전체 공급사</option>
-                                {partners.filter(p => p.type === 'SUPPLIER').map(p => (
-                                    <option key={p.id} value={p.id}>{p.name}</option>
-                                ))}
-                            </select>
+                            <Select
+                                classNamePrefix="mes-select"
+                                isClearable
+                                isSearchable
+                                placeholder="공급사 검색 또는 선택..."
+                                noOptionsMessage={() => '일치하는 공급사가 없습니다'}
+                                options={supplierOptions}
+                                value={supplierOptions.find(opt => String(opt.value) === String(selectedPartnerId)) || null}
+                                onChange={(opt) => setSelectedPartnerId(opt ? opt.value : null)}
+                                menuPortalTarget={typeof document !== 'undefined' ? document.body : null}
+                                styles={{
+                                    control: (base) => ({
+                                        ...base,
+                                        backgroundColor: '#374151',
+                                        borderColor: '#4b5563',
+                                        color: 'white',
+                                        minHeight: '38px',
+                                        fontSize: '0.875rem',
+                                        boxShadow: 'none',
+                                        '&:hover': { borderColor: '#60a5fa' },
+                                    }),
+                                    valueContainer: (base) => ({ ...base, padding: '0 8px' }),
+                                    input: (base) => ({ ...base, color: 'white', margin: 0, padding: 0 }),
+                                    placeholder: (base) => ({ ...base, color: '#9ca3af' }),
+                                    singleValue: (base) => ({ ...base, color: 'white' }),
+                                    menuPortal: (base) => ({ ...base, zIndex: 9999 }),
+                                    menu: (base) => ({ ...base, backgroundColor: '#1f2937', color: 'white', border: '1px solid #374151', zIndex: 9999 }),
+                                    option: (base, state) => ({
+                                        ...base,
+                                        backgroundColor: state.isSelected ? '#2563eb' : state.isFocused ? '#374151' : 'transparent',
+                                        color: 'white',
+                                        fontSize: '0.875rem',
+                                        cursor: 'pointer',
+                                    }),
+                                }}
+                            />
                         </div>
                     </>
                 )}

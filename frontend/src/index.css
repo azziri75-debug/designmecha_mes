@@ -604,4 +604,34 @@ html.light-mode .mes-chatbot-root textarea {
         border-color: #3b82f6 !important;
         transform: translateX(2px);
     }
+
+    /* react-select (.mes-select) 라이트모드 가독성 보정 */
+    html.light-mode .mes-select__control {
+        background-color: #ffffff !important;
+        border-color: #cbd5e1 !important;
+        color: #0f172a !important;
+    }
+    html.light-mode .mes-select__single-value,
+    html.light-mode .mes-select__input-container,
+    html.light-mode .mes-select__input {
+        color: #0f172a !important;
+    }
+    html.light-mode .mes-select__placeholder {
+        color: #64748b !important;
+    }
+    html.light-mode .mes-select__menu {
+        background-color: #ffffff !important;
+        border-color: #cbd5e1 !important;
+        color: #0f172a !important;
+    }
+    html.light-mode .mes-select__option {
+        color: #0f172a !important;
+    }
+    html.light-mode .mes-select__option--is-focused {
+        background-color: #eff6ff !important;
+    }
+    html.light-mode .mes-select__option--is-selected {
+        background-color: #2563eb !important;
+        color: #ffffff !important;
+    }
 }
