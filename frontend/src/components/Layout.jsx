@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { initGlobalSubTableAutoFit, initGlobalTableRowFocus } from '../lib/globalTableEnhancer';
 import {
@@ -74,6 +74,19 @@ const Layout = () => {
     
     // 푸시 알람 구독 훅 (user.id가 존재할 때만 내부적으로 등록 수행)
     const push = usePushNotifications(user?.id);
+    const [pushMenuOpen, setPushMenuOpen] = useState(false);
+    const pushMenuRef = useRef(null);
+
+    useEffect(() => {
+        if (!pushMenuOpen) return;
+        const onDocClick = (e) => {
+            if (pushMenuRef.current && !pushMenuRef.current.contains(e.target)) {
+                setPushMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [pushMenuOpen]);
 
     const handleDesktopPushClick = async () => {
         if (!push.supported) {
@@ -89,17 +102,33 @@ const Layout = () => {
             }
             return;
         }
-        if (window.confirm('알림이 활성화되어 있습니다.\n테스트 푸시 알림을 발송하시겠습니까?')) {
-            try {
-                const tRes = await push.sendTestNotification();
-                if (tRes?.sent > 0) {
-                    alert(`테스트 알림을 발송했습니다 (${tRes.sent}/${tRes.total}대).`);
-                } else {
-                    alert('알림 발송에 실패했습니다. 브라우저 알림 권한을 확인해 주세요.');
-                }
-            } catch {
-                alert('테스트 알림 발송 중 오류가 발생했습니다.');
+        setPushMenuOpen((prev) => !prev);
+    };
+
+    const handleDesktopPushTest = async () => {
+        setPushMenuOpen(false);
+        try {
+            const tRes = await push.sendTestNotification();
+            if (tRes?.sent > 0) {
+                alert(`테스트 알림을 발송했습니다 (${tRes.sent}/${tRes.total}대).`);
+            } else {
+                alert('알림 발송에 실패했습니다. 브라우저 알림 권한을 확인해 주세요.');
             }
+        } catch {
+            alert('테스트 알림 발송 중 오류가 발생했습니다.');
+        }
+    };
+
+    const handleDesktopPushOff = async () => {
+        setPushMenuOpen(false);
+        if (!window.confirm('이 PC/브라우저에서 푸시 알림을 끄시겠습니까?\n(모바일 등 다른 기기의 알림은 유지됩니다.)')) {
+            return;
+        }
+        const res = await push.unsubscribeNow();
+        if (res.ok) {
+            alert('이 기기의 푸시 알림이 꺼졌습니다.');
+        } else if (res.message) {
+            alert(res.message);
         }
     };
     
@@ -155,8 +184,9 @@ const Layout = () => {
         return permitted;
     });
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
         if (window.confirm('로그아웃 하시겠습니까?')) {
+            await push.detachOnLogout();
             logout();
             navigate('/login');
         }
@@ -265,7 +295,7 @@ const Layout = () => {
                             {visibleNavItems.find(item => location.pathname === item.to || (item.to !== '/' && location.pathname.startsWith(item.to + '/')))?.label || 'MES System'}
                         </h1>
                     </div>
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-4 relative" ref={pushMenuRef}>
                         <button
                             type="button"
                             onClick={handleDesktopPushClick}
@@ -276,11 +306,31 @@ const Layout = () => {
                                     ? "bg-emerald-950/50 border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/50"
                                     : "bg-amber-950/50 border-amber-600/60 text-amber-300 hover:bg-amber-900/50"
                             )}
-                            title={push.isSubscribed ? '알림 활성 상태 (클릭 시 테스트 발송)' : '클릭하여 알림 활성화'}
+                            title={push.isSubscribed ? '알림 활성 상태 (클릭하여 테스트/해제)' : '클릭하여 알림 활성화'}
                         >
                             {push.isSubscribed ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
                             <span>{push.isSubscribed ? '알림 ON' : '알림 설정'}</span>
                         </button>
+                        {pushMenuOpen && push.isSubscribed && (
+                            <div className="absolute right-0 top-10 w-44 bg-gray-800 border border-gray-700 rounded-lg shadow-xl py-1 z-50 text-xs">
+                                <button
+                                    type="button"
+                                    onClick={handleDesktopPushTest}
+                                    className="w-full text-left px-3 py-2 text-gray-200 hover:bg-gray-700 flex items-center gap-2"
+                                >
+                                    <Bell className="w-3.5 h-3.5 text-emerald-400" />
+                                    <span>테스트 알림 발송</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleDesktopPushOff}
+                                    className="w-full text-left px-3 py-2 text-red-300 hover:bg-gray-700 flex items-center gap-2"
+                                >
+                                    <BellOff className="w-3.5 h-3.5 text-red-400" />
+                                    <span>이 기기 알림 끄기</span>
+                                </button>
+                            </div>
+                        )}
                     </div>
                 </header>
 

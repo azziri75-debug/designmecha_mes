@@ -201,8 +201,9 @@ const MobileLayout = () => {
         }
     };
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
         if (window.confirm("로그아웃 하시겠습니까?")) {
+            await push.detachOnLogout();
             logout();
             navigate('/login');
         }
@@ -370,6 +371,17 @@ const MobileLayout = () => {
                                     : <NotificationsOffIcon fontSize="small" sx={{ mr: 1, color: '#f59e0b' }} />}
                                 {push.isSubscribed ? '푸시 알림 테스트' : '푸시 알림 활성화'}
                             </MenuItem>
+                            {push.isSubscribed && (
+                                <MenuItem onClick={async () => {
+                                    setAnchorEl(null);
+                                    if (!window.confirm('이 모바일 기기에서 푸시 알림을 끄시겠습니까?')) return;
+                                    const res = await push.unsubscribeNow();
+                                    if (res.ok) alert('이 기기의 푸시 알림이 꺼졌습니다.');
+                                }}>
+                                    <NotificationsOffIcon fontSize="small" sx={{ mr: 1, color: '#ef4444' }} />
+                                    이 기기 알림 끄기
+                                </MenuItem>
+                            )}
                             <MenuItem onClick={handleLogout}>
                                 <LogoutIcon fontSize="small" sx={{ mr: 1 }} /> 로그아웃
                             </MenuItem>

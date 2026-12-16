@@ -2009,6 +2009,25 @@ async def startup_event():
                 await db.rollback()
                 print(f"Startup: calendar_events notify columns migration failed (may already exist): {e}")
 
+            # push_subscriptions.device_type / user_agent 컬럼 추가 (기기 식별 및 정리용)
+            try:
+                if is_sqlite:
+                    ps_cols = await db.execute(text("PRAGMA table_info('push_subscriptions')"))
+                    ps_cols_list = [row[1] for row in ps_cols.fetchall()]
+                    if "device_type" not in ps_cols_list:
+                        await db.execute(text("ALTER TABLE push_subscriptions ADD COLUMN device_type VARCHAR(30)"))
+                    if "user_agent" not in ps_cols_list:
+                        await db.execute(text("ALTER TABLE push_subscriptions ADD COLUMN user_agent VARCHAR(300)"))
+                    print("Startup: Checked push_subscriptions device columns (SQLite)")
+                else:
+                    await db.execute(text("ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS device_type VARCHAR(30)"))
+                    await db.execute(text("ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS user_agent VARCHAR(300)"))
+                    print("Startup: Checked push_subscriptions device columns (Postgres)")
+                await db.commit()
+            except Exception as e:
+                await db.rollback()
+                print(f"Startup: push_subscriptions device columns migration failed (may already exist): {e}")
+
 
     except Exception as e:
         print(f"Startup: DB initialization crashed: {e}")

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import api from '../lib/api';
 
+const PUSH_OPT_OUT_KEY = 'mes_push_opted_out';
+
 // Base64Url 디코딩 유틸리티
 function urlBase64ToUint8Array(base64String) {
     const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -136,6 +138,7 @@ export default function usePushNotifications(userId) {
                 p256dh,
                 auth,
                 device_type: deviceType,
+                user_agent: (navigator.userAgent || '').slice(0, 300),
             });
 
             isSubscribedRef.current = true;
@@ -160,6 +163,11 @@ export default function usePushNotifications(userId) {
 
         const timer = setTimeout(() => {
             if (!isSubscribedRef.current) {
+                try {
+                    if (localStorage.getItem(PUSH_OPT_OUT_KEY) === '1') return;
+                } catch {
+                    // ignore
+                }
                 const perm = window.Notification.permission;
                 // 이미 허용된 경우에만 조용히 동기화 (사용자 제스처 없이 자동 권한 요청 금지)
                 if (perm === 'granted') {
@@ -174,11 +182,61 @@ export default function usePushNotifications(userId) {
     const subscribeNow = useCallback(async () => {
         setSubscribing(true);
         try {
+            try {
+                localStorage.removeItem(PUSH_OPT_OUT_KEY);
+            } catch {
+                // ignore
+            }
             return await syncSubscription({ requestPermission: true });
         } finally {
             setSubscribing(false);
         }
     }, [syncSubscription]);
+
+    const unsubscribeNow = useCallback(async () => {
+        if (!isSupported) return { ok: false };
+        setSubscribing(true);
+        try {
+            try {
+                localStorage.setItem(PUSH_OPT_OUT_KEY, '1');
+            } catch {
+                // ignore
+            }
+            const registration = await navigator.serviceWorker.ready;
+            const subscription = await registration.pushManager.getSubscription();
+            if (subscription) {
+                await api.post('/notifications/unsubscribe', {
+                    endpoint: subscription.endpoint,
+                }).catch(() => {});
+                await subscription.unsubscribe().catch(() => {});
+            }
+            isSubscribedRef.current = false;
+            setIsSubscribed(false);
+            return { ok: true };
+        } catch (error) {
+            console.error('Push unsubscribe failed', error);
+            return { ok: false, message: error?.message || '알림 해제 중 오류가 발생했습니다.' };
+        } finally {
+            setSubscribing(false);
+        }
+    }, [isSupported]);
+
+    const detachOnLogout = useCallback(async () => {
+        if (!isSupported) return;
+        try {
+            const registration = await navigator.serviceWorker.getRegistration();
+            const subscription = await registration?.pushManager?.getSubscription();
+            if (subscription?.endpoint) {
+                await api.post(
+                    '/notifications/unsubscribe',
+                    { endpoint: subscription.endpoint },
+                    { timeout: 2000 }
+                );
+            }
+        } catch {
+            // 로그아웃 흐름을 막지 않도록 조용히 무시
+        }
+    }, [isSupported]);
 
     const sendTestNotification = useCallback(async () => {
         const res = await api.post('/notifications/test');
@@ -191,6 +249,8 @@ export default function usePushNotifications(userId) {
         isSubscribed,
         subscribing,
         subscribeNow,
+        unsubscribeNow,
+        detachOnLogout,
         sendTestNotification,
     };
 }

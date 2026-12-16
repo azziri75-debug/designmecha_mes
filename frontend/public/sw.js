@@ -29,7 +29,11 @@ self.addEventListener('push', function(event) {
                     url: data.url || '/'
                 }
             };
-            
+            if (data.tag) {
+                options.tag = String(data.tag);
+                options.renotify = true;
+            }
+
             event.waitUntil(
                 self.registration.showNotification(data.title || '알림', options)
             );
