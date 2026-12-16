@@ -40,6 +40,7 @@ import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useTheme } from '../contexts/ThemeContext';
 import usePushNotifications from '../hooks/usePushNotifications';
 import TodayDutyBanner from './TodayDutyBanner';
+import CalendarAlertBanner from './CalendarAlertBanner';
 
 const SidebarItem = ({ icon: Icon, label, to, active, badge }) => {
     return (
@@ -286,6 +287,7 @@ const Layout = () => {
                 <div className="flex-1 overflow-auto p-6 scrollbar-thin scrollbar-thumb-gray-700 scrollbar-track-transparent">
                     <div className="w-full mx-auto space-y-6">
                         <TodayDutyBanner userId={user?.id} variant="desktop" />
+                        <CalendarAlertBanner userId={user?.id} variant="desktop" />
                         <Outlet />
                     </div>
                 </div>

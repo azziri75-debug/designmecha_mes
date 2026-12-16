@@ -38,10 +38,11 @@ async def subscribe_push_notification(
         await db.commit()
         print(f"[DEBUG] Updated existing subscription for user {current_user.id}")
         try:
-            from app.core.scheduler import check_common_duties_and_notify
+            from app.core.scheduler import check_common_duties_and_notify, check_calendar_events_and_notify
             asyncio.create_task(check_common_duties_and_notify())
+            asyncio.create_task(check_calendar_events_and_notify())
         except Exception as e:
-            print(f"[DEBUG] Deferred duty notify trigger failed: {e}")
+            print(f"[DEBUG] Deferred duty/calendar notify trigger failed: {e}")
         return {"status": "updated"}
         
     new_sub = PushSubscription(
@@ -59,10 +60,11 @@ async def subscribe_push_notification(
     print(f"[DEBUG] User {current_user.id} ({current_user.name}) now has {count_res.scalar()} total device(s) registered.")
 
     try:
-        from app.core.scheduler import check_common_duties_and_notify
+        from app.core.scheduler import check_common_duties_and_notify, check_calendar_events_and_notify
         asyncio.create_task(check_common_duties_and_notify())
+        asyncio.create_task(check_calendar_events_and_notify())
     except Exception as e:
-        print(f"[DEBUG] Deferred duty notify trigger failed: {e}")
+        print(f"[DEBUG] Deferred duty/calendar notify trigger failed: {e}")
     
     return {"status": "created"}
 

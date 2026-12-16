@@ -17,9 +17,11 @@ import {
     ExternalLink,
     AlertTriangle,
     CheckCircle2,
+    Bell,
 } from 'lucide-react';
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useSSE } from '../hooks/useSSE';
 import { cn } from '../lib/utils';
 import CalendarEventModal from '../components/CalendarEventModal';
 import DeliveryScheduleModal from '../components/DeliveryScheduleModal';
@@ -63,6 +65,12 @@ const RECURRENCE_LABELS = {
     WEEKLY: '매주 반복',
     MONTHLY: '매월 반복',
     YEARLY: '매년 반복',
+};
+
+const NOTIFY_MODE_LABELS = {
+    NONE: '알림 없음',
+    ON_DAY: '당일만 알림',
+    DAILY_UNTIL: '등록일부터 당일까지 매일',
 };
 
 const CalendarPage = () => {
@@ -117,6 +125,12 @@ const CalendarPage = () => {
     useEffect(() => {
         fetchMonth();
     }, [fetchMonth]);
+
+    useSSE((eventName) => {
+        if (eventName === 'calendar_updated' || eventName === 'approval_updated' || eventName === 'production_updated') {
+            fetchMonth();
+        }
+    });
 
     const toggleLayer = (key) => {
         setActiveLayers((prev) => {
@@ -631,6 +645,15 @@ const CalendarPage = () => {
                                                 <span>{selectedItem.meta.location}</span>
                                             </div>
                                         )}
+                                        <div className="col-span-2 flex items-center gap-1.5 text-gray-300">
+                                            <Bell className="w-4 h-4 text-amber-400" />
+                                            <span>
+                                                {NOTIFY_MODE_LABELS[selectedItem.meta.notify_mode || 'NONE'] || '알림 없음'}
+                                                {(selectedItem.meta.notify_mode && selectedItem.meta.notify_mode !== 'NONE')
+                                                    ? ` (${selectedItem.meta.notify_time || '08:30'})`
+                                                    : ''}
+                                            </span>
+                                        </div>
                                     </div>
 
                                     <div>

@@ -29,6 +29,10 @@ class CalendarEvent(Base):
     recurrence_end_date = Column(Date, nullable=True)
     excluded_dates = Column(JSON, default=list)       # ["YYYY-MM-DD", ...]
 
+    # 알림 설정 (NONE: 알림 없음, ON_DAY: 당일만, DAILY_UNTIL: 등록일부터 당일까지 매일)
+    notify_mode = Column(String(20), default="NONE", nullable=False)
+    notify_time = Column(String(10), default="08:30", nullable=False)
+
     created_by_id = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
     created_by_name = Column(String, nullable=True)
     created_at = Column(DateTime, default=now_kst)
@@ -54,3 +58,15 @@ class DeliverySchedule(Base):
 
     order = relationship("SalesOrder")
     order_item = relationship("SalesOrderItem")
+
+
+class CalendarEventNotificationLog(Base):
+    """공유 캘린더 일정 푸시 알림 발송 이력 (일별 중복 발송 방지)"""
+    __tablename__ = "calendar_event_notification_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(Integer, ForeignKey("calendar_events.id", ondelete="CASCADE"), nullable=False, index=True)
+    staff_id = Column(Integer, ForeignKey("staff.id", ondelete="CASCADE"), nullable=False, index=True)
+    notify_date = Column(Date, nullable=False, index=True)
+    occurrence_date = Column(Date, nullable=True)
+    sent_at = Column(DateTime, default=now_kst, nullable=False)

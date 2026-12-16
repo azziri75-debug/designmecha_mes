@@ -1093,7 +1093,7 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
 
     return (
         <Modal open={open} onClose={onClose} sx={{ '& .MuiBackdrop-root': { bgcolor: 'rgba(0,0,0,0.9)' } }} slotProps={{ backdrop: { className: 'tsm-no-print' } }}>
-            <Box sx={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '96vw', maxWidth: '1220px', maxHeight: '98vh', display: 'flex', flexDirection: 'column', bgcolor: '#ffffff', boxShadow: 24, borderRadius: 2, overflow: 'hidden' }}>
+            <Box sx={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: '96vw', maxWidth: '1220px', maxHeight: '98vh', display: 'flex', flexDirection: 'column', bgcolor: '#ffffff', color: '#1e293b', boxShadow: 24, borderRadius: 2, overflow: 'hidden' }}>
                 {/* 상단 헤더 */}
                 <Box className="tsm-no-print" sx={{ px: 2, py: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0, borderBottom: '1px solid #e2e8f0', bgcolor: '#f8fafc' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -1283,20 +1283,22 @@ const TransactionStatementModal = ({ open, onClose, data, onSuccess }) => {
                         <div style={{ width: '500px', flexShrink: 0, visibility: showSupplier ? 'visible' : 'hidden' }}>{StatementForm({ color: 'red', typeLabel: '<공급자용>', remarks, onRemarksChange: setRemarks })}</div>
                     </div>
                 </Box>
-                <Box className="tsm-no-print" sx={{ px: 2, py: 1, display: 'flex', justifyContent: 'center', gap: 3, borderTop: '1px solid #e2e8f0', bgcolor: '#f1f5f9' }}>
+                <Box className="tsm-no-print" sx={{ px: 2, py: 1, display: 'flex', justifyContent: 'center', gap: 3, borderTop: '1px solid #e2e8f0', bgcolor: '#f1f5f9', color: '#1e293b' }}>
                     <FormControlLabel
+                        sx={{ color: '#1e293b', '& .MuiFormControlLabel-label': { color: '#1e293b' } }}
                         control={<Checkbox checked={showRecipient} onChange={(e) => {
                             if (!e.target.checked && !showSupplier) return;
                             setShowRecipient(e.target.checked);
-                        }} color="primary" />}
-                        label={<span style={{ fontSize: '14px', fontWeight: 'bold' }}>공급받는자용 (좌)</span>}
+                        }} sx={{ color: '#475569', '&.Mui-checked': { color: '#2563eb' } }} />}
+                        label={<span style={{ fontSize: '14px', fontWeight: 'bold', color: '#1e293b' }}>공급받는자용 (좌)</span>}
                     />
                     <FormControlLabel
+                        sx={{ color: '#1e293b', '& .MuiFormControlLabel-label': { color: '#1e293b' } }}
                         control={<Checkbox checked={showSupplier} onChange={(e) => {
                             if (!e.target.checked && !showRecipient) return;
                             setShowSupplier(e.target.checked);
-                        }} color="error" />}
-                        label={<span style={{ fontSize: '14px', fontWeight: 'bold' }}>공급자용 (우)</span>}
+                        }} sx={{ color: '#475569', '&.Mui-checked': { color: '#dc2626' } }} />}
+                        label={<span style={{ fontSize: '14px', fontWeight: 'bold', color: '#1e293b' }}>공급자용 (우)</span>}
                     />
                 </Box>
                 <Box className="tsm-no-print" sx={{ px: 2, py: 1.5, borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'center', gap: 2, bgcolor: '#f8fafc', flexShrink: 0 }}>

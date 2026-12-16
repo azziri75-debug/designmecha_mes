@@ -1,33 +1,51 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 import { useSSE } from '../hooks/useSSE';
 import { getCached, setCached, invalidateCache, LIST_TTL_MS } from '../lib/mobileCache';
 
-/* ─── 이벤트 타입별 스타일 ─────────────────────────────────── */
-const TYPE_STYLE = {
-  // 연차 계열
-  '연차':  { bg: '#dcfce7', text: '#15803d', dot: '#22c55e' },
-  '병가':  { bg: '#fee2e2', text: '#b91c1c', dot: '#ef4444' },
-  '휴가':  { bg: '#e0f2fe', text: '#0369a1', dot: '#38bdf8' },
-  // 조퇴/외출
-  '조퇴':  { bg: '#fff7ed', text: '#c2410c', dot: '#f97316' },
-  '외출':  { bg: '#fefce8', text: '#a16207', dot: '#eab308' },
-  // 야근/특근
-  '야근':  { bg: '#f3e8ff', text: '#7e22ce', dot: '#a855f7' },
-  '특근':  { bg: '#ede9fe', text: '#6d28d9', dot: '#8b5cf6' },
-};
-const defaultStyle = { bg: '#f1f5f9', text: '#475569', dot: '#94a3b8' };
-const getStyle = (type, ev) => {
-  if (ev?.category === 'DUTY') {
-    const c = ev.color || '#10b981';
-    return { bg: `${c}20`, text: c, dot: c };
-  }
-  return TYPE_STYLE[type] || defaultStyle;
+const MOBILE_LAYER_STORAGE_KEY = 'mes_mobile_calendar_layers_v1';
+
+const LAYERS = [
+  { key: 'EVENT', label: '일반일정', color: '#3b82f6' },
+  { key: 'LEAVE', label: '휴가·근태', color: '#ef4444' },
+  { key: 'DUTY', label: '공용당번', color: '#10b981' },
+  { key: 'DELIVERY_PLAN', label: '납품계획', color: '#0ea5e9' },
+  { key: 'INBOUND', label: '입고예정', color: '#f59e0b' },
+  { key: 'PRODUCTION_DUE', label: '생산완료', color: '#8b5cf6' },
+];
+
+const DEFAULT_LAYER_STATE = {
+  EVENT: true,
+  LEAVE: true,
+  DUTY: true,
+  DELIVERY_PLAN: true,
+  INBOUND: true,
+  PRODUCTION_DUE: true,
 };
 
-/* ─── 헬퍼 ──────────────────────────────────────────────────── */
+const RECURRENCE_LABELS = {
+  NONE: '반복 없음',
+  WEEKLY: '매주 반복',
+  MONTHLY: '매월 반복',
+  YEARLY: '매년 반복',
+};
+
+const NOTIFY_MODE_LABELS = {
+  NONE: '알림 없음',
+  ON_DAY: '당일만 알림',
+  DAILY_UNTIL: '등록일~당일 매일',
+};
+
 const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
-const isoToday = () => new Date().toISOString().slice(0, 10);
+
+const getLocalTodayIso = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 
 function buildCalendar(year, month) {
   const firstDay = new Date(year, month - 1, 1).getDay(); // 0=Sun
@@ -42,139 +60,313 @@ function buildCalendar(year, month) {
   return cells;
 }
 
-/* ─── 메인 컴포넌트 ─────────────────────────────────────────── */
+const getChipShortLabel = (item) => {
+  if (item.layer === 'EVENT') return item.raw_title || item.title;
+  if (item.layer === 'LEAVE' || item.layer === 'DUTY') {
+    return item.meta?.staff_name || item.title;
+  }
+  return item.meta?.partner_name || item.sub_label || item.title;
+};
+
+const getLayerIcon = (item) => {
+  switch (item.layer) {
+    case 'EVENT':
+      return item.sub_type === 'BUSINESS_TRIP' ? '✈️'
+        : item.sub_type === 'TRAINING' ? '🎓'
+        : item.sub_type === 'VISITOR' ? '🤝'
+        : '📌';
+    case 'LEAVE':
+      return item.sub_type === 'SICK' ? '🏥'
+        : String(item.sub_label || '').includes('조퇴') || String(item.sub_label || '').includes('외출') ? '🏃'
+        : String(item.sub_label || '').includes('야근') ? '🌙'
+        : '🏖️';
+    case 'DUTY':
+      return '🧹';
+    case 'DELIVERY_PLAN':
+      return '🚚';
+    case 'INBOUND':
+      return '📦';
+    case 'PRODUCTION_DUE':
+      return '🏭';
+    default:
+      return '📅';
+  }
+};
+
 const MobileTeamCalendar = () => {
+  const { user } = useAuth();
   const today = new Date();
-  const [year,  setYear]  = useState(today.getFullYear());
+  const [year, setYear] = useState(today.getFullYear());
   const [month, setMonth] = useState(today.getMonth() + 1);
-  const [events, setEvents] = useState([]);   // [{date, name, type, category}]
+  const [items, setItems] = useState([]);
   const [holidaysMap, setHolidaysMap] = useState({});
   const [loading, setLoading] = useState(false);
   const [selectedDate, setSelectedDate] = useState(null);
 
-  /* ── 데이터 조회 (SWR 캐시 적용) ───────────────────────── */
-  const fetchEvents = useCallback(async (y, m, { force = false } = {}) => {
-    const cacheKey = `attendance:schedule:${y}:${m}`;
+  const [activeLayers, setActiveLayers] = useState(() => {
+    try {
+      const raw = localStorage.getItem(MOBILE_LAYER_STORAGE_KEY);
+      if (raw) return { ...DEFAULT_LAYER_STATE, ...JSON.parse(raw) };
+    } catch {
+      // ignore
+    }
+    return DEFAULT_LAYER_STATE;
+  });
+
+  const userScope = user?.id ?? 'anon';
+
+  const fetchMonth = useCallback(async (y, m, { force = false } = {}) => {
+    const cacheKey = `calendar:month:${userScope}:${y}:${m}`;
     const cached = getCached(cacheKey, LIST_TTL_MS);
     if (cached?.data) {
-      setEvents(cached.data.events);
-      setHolidaysMap(cached.data.holidays);
+      setItems(cached.data.items || []);
+      setHolidaysMap(cached.data.holidays || {});
       if (cached.fresh && !force) return;
     } else {
       setLoading(true);
     }
 
     try {
-      const [evRes, holRes] = await Promise.all([
-        api.get('/approval/team-schedule', { params: { year: y, month: m } }),
-        api.get('/hr/holidays', { params: { year: y, month: m } }).catch(() => ({ data: {} })),
-      ]);
-      const evData = evRes.data || [];
-      const holData = holRes.data || {};
-      setCached(cacheKey, { events: evData, holidays: holData });
-      setEvents(evData);
-      setHolidaysMap(holData);
+      const res = await api.get('/calendar/month', { params: { year: y, month: m } });
+      const data = res.data || {};
+      const nextItems = Array.isArray(data.items) ? data.items : [];
+      const nextHolidays = data.holidays || {};
+      setCached(cacheKey, { items: nextItems, holidays: nextHolidays });
+      setItems(nextItems);
+      setHolidaysMap(nextHolidays);
     } catch (e) {
-      console.error('Team schedule fetch error:', e);
+      console.error('Mobile shared calendar fetch error:', e);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userScope]);
 
-  useEffect(() => { fetchEvents(year, month); }, [year, month, fetchEvents]);
+  useEffect(() => {
+    fetchMonth(year, month);
+  }, [year, month, fetchMonth]);
 
   useSSE((eventName) => {
-    if (eventName === 'approval_updated') {
-      invalidateCache('attendance:schedule:');
-      fetchEvents(year, month, { force: true });
+    if (eventName === 'calendar_updated' || eventName === 'approval_updated' || eventName === 'production_updated') {
+      invalidateCache('calendar:month:');
+      fetchMonth(year, month, { force: true });
     }
   });
 
-  /* ── 월 이동 ──────────────────────────────────────────────── */
-  const prevMonth = () => {
-    if (month === 1) { setYear(y => y - 1); setMonth(12); }
-    else setMonth(m => m - 1);
-    setSelectedDate(null);
+  const toggleLayer = (key) => {
+    setActiveLayers((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        localStorage.setItem(MOBILE_LAYER_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   };
-  const nextMonth = () => {
-    if (month === 12) { setYear(y => y + 1); setMonth(1); }
-    else setMonth(m => m + 1);
+
+  const prevMonth = () => {
+    if (month === 1) {
+      setYear((y) => y - 1);
+      setMonth(12);
+    } else {
+      setMonth((m) => m - 1);
+    }
     setSelectedDate(null);
   };
 
-  /* ── 날짜별 이벤트 맵 ───────────────────────────────────── */
+  const nextMonth = () => {
+    if (month === 12) {
+      setYear((y) => y + 1);
+      setMonth(1);
+    } else {
+      setMonth((m) => m + 1);
+    }
+    setSelectedDate(null);
+  };
+
+  const goToday = () => {
+    const now = new Date();
+    setYear(now.getFullYear());
+    setMonth(now.getMonth() + 1);
+    setSelectedDate(getLocalTodayIso());
+  };
+
+  const monthPrefix = `${year}-${String(month).padStart(2, '0')}-`;
+
+  const layerCounts = useMemo(() => {
+    const counts = {
+      EVENT: 0,
+      LEAVE: 0,
+      DUTY: 0,
+      DELIVERY_PLAN: 0,
+      INBOUND: 0,
+      PRODUCTION_DUE: 0,
+    };
+    items.forEach((it) => {
+      if (it.date?.startsWith(monthPrefix) && counts[it.layer] !== undefined) {
+        counts[it.layer] += 1;
+      }
+    });
+    return counts;
+  }, [items, monthPrefix]);
+
+  const filteredItems = useMemo(
+    () => items.filter((it) => activeLayers[it.layer] !== false),
+    [items, activeLayers]
+  );
+
   const eventMap = useMemo(() => {
     const map = {};
-    events.forEach(ev => {
-      if (!map[ev.date]) map[ev.date] = [];
-      map[ev.date].push(ev);
+    filteredItems.forEach((it) => {
+      if (!map[it.date]) map[it.date] = [];
+      map[it.date].push(it);
     });
     return map;
-  }, [events]);
+  }, [filteredItems]);
 
   const cells = useMemo(() => buildCalendar(year, month), [year, month]);
-  const todayStr = isoToday();
+  const todayStr = getLocalTodayIso();
   const selectedEvents = selectedDate ? (eventMap[selectedDate] || []) : [];
 
   return (
-    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: 'inherit' }}>
-
-      {/* ── 헤더: 월 네비게이션 ─────────────────────────────── */}
-      <div style={{
-        background: 'linear-gradient(135deg, #1e293b 0%, #334155 100%)',
-        color: '#fff',
-        padding: '16px 20px 20px',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: 'inherit', paddingBottom: 24 }}>
+      {/* ── 헤더: 월 네비게이션 + 레이어 필터 ─────────────────── */}
+      <div
+        style={{
+          background: 'linear-gradient(135deg, #1e293b 0%, #334155 100%)',
+          color: '#fff',
+          padding: '14px 16px 14px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
           <button
+            type="button"
             onClick={prevMonth}
-            style={{ background: 'rgba(255,255,255,0.12)', border: 'none', borderRadius: 10,
-              color: '#fff', width: 36, height: 36, fontSize: 18, cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          >‹</button>
+            style={{
+              background: 'rgba(255,255,255,0.12)',
+              border: 'none',
+              borderRadius: 10,
+              color: '#fff',
+              width: 36,
+              height: 36,
+              fontSize: 18,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            ‹
+          </button>
 
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.5px' }}>
-              {year}년 {month}월
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+              <span style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.5px' }}>
+                {year}년 {month}월
+              </span>
+              <button
+                type="button"
+                onClick={goToday}
+                style={{
+                  background: 'rgba(59,130,246,0.28)',
+                  border: '1px solid rgba(147,197,253,0.45)',
+                  borderRadius: 8,
+                  color: '#dbeafe',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  padding: '2px 7px',
+                  cursor: 'pointer',
+                }}
+              >
+                오늘
+              </button>
             </div>
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginTop: 2 }}>
-              팀 일정 공유 캘린더
+            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', marginTop: 2 }}>
+              공유 일정 · 근태 · 당번 · 납품 · 입고 · 생산 (조회 전용)
             </div>
           </div>
 
           <button
+            type="button"
             onClick={nextMonth}
-            style={{ background: 'rgba(255,255,255,0.12)', border: 'none', borderRadius: 10,
-              color: '#fff', width: 36, height: 36, fontSize: 18, cursor: 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          >›</button>
+            style={{
+              background: 'rgba(255,255,255,0.12)',
+              border: 'none',
+              borderRadius: 10,
+              color: '#fff',
+              width: 36,
+              height: 36,
+              fontSize: 18,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            ›
+          </button>
         </div>
 
-        {/* 범례 */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 10px', marginTop: 14 }}>
-          {Object.entries(TYPE_STYLE).map(([label, s]) => (
-            <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <div style={{ width: 7, height: 7, borderRadius: '50%', background: s.dot }} />
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.75)' }}>{label}</span>
-            </div>
-          ))}
+        {/* 레이어 필터 토글 칩 */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+          {LAYERS.map((layer) => {
+            const on = activeLayers[layer.key] !== false;
+            return (
+              <button
+                key={layer.key}
+                type="button"
+                onClick={() => toggleLayer(layer.key)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '4px 9px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: on ? `1px solid ${layer.color}` : '1px solid rgba(255,255,255,0.16)',
+                  background: on ? `${layer.color}33` : 'rgba(15,23,42,0.45)',
+                  color: on ? '#fff' : 'rgba(255,255,255,0.45)',
+                  transition: 'all 0.15s',
+                }}
+              >
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: on ? layer.color : '#64748b',
+                    flexShrink: 0,
+                  }}
+                />
+                <span>{layer.label}</span>
+                <span style={{ fontSize: 10, opacity: 0.8 }}>{layerCounts[layer.key] ?? 0}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* ── 캘린더 그리드 ───────────────────────────────────── */}
-      <div style={{ padding: '12px 10px 0' }}>
-
-        {/* 요일 헤더 */}
+      <div style={{ padding: '10px 8px 0' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', marginBottom: 4 }}>
           {DAYS.map((d, i) => (
-            <div key={d} style={{
-              textAlign: 'center', fontSize: 11, fontWeight: 700, padding: '4px 0',
-              color: i === 0 ? '#ef4444' : i === 6 ? '#3b82f6' : '#64748b'
-            }}>{d}</div>
+            <div
+              key={d}
+              style={{
+                textAlign: 'center',
+                fontSize: 11,
+                fontWeight: 700,
+                padding: '4px 0',
+                color: i === 0 ? '#ef4444' : i === 6 ? '#3b82f6' : '#64748b',
+              }}
+            >
+              {d}
+            </div>
           ))}
         </div>
 
-        {/* 날짜 셀 */}
         {loading ? (
           <div style={{ textAlign: 'center', padding: '40px 0', color: '#94a3b8', fontSize: 14 }}>
             불러오는 중...
@@ -184,9 +376,9 @@ const MobileTeamCalendar = () => {
             {cells.map((dateStr, idx) => {
               if (!dateStr) return <div key={`empty-${idx}`} />;
 
-              const dayNum   = parseInt(dateStr.slice(8));
-              const dayOfWeek = new Date(dateStr).getDay();
-              const isToday  = dateStr === todayStr;
+              const dayNum = parseInt(dateStr.slice(8), 10);
+              const dayOfWeek = new Date(`${dateStr}T00:00:00`).getDay();
+              const isToday = dateStr === todayStr;
               const isSelected = dateStr === selectedDate;
               const dayEvents = eventMap[dateStr] || [];
               const holidayName = holidaysMap[dateStr];
@@ -197,62 +389,112 @@ const MobileTeamCalendar = () => {
                   key={dateStr}
                   onClick={() => setSelectedDate(isSelected ? null : dateStr)}
                   style={{
-                    minHeight: 54,
+                    minHeight: 58,
                     borderRadius: 8,
                     padding: '4px 2px',
-                    cursor: hasEvents ? 'pointer' : 'default',
-                    background: isSelected ? '#1e293b' : isToday ? '#eff6ff' : holidayName ? '#fef2f2' : '#fff',
-                    border: isSelected ? '2px solid #3b82f6'
-                          : isToday    ? '2px solid #bfdbfe'
-                          : '1px solid #f1f5f9',
+                    cursor: 'pointer',
+                    background: isSelected
+                      ? '#1e293b'
+                      : isToday
+                        ? '#eff6ff'
+                        : holidayName
+                          ? '#fef2f2'
+                          : '#fff',
+                    border: isSelected
+                      ? '2px solid #3b82f6'
+                      : isToday
+                        ? '2px solid #93c5fd'
+                        : '1px solid #e2e8f0',
                     transition: 'all 0.15s',
                   }}
                 >
-                  {/* 날짜 숫자 */}
-                  <div style={{
-                    textAlign: 'center', fontSize: 12, fontWeight: isToday ? 800 : 500,
-                    color: isSelected ? '#fff'
-                         : isToday   ? '#1d4ed8'
-                         : (holidayName || dayOfWeek === 0) ? '#ef4444'
-                         : dayOfWeek === 6 ? '#3b82f6'
-                         : '#1e293b',
-                    marginBottom: 1,
-                  }}>{dayNum}</div>
+                  <div
+                    style={{
+                      textAlign: 'center',
+                      fontSize: 12,
+                      fontWeight: isToday ? 800 : 600,
+                      color: isSelected
+                        ? '#fff'
+                        : isToday
+                          ? '#1d4ed8'
+                          : holidayName || dayOfWeek === 0
+                            ? '#ef4444'
+                            : dayOfWeek === 6
+                              ? '#3b82f6'
+                              : '#1e293b',
+                      marginBottom: 1,
+                    }}
+                  >
+                    {dayNum}
+                  </div>
                   {holidayName && (
-                    <div style={{
-                      fontSize: 8, color: isSelected ? '#fca5a5' : '#dc2626',
-                      fontWeight: 700, textAlign: 'center', whiteSpace: 'nowrap',
-                      overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: 1,
-                    }}>{holidayName}</div>
+                    <div
+                      style={{
+                        fontSize: 8,
+                        color: isSelected ? '#fca5a5' : '#dc2626',
+                        fontWeight: 700,
+                        textAlign: 'center',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        marginBottom: 1,
+                      }}
+                    >
+                      {holidayName}
+                    </div>
                   )}
 
-                  {/* 이벤트 도트 목록 (최대 3개 + 더보기) */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: '0 1px' }}>
-                    {dayEvents.slice(0, 2).map((ev, i) => {
-                      const st = getStyle(ev.type, ev);
+                    {dayEvents.slice(0, 2).map((ev) => {
+                      const c = ev.color || '#3b82f6';
                       return (
-                        <div key={i} style={{
-                          background: isSelected ? 'rgba(255,255,255,0.15)' : st.bg,
-                          borderRadius: 3,
-                          padding: '1px 3px',
-                          display: 'flex', alignItems: 'center', gap: 2,
-                          overflow: 'hidden',
-                        }}>
-                          <div style={{ width: 4, height: 4, borderRadius: '50%',
-                            background: isSelected ? '#fff' : st.dot, flexShrink: 0 }} />
-                          <span style={{
-                            fontSize: 9, fontWeight: 600, whiteSpace: 'nowrap',
-                            overflow: 'hidden', textOverflow: 'ellipsis',
-                            color: isSelected ? '#e2e8f0' : st.text,
-                          }}>{ev.name}</span>
+                        <div
+                          key={ev.uid}
+                          style={{
+                            background: isSelected ? 'rgba(255,255,255,0.16)' : `${c}20`,
+                            borderRadius: 3,
+                            padding: '1px 3px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 2,
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: 4,
+                              height: 4,
+                              borderRadius: '50%',
+                              background: ev.is_overdue ? '#ef4444' : (isSelected ? '#fff' : c),
+                              flexShrink: 0,
+                            }}
+                          />
+                          <span
+                            style={{
+                              fontSize: 9,
+                              fontWeight: 600,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              color: isSelected ? '#e2e8f0' : c,
+                            }}
+                          >
+                            {getChipShortLabel(ev)}
+                          </span>
                         </div>
                       );
                     })}
                     {dayEvents.length > 2 && (
-                      <div style={{
-                        fontSize: 9, color: isSelected ? 'rgba(255,255,255,0.6)' : '#94a3b8',
-                        textAlign: 'center', fontWeight: 600
-                      }}>+{dayEvents.length - 2}명</div>
+                      <div
+                        style={{
+                          fontSize: 9,
+                          color: isSelected ? 'rgba(255,255,255,0.75)' : '#64748b',
+                          textAlign: 'center',
+                          fontWeight: 700,
+                        }}
+                      >
+                        +{dayEvents.length - 2}건
+                      </div>
                     )}
                   </div>
                 </div>
@@ -262,63 +504,205 @@ const MobileTeamCalendar = () => {
         )}
       </div>
 
-      {/* ── 선택 날짜 상세 패널 ─────────────────────────────── */}
+      {/* ── 선택 날짜 상세 패널 (조회 전용) ─────────────────── */}
       {selectedDate && (selectedEvents.length > 0 || holidaysMap[selectedDate]) && (
-        <div style={{ margin: '14px 10px 0', borderRadius: 14, overflow: 'hidden',
-          boxShadow: '0 4px 20px rgba(0,0,0,0.08)' }}>
-          <div style={{
-            background: '#1e293b', color: '#fff',
-            padding: '12px 16px', fontSize: 13, fontWeight: 700,
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          }}>
+        <div
+          style={{
+            margin: '14px 10px 0',
+            borderRadius: 14,
+            overflow: 'hidden',
+            boxShadow: '0 4px 20px rgba(0,0,0,0.08)',
+            border: '1px solid #e2e8f0',
+          }}
+        >
+          <div
+            style={{
+              background: '#1e293b',
+              color: '#fff',
+              padding: '11px 14px',
+              fontSize: 13,
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
             <span>
               {(() => {
-                const d = new Date(selectedDate + 'T00:00:00');
-                return `${d.getMonth()+1}월 ${d.getDate()}일 (${DAYS[d.getDay()]})`;
+                const d = new Date(`${selectedDate}T00:00:00`);
+                return `${d.getMonth() + 1}월 ${d.getDate()}일 (${DAYS[d.getDay()]})`;
               })()}
               {holidaysMap[selectedDate] && (
-                <span style={{ marginLeft: 8, fontSize: 11, color: '#fca5a5' }}>({holidaysMap[selectedDate]})</span>
+                <span style={{ marginLeft: 8, fontSize: 11, color: '#fca5a5' }}>
+                  ({holidaysMap[selectedDate]})
+                </span>
               )}
             </span>
-            <span style={{
-              background: 'rgba(255,255,255,0.15)', borderRadius: 20,
-              padding: '2px 10px', fontSize: 11
-            }}>{selectedEvents.length}건</span>
+            <span
+              style={{
+                background: 'rgba(255,255,255,0.15)',
+                borderRadius: 20,
+                padding: '2px 10px',
+                fontSize: 11,
+              }}
+            >
+              {selectedEvents.length}건
+            </span>
           </div>
 
           <div style={{ background: '#fff' }}>
             {selectedEvents.map((ev, i) => {
-              const st = getStyle(ev.type, ev);
+              const c = ev.color || '#3b82f6';
+              const meta = ev.meta || {};
               return (
-                <div key={i} style={{
-                  display: 'flex', alignItems: 'center', gap: 12,
-                  padding: '12px 16px',
-                  borderBottom: i < selectedEvents.length - 1 ? '1px solid #f1f5f9' : 'none',
-                }}>
-                  <div style={{
-                    width: 36, height: 36, borderRadius: 10,
-                    background: st.bg,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 16, flexShrink: 0,
-                  }}>
-                    {ev.category === 'LEAVE' && (ev.type === '병가' ? '🏥' : '🏖️')}
-                    {ev.category === 'EARLY_LEAVE' && (ev.type === '외출' ? '🚶' : '🏃')}
-                    {ev.category === 'OVERTIME' && (ev.type === '특근' ? '⭐' : '🌙')}
-                    {ev.category === 'DUTY' && '🧹'}
-                  </div>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
-                      {ev.name}
+                <div
+                  key={ev.uid}
+                  style={{
+                    padding: '12px 14px',
+                    borderBottom: i < selectedEvents.length - 1 ? '1px solid #f1f5f9' : 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                    <div
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 10,
+                        background: `${c}1f`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 16,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {getLayerIcon(ev)}
                     </div>
-                    <div style={{ fontSize: 12, color: '#64748b', marginTop: 1 }}>
-                      {ev.type}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            background: `${c}20`,
+                            color: c,
+                            borderRadius: 6,
+                            padding: '1px 7px',
+                            fontSize: 10,
+                            fontWeight: 800,
+                          }}
+                        >
+                          {ev.sub_label}
+                        </span>
+                        {ev.is_overdue && (
+                          <span
+                            style={{
+                              background: '#fee2e2',
+                              color: '#dc2626',
+                              borderRadius: 6,
+                              padding: '1px 6px',
+                              fontSize: 10,
+                              fontWeight: 800,
+                            }}
+                          >
+                            지연
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 700,
+                          color: '#0f172a',
+                          marginTop: 4,
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {ev.layer === 'EVENT' ? (ev.raw_title || ev.title) : ev.title}
+                      </div>
+
+                      {/* 레이어별 세부 정보 */}
+                      {ev.layer === 'EVENT' && (
+                        <div style={{ marginTop: 4, fontSize: 11, color: '#475569', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div>
+                            시간: {meta.is_all_day || !meta.start_time ? '종일' : `${meta.start_time}~${meta.end_time || ''}`}
+                            {meta.recurrence_type && meta.recurrence_type !== 'NONE'
+                              ? ` · ${RECURRENCE_LABELS[meta.recurrence_type] || ''}`
+                              : ''}
+                          </div>
+                          {meta.location && <div>장소: {meta.location}</div>}
+                          {(meta.participant_names || []).length > 0 && (
+                            <div>참여: {meta.participant_names.join(', ')}</div>
+                          )}
+                          {meta.notify_mode && meta.notify_mode !== 'NONE' && (
+                            <div style={{ color: '#b45309' }}>
+                              알림: {NOTIFY_MODE_LABELS[meta.notify_mode] || meta.notify_mode} ({meta.notify_time || '08:30'})
+                            </div>
+                          )}
+                          {meta.description && (
+                            <div
+                              style={{
+                                marginTop: 4,
+                                background: '#f8fafc',
+                                padding: '6px 8px',
+                                borderRadius: 6,
+                                whiteSpace: 'pre-wrap',
+                                color: '#334155',
+                              }}
+                            >
+                              {meta.description}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {ev.layer === 'LEAVE' && (meta.content || ev.subtitle) && (
+                        <div style={{ marginTop: 3, fontSize: 11, color: '#64748b' }}>
+                          {meta.content || ev.subtitle}
+                        </div>
+                      )}
+
+                      {ev.layer === 'DUTY' && (
+                        <div style={{ marginTop: 3, fontSize: 11, color: '#64748b' }}>
+                          상태: {meta.status === 'DONE' ? '완료' : '배정됨'}
+                          {meta.note ? ` · ${meta.note}` : ''}
+                        </div>
+                      )}
+
+                      {ev.layer === 'DELIVERY_PLAN' && (
+                        <div style={{ marginTop: 4, fontSize: 11, color: '#475569' }}>
+                          <div>
+                            수주: {meta.order_no || '-'} · 납기: {meta.due_date || '-'}
+                          </div>
+                          <div>
+                            계획수량: {(meta.planned_quantity || 0).toLocaleString()} EA · 미납잔량:{' '}
+                            {meta.is_completed ? '납품완료' : `${(meta.remaining_quantity || 0).toLocaleString()} EA`}
+                          </div>
+                          {meta.note && <div style={{ color: '#64748b' }}>비고: {meta.note}</div>}
+                        </div>
+                      )}
+
+                      {ev.layer === 'INBOUND' && (
+                        <div style={{ marginTop: 4, fontSize: 11, color: '#475569' }}>
+                          <div>발주번호: {meta.order_no || '-'} · 상태: {meta.status || '-'}</div>
+                          {(meta.items || []).slice(0, 3).map((it, idx) => (
+                            <div key={idx} style={{ color: '#64748b' }}>
+                              • {it.product_name}
+                              {it.specification ? ` (${it.specification})` : ''} — {(it.received_quantity || 0).toLocaleString()}/{(it.quantity || 0).toLocaleString()}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {ev.layer === 'PRODUCTION_DUE' && (
+                        <div style={{ marginTop: 4, fontSize: 11, color: '#475569' }}>
+                          <div>
+                            {meta.ref_no || '-'} · 공정 진행: {meta.completed_steps || 0}/{meta.total_steps || 0} ({meta.progress_pct || 0}%)
+                          </div>
+                          <div>상태: {meta.status || '-'}</div>
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div style={{
-                    background: st.bg, color: st.text,
-                    borderRadius: 20, padding: '4px 12px',
-                    fontSize: 12, fontWeight: 700,
-                  }}>{ev.type}</div>
                 </div>
               );
             })}
@@ -327,47 +711,57 @@ const MobileTeamCalendar = () => {
       )}
 
       {selectedDate && selectedEvents.length === 0 && !holidaysMap[selectedDate] && (
-        <div style={{ margin: '14px 10px 0', background: '#fff', borderRadius: 14,
-          padding: '20px', textAlign: 'center', color: '#94a3b8', fontSize: 13,
-          border: '1px solid #f1f5f9' }}>
-          이 날에는 등록된 일정이 없습니다
+        <div
+          style={{
+            margin: '14px 10px 0',
+            background: '#fff',
+            borderRadius: 14,
+            padding: '20px',
+            textAlign: 'center',
+            color: '#94a3b8',
+            fontSize: 13,
+            border: '1px solid #f1f5f9',
+          }}
+        >
+          이 날에는 표시할 일정이 없습니다
         </div>
       )}
 
-      {/* ── 이번 달 요약 ────────────────────────────────────── */}
-      {!loading && events.length > 0 && (
+      {/* ── 이번 달 레이어별 요약 ───────────────────────────── */}
+      {!loading && items.length > 0 && (
         <div style={{ margin: '14px 10px 20px' }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b',
-            marginBottom: 8, paddingLeft: 2 }}>이번 달 일정 요약</div>
-          <div style={{
-            display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8,
-          }}>
-            {Object.entries(
-              events.reduce((acc, ev) => {
-                acc[ev.type] = (acc[ev.type] || 0) + 1; return acc;
-              }, {})
-            ).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([type, cnt]) => {
-              const st = getStyle(type);
-              return (
-                <div key={type} style={{
-                  background: st.bg, borderRadius: 10, padding: '10px 12px',
-                  display: 'flex', flexDirection: 'column', gap: 2,
-                }}>
-                  <div style={{ fontSize: 10, color: st.text, fontWeight: 600 }}>{type}</div>
-                  <div style={{ fontSize: 20, fontWeight: 800, color: st.dot }}>{cnt}</div>
-                  <div style={{ fontSize: 10, color: st.text, opacity: 0.7 }}>건</div>
+          <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', marginBottom: 8, paddingLeft: 2 }}>
+            {year}년 {month}월 일정 요약
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+            {LAYERS.map((layer) => (
+              <div
+                key={layer.key}
+                onClick={() => toggleLayer(layer.key)}
+                style={{
+                  background: `${layer.color}18`,
+                  border: activeLayers[layer.key] !== false ? `1px solid ${layer.color}44` : '1px solid #e2e8f0',
+                  borderRadius: 10,
+                  padding: '9px 10px',
+                  opacity: activeLayers[layer.key] !== false ? 1 : 0.45,
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ fontSize: 10, color: layer.color, fontWeight: 700 }}>{layer.label}</div>
+                <div style={{ fontSize: 19, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
+                  {layerCounts[layer.key] ?? 0}
+                  <span style={{ fontSize: 10, fontWeight: 600, color: '#64748b', marginLeft: 2 }}>건</span>
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         </div>
       )}
 
-      {!loading && events.length === 0 && (
+      {!loading && items.length === 0 && (
         <div style={{ margin: '30px 10px', textAlign: 'center', color: '#94a3b8' }}>
           <div style={{ fontSize: 32, marginBottom: 8 }}>📅</div>
           <div style={{ fontSize: 14, fontWeight: 600 }}>이번 달 등록된 일정이 없습니다</div>
-          <div style={{ fontSize: 12, marginTop: 4 }}>승인 완료된 기안이 있으면 여기에 표시됩니다</div>
         </div>
       )}
     </div>

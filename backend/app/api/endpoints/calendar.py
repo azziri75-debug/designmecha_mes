@@ -1,3 +1,4 @@
+import asyncio
 import calendar as py_calendar
 from datetime import date, timedelta
 from typing import List, Optional, Dict, Any
@@ -100,6 +101,53 @@ def _safe_parse_date(val: Any) -> Optional[date]:
         return None
 
 
+NOTIFY_MODES = {"NONE", "ON_DAY", "DAILY_UNTIL"}
+
+
+def _normalize_notify_mode(val: Any) -> str:
+    mode = str(val or "NONE").strip().upper()
+    return mode if mode in NOTIFY_MODES else "NONE"
+
+
+def _normalize_hhmm(val: Any, default: str = "08:30") -> str:
+    raw = str(val or default).strip()
+    parts = raw.split(":")
+    try:
+        h = int(parts[0])
+        m = int(parts[1]) if len(parts) > 1 else 0
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return f"{h:02d}:{m:02d}"
+    except (ValueError, IndexError):
+        pass
+    return default
+
+
+def _safe_int_ids(raw_list: Any) -> List[int]:
+    out: List[int] = []
+    for item in (raw_list or []):
+        try:
+            out.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+async def _broadcast_calendar_updated() -> None:
+    try:
+        from app.main import sse_broadcaster
+        await sse_broadcaster.broadcast("calendar_updated", "{}")
+    except Exception:
+        pass
+
+
+def _trigger_calendar_push_check() -> None:
+    try:
+        from app.core.scheduler import check_calendar_events_and_notify
+        asyncio.create_task(check_calendar_events_and_notify())
+    except Exception:
+        pass
+
+
 # --- Pydantic Schemas ---
 
 class CalendarEventCreate(BaseModel):
@@ -118,6 +166,8 @@ class CalendarEventCreate(BaseModel):
     recurrence_weekdays: List[int] = Field(default_factory=list)
     recurrence_day: Optional[int] = None
     recurrence_end_date: Optional[date] = None
+    notify_mode: str = "NONE"  # NONE, ON_DAY, DAILY_UNTIL
+    notify_time: Optional[str] = "08:30"
 
 
 class CalendarEventUpdate(BaseModel):
@@ -137,6 +187,8 @@ class CalendarEventUpdate(BaseModel):
     recurrence_day: Optional[int] = None
     recurrence_end_date: Optional[date] = None
     excluded_dates: Optional[List[str]] = None
+    notify_mode: Optional[str] = None
+    notify_time: Optional[str] = None
 
 
 class DeliveryScheduleItemIn(BaseModel):
@@ -219,6 +271,70 @@ def _expand_event_occurrences(
     return dates_out
 
 
+def resolve_event_alert_for_date(ev: CalendarEvent, target_date: date) -> Optional[Dict[str, Any]]:
+    """
+    주어진 날짜(target_date)에 해당 일정의 알림을 표시/발송해야 하는지 판별합니다.
+    반환: {"occurrence_date": date, "d_day": int, "is_event_day": bool} 또는 None
+    """
+    mode = _normalize_notify_mode(getattr(ev, "notify_mode", "NONE"))
+    if mode == "NONE":
+        return None
+
+    rec_type = (ev.recurrence_type or "NONE").upper()
+    if mode == "ON_DAY":
+        occs = _expand_event_occurrences(ev, target_date, target_date)
+        if not occs:
+            return None
+        return {
+            "occurrence_date": occs[0],
+            "d_day": 0,
+            "is_event_day": True,
+        }
+
+    # DAILY_UNTIL: 등록일(created_at.date)부터 당일(종료일/다음 발생일)까지 매일
+    created_date = ev.created_at.date() if getattr(ev, "created_at", None) else ev.start_date
+    active_start = min(created_date, ev.start_date)
+    if target_date < active_start:
+        return None
+
+    if rec_type == "NONE":
+        end_dt = ev.end_date or ev.start_date
+        if end_dt < ev.start_date:
+            end_dt = ev.start_date
+        if target_date > end_dt:
+            return None
+        if target_date.isoformat() in set(ev.excluded_dates or []):
+            return None
+        if target_date >= ev.start_date:
+            return {
+                "occurrence_date": target_date,
+                "d_day": 0,
+                "is_event_day": True,
+            }
+        return {
+            "occurrence_date": ev.start_date,
+            "d_day": (ev.start_date - target_date).days,
+            "is_event_day": False,
+        }
+
+    # 반복 일정인 경우: 등록일 이후 다음 예정 발생일까지 매일 알림
+    if ev.recurrence_end_date and target_date > ev.recurrence_end_date:
+        return None
+    lookahead_end = target_date + timedelta(days=370)
+    if ev.recurrence_end_date and ev.recurrence_end_date < lookahead_end:
+        lookahead_end = ev.recurrence_end_date
+    occs = _expand_event_occurrences(ev, target_date, lookahead_end)
+    if not occs:
+        return None
+    next_occ = occs[0]
+    d_day = (next_occ - target_date).days
+    return {
+        "occurrence_date": next_occ,
+        "d_day": d_day,
+        "is_event_day": d_day == 0,
+    }
+
+
 @router.get("/month")
 async def get_calendar_month(
     year: int = Query(..., ge=2000, le=2100),
@@ -248,6 +364,9 @@ async def get_calendar_month(
     items: List[Dict[str, Any]] = []
 
     # ── 1. 일반/정기 공유 일정 (CalendarEvent) ──
+    is_admin = _is_calendar_admin(current_user)
+    uid = getattr(current_user, "id", None)
+
     ev_stmt = select(CalendarEvent).where(
         CalendarEvent.start_date <= grid_end,
         or_(
@@ -259,8 +378,18 @@ async def get_calendar_month(
     for ev in events:
         if ev.recurrence_type != "NONE" and ev.recurrence_end_date and ev.recurrence_end_date < grid_start:
             continue
+        raw_pids = _safe_int_ids(ev.participant_ids)
+        if not is_admin:
+            is_target = (
+                bool(ev.is_all_staff)
+                or (uid is not None and uid in raw_pids)
+                or (uid is not None and ev.created_by_id == uid)
+            )
+            if not is_target:
+                continue
+
         cat_meta = EVENT_CATEGORY_META.get(ev.category, EVENT_CATEGORY_META["OTHER"])
-        pids = [int(pid) for pid in (ev.participant_ids or []) if int(pid) in staff_map]
+        pids = [pid for pid in raw_pids if pid in staff_map]
         participant_names = ["전직원"] if ev.is_all_staff else [staff_map[pid]["name"] for pid in pids]
 
         time_prefix = ""
@@ -307,6 +436,8 @@ async def get_calendar_month(
                     "recurrence_day": ev.recurrence_day,
                     "recurrence_end_date": ev.recurrence_end_date.isoformat() if ev.recurrence_end_date else None,
                     "excluded_dates": ev.excluded_dates or [],
+                    "notify_mode": _normalize_notify_mode(getattr(ev, "notify_mode", "NONE")),
+                    "notify_time": _normalize_hhmm(getattr(ev, "notify_time", "08:30")),
                     "created_by_name": ev.created_by_name or "",
                     "occurrence_date": dt.isoformat(),
                 },
@@ -1103,6 +1234,66 @@ async def get_my_upcoming_schedule(
     }
 
 
+@router.get("/my-alerts")
+async def get_my_calendar_alerts(
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """오늘 인앱 배너에 표시할 로그인 사용자 대상 공유 일정 알림 목록"""
+    today_kst = now_kst().date()
+    uid = getattr(current_user, "id", None)
+
+    stmt = select(CalendarEvent).where(
+        CalendarEvent.notify_mode.in_(["ON_DAY", "DAILY_UNTIL"])
+    )
+    events = (await db.execute(stmt)).scalars().all()
+
+    alerts: List[Dict[str, Any]] = []
+    for ev in events:
+        raw_pids = _safe_int_ids(ev.participant_ids)
+        is_target = bool(ev.is_all_staff) or (uid is not None and uid in raw_pids)
+        if not is_target:
+            continue
+
+        alert_info = resolve_event_alert_for_date(ev, today_kst)
+        if not alert_info:
+            continue
+
+        cat_meta = EVENT_CATEGORY_META.get(ev.category, EVENT_CATEGORY_META["OTHER"])
+        if ev.is_all_day or not ev.start_time:
+            time_text = "종일"
+            sort_time = "00:00"
+        else:
+            time_text = f"{ev.start_time}~{ev.end_time}" if ev.end_time else ev.start_time
+            sort_time = ev.start_time
+
+        occ_dt = alert_info["occurrence_date"]
+        alerts.append({
+            "uid": f"cal-alert-{ev.id}-{today_kst.isoformat()}-{occ_dt.isoformat()}",
+            "event_id": ev.id,
+            "title": ev.title,
+            "category": ev.category,
+            "category_label": cat_meta["label"],
+            "color": cat_meta["color"],
+            "occurrence_date": occ_dt.isoformat(),
+            "d_day": alert_info["d_day"],
+            "is_event_day": alert_info["is_event_day"],
+            "notify_mode": _normalize_notify_mode(ev.notify_mode),
+            "time_text": time_text,
+            "location": ev.location or "",
+            "_sort_time": sort_time,
+        })
+
+    alerts.sort(key=lambda x: (x["d_day"], x["_sort_time"], x["title"]))
+    for a in alerts:
+        a.pop("_sort_time", None)
+
+    return {
+        "today": today_kst.isoformat(),
+        "items": alerts,
+    }
+
+
 @router.post("/events")
 async def create_calendar_event(
     payload: CalendarEventCreate,
@@ -1114,6 +1305,8 @@ async def create_calendar_event(
     end_dt = payload.end_date or payload.start_date
     if end_dt < payload.start_date:
         end_dt = payload.start_date
+    notify_mode = _normalize_notify_mode(payload.notify_mode)
+    notify_time = _normalize_hhmm(payload.notify_time)
 
     ev = CalendarEvent(
         title=payload.title.strip(),
@@ -1132,12 +1325,17 @@ async def create_calendar_event(
         recurrence_day=payload.recurrence_day,
         recurrence_end_date=payload.recurrence_end_date,
         excluded_dates=[],
+        notify_mode=notify_mode,
+        notify_time=notify_time,
         created_by_id=creator_id,
         created_by_name=creator_name,
     )
     db.add(ev)
     await db.commit()
     await db.refresh(ev)
+    await _broadcast_calendar_updated()
+    if notify_mode in ("ON_DAY", "DAILY_UNTIL"):
+        _trigger_calendar_push_check()
     return {"id": ev.id, "status": "created"}
 
 
@@ -1159,6 +1357,10 @@ async def update_calendar_event(
             v = v.strip()
         elif k in ("location", "description") and v is not None:
             v = v.strip() or None
+        elif k == "notify_mode":
+            v = _normalize_notify_mode(v)
+        elif k == "notify_time":
+            v = _normalize_hhmm(v)
         setattr(ev, k, v)
         if k in ("participant_ids", "recurrence_weekdays", "excluded_dates"):
             flag_modified(ev, k)
@@ -1171,6 +1373,9 @@ async def update_calendar_event(
 
     db.add(ev)
     await db.commit()
+    await _broadcast_calendar_updated()
+    if _normalize_notify_mode(ev.notify_mode) in ("ON_DAY", "DAILY_UNTIL"):
+        _trigger_calendar_push_check()
     return {"id": ev.id, "status": "updated"}
 
 
@@ -1195,10 +1400,12 @@ async def delete_calendar_event(
             flag_modified(ev, "excluded_dates")
             db.add(ev)
             await db.commit()
+            await _broadcast_calendar_updated()
         return {"id": ev.id, "status": "excluded", "excluded_date": d_str}
 
     await db.delete(ev)
     await db.commit()
+    await _broadcast_calendar_updated()
     return {"id": event_id, "status": "deleted"}
 
 
@@ -1226,6 +1433,7 @@ async def create_delivery_schedules(
         await db.flush()
         created_ids.append(ds.id)
     await db.commit()
+    await _broadcast_calendar_updated()
     return {"created_ids": created_ids, "count": len(created_ids)}
 
 
@@ -1247,6 +1455,7 @@ async def update_delivery_schedule(
         setattr(ds, k, v)
     db.add(ds)
     await db.commit()
+    await _broadcast_calendar_updated()
     return {"id": ds.id, "status": "updated"}
 
 
@@ -1262,4 +1471,5 @@ async def delete_delivery_schedule(
         raise HTTPException(status_code=404, detail="납품계획을 찾을 수 없습니다.")
     await db.delete(ds)
     await db.commit()
+    await _broadcast_calendar_updated()
     return {"id": schedule_id, "status": "deleted"}

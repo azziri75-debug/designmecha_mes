@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Users, Calendar, Repeat, MapPin, Clock, Check } from 'lucide-react';
+import { X, Users, Calendar, Repeat, MapPin, Clock, Check, Bell } from 'lucide-react';
 import api from '../lib/api';
 
 const CATEGORIES = [
@@ -39,6 +39,8 @@ const CalendarEventModal = ({ open, onClose, initialDate, editEvent, onSaved }) 
         recurrence_weekdays: [],
         recurrence_day: null,
         recurrence_end_date: '',
+        notify_mode: 'NONE',
+        notify_time: '08:30',
     });
 
     const [staffList, setStaffList] = useState([]);
@@ -74,6 +76,8 @@ const CalendarEventModal = ({ open, onClose, initialDate, editEvent, onSaved }) 
                 recurrence_weekdays: editEvent.recurrence_weekdays || [],
                 recurrence_day: editEvent.recurrence_day ?? null,
                 recurrence_end_date: editEvent.recurrence_end_date || '',
+                notify_mode: editEvent.notify_mode || 'NONE',
+                notify_time: editEvent.notify_time || '08:30',
             });
         } else {
             const d = initialDate || '';
@@ -95,6 +99,8 @@ const CalendarEventModal = ({ open, onClose, initialDate, editEvent, onSaved }) 
                 recurrence_weekdays: [wd],
                 recurrence_day: dayNum,
                 recurrence_end_date: '',
+                notify_mode: 'NONE',
+                notify_time: '08:30',
             });
         }
         setStaffQuery('');
@@ -170,6 +176,8 @@ const CalendarEventModal = ({ open, onClose, initialDate, editEvent, onSaved }) 
                 recurrence_end_date: form.recurrence_type !== 'NONE' && form.recurrence_end_date
                     ? form.recurrence_end_date
                     : null,
+                notify_mode: form.notify_mode || 'NONE',
+                notify_time: (form.notify_mode || 'NONE') === 'NONE' ? '08:30' : (form.notify_time || '08:30'),
             };
             if (isEdit) {
                 await api.put(`/calendar/events/${editEvent.event_id}`, payload);
@@ -457,6 +465,60 @@ const CalendarEventModal = ({ open, onClose, initialDate, editEvent, onSaved }) 
                                     })}
                                 </div>
                             </>
+                        )}
+                    </div>
+
+                    {/* 대상자 알림 설정 */}
+                    <div className="bg-gray-800/40 border border-gray-800 rounded-xl p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                                <Bell className="w-4 h-4" />
+                                <span>대상자 알림 설정</span>
+                            </div>
+                            {form.notify_mode !== 'NONE' && (
+                                <div className="flex items-center gap-1.5 text-xs">
+                                    <span className="text-gray-400">푸시 시각:</span>
+                                    <input
+                                        type="time"
+                                        value={form.notify_time || '08:30'}
+                                        onChange={(e) => setForm({ ...form, notify_time: e.target.value })}
+                                        className="bg-gray-900 border border-gray-700 rounded-lg px-2 py-1 text-white text-xs"
+                                    />
+                                </div>
+                            )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            {[
+                                { value: 'NONE', label: '알림 없음' },
+                                { value: 'ON_DAY', label: '당일만 알림' },
+                                { value: 'DAILY_UNTIL', label: '등록일부터 당일까지 매일' },
+                            ].map((opt) => {
+                                const active = (form.notify_mode || 'NONE') === opt.value;
+                                return (
+                                    <button
+                                        key={opt.value}
+                                        type="button"
+                                        onClick={() => setForm({ ...form, notify_mode: opt.value })}
+                                        className={`px-3 py-2 rounded-lg text-xs font-semibold border text-center transition-colors ${
+                                            active
+                                                ? 'bg-amber-600/25 border-amber-500 text-amber-200'
+                                                : 'bg-gray-900/70 border-gray-800 text-gray-300 hover:bg-gray-800'
+                                        }`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {form.notify_mode === 'ON_DAY' && (
+                            <p className="text-[11px] text-gray-400">
+                                일정 당일 지정 시각에 참여 대상자에게 푸시 알림과 앱 상단 배너로 안내됩니다.
+                            </p>
+                        )}
+                        {form.notify_mode === 'DAILY_UNTIL' && (
+                            <p className="text-[11px] text-gray-400">
+                                등록일부터 일정 당일까지 평일(공휴일 제외) 및 일정 당일에 푸시 알림이 발송되며, 앱 상단 배너는 매일 표시됩니다.
+                            </p>
                         )}
                     </div>
 

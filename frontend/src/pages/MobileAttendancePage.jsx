@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useSSE } from '../hooks/useSSE';
 import api from '../lib/api';
@@ -50,15 +50,29 @@ const LiveClock = ({ userName }) => {
 const MobileAttendancePage = () => {
     const { user, logout } = useAuth();
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState(null);
     const [status, setStatus] = useState(null); // 'success' or 'error'
-    const [activeTab, setActiveTab] = useState('action'); // action, history
+    const [activeTab, setActiveTab] = useState(() => {
+        const tabParam = searchParams.get('tab');
+        return ['action', 'history', 'schedule'].includes(tabParam) ? tabParam : 'action';
+    }); // action, history, schedule
     const [attendanceRecords, setAttendanceRecords] = useState([]);
     const [summaryData, setSummaryData] = useState(null);
 
+    useEffect(() => {
+        const tabParam = searchParams.get('tab');
+        if (tabParam && ['action', 'history', 'schedule'].includes(tabParam) && tabParam !== activeTab) {
+            setActiveTab(tabParam);
+        }
+    }, [searchParams, activeTab]);
+
     const handleTabChange = (event, newValue) => {
         setActiveTab(newValue);
+        if (searchParams.get('tab')) {
+            setSearchParams({ tab: newValue }, { replace: true });
+        }
     };
 
     const handleClockAction = async (type) => {

@@ -36,6 +36,7 @@ import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
 import { useWorkOrderBadge } from '../contexts/WorkOrderBadgeContext';
 import usePushNotifications from '../hooks/usePushNotifications';
 import TodayDutyBanner from './TodayDutyBanner';
+import CalendarAlertBanner from './CalendarAlertBanner';
 import {
     wasOverlayJustPopped,
     wasProgrammaticPop,
@@ -385,6 +386,7 @@ const MobileLayout = () => {
                 boxSizing: 'border-box'
             }}>
                 <TodayDutyBanner userId={user?.id} variant="mobile" />
+                <CalendarAlertBanner userId={user?.id} variant="mobile" />
                 <Outlet />
             </Box>
 

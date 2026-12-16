@@ -1990,16 +1990,36 @@ async def startup_event():
                 await db.rollback()
                 print(f"Startup: delivery_histories tax_invoice_date migration failed (may already exist): {e}")
 
+            # calendar_events.notify_mode / notify_time 컬럼 추가 (일정 알림 옵션)
+            try:
+                if is_sqlite:
+                    ce_cols = await db.execute(text("PRAGMA table_info('calendar_events')"))
+                    ce_cols_list = [row[1] for row in ce_cols.fetchall()]
+                    if "notify_mode" not in ce_cols_list:
+                        await db.execute(text("ALTER TABLE calendar_events ADD COLUMN notify_mode VARCHAR(20) NOT NULL DEFAULT 'NONE'"))
+                    if "notify_time" not in ce_cols_list:
+                        await db.execute(text("ALTER TABLE calendar_events ADD COLUMN notify_time VARCHAR(10) NOT NULL DEFAULT '08:30'"))
+                    print("Startup: Checked calendar_events notify columns (SQLite)")
+                else:
+                    await db.execute(text("ALTER TABLE calendar_events ADD COLUMN IF NOT EXISTS notify_mode VARCHAR(20) NOT NULL DEFAULT 'NONE'"))
+                    await db.execute(text("ALTER TABLE calendar_events ADD COLUMN IF NOT EXISTS notify_time VARCHAR(10) NOT NULL DEFAULT '08:30'"))
+                    print("Startup: Checked calendar_events notify columns (Postgres)")
+                await db.commit()
+            except Exception as e:
+                await db.rollback()
+                print(f"Startup: calendar_events notify columns migration failed (may already exist): {e}")
+
 
     except Exception as e:
         print(f"Startup: DB initialization crashed: {e}")
 
-    # 서버 시작(콜드스타트/재기동) 직후 당일 미발송 공용관리 당번 알림 1회 즉시 체크
+    # 서버 시작(콜드스타트/재기동) 직후 당일 미발송 공용관리 당번 및 공유일정 알림 1회 즉시 체크
     try:
-        from app.core.scheduler import check_common_duties_and_notify
+        from app.core.scheduler import check_common_duties_and_notify, check_calendar_events_and_notify
         asyncio.create_task(check_common_duties_and_notify())
+        asyncio.create_task(check_calendar_events_and_notify())
     except Exception as e:
-        print(f"Startup: Initial duty notify check failed: {e}")
+        print(f"Startup: Initial duty/calendar notify check failed: {e}")
 
 
 

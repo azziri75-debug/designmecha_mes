@@ -7,6 +7,8 @@ import holidays
 from datetime import datetime
 from app.api.deps import AsyncSessionLocal
 from app.models.basics import Company, Staff, EmployeeTimeRecord, CommonDutyConfig, CommonDutySchedule
+from app.models.calendar import CalendarEvent, CalendarEventNotificationLog
+from app.models.notification import PushSubscription
 from app.models.approval import ApprovalDocument, ApprovalStep
 from app.utils.push import send_push_notification
 from app.core.timezone import now_kst
@@ -219,6 +221,123 @@ async def check_common_duties_and_notify():
             await db.commit()
 
 
+async def check_calendar_events_and_notify():
+    """
+    매 분마다 실행되어 알림 옵션이 설정된(ON_DAY / DAILY_UNTIL) 공유 캘린더 일정 중
+    지정 시각 이후 미발송 건을 대상자에게 웹 푸시 알림으로 발송합니다.
+    - ON_DAY: 일정 해당일 당일만 발송
+    - DAILY_UNTIL: 등록일부터 당일까지 매일 발송 (단, 푸시는 평일(공휴일 제외) 및 일정 당일에만 발송)
+    """
+    now = now_kst()
+    if now.hour >= 20:
+        return
+
+    today_date = now.date()
+    current_time_str = now.strftime("%H:%M")
+    is_weekend = now.weekday() > 4
+    is_holiday = today_date in kr_holidays
+
+    from app.api.endpoints.calendar import (
+        EVENT_CATEGORY_META,
+        _safe_int_ids,
+        resolve_event_alert_for_date,
+    )
+
+    async with AsyncSessionLocal() as db:
+        sub_staff_res = await db.execute(select(PushSubscription.staff_id).distinct())
+        subscribed_ids = {int(r[0]) for r in sub_staff_res.fetchall() if r[0] is not None}
+        if not subscribed_ids:
+            return
+
+        ev_res = await db.execute(
+            select(CalendarEvent).where(CalendarEvent.notify_mode.in_(["ON_DAY", "DAILY_UNTIL"]))
+        )
+        events = ev_res.scalars().all()
+        if not events:
+            return
+
+        staff_res = await db.execute(
+            select(Staff).where(Staff.is_active == True, Staff.id.in_(subscribed_ids))  # noqa: E712
+        )
+        active_subscribed_map = {s.id: s for s in staff_res.scalars().all()}
+        if not active_subscribed_map:
+            return
+
+        log_res = await db.execute(
+            select(CalendarEventNotificationLog.event_id, CalendarEventNotificationLog.staff_id).where(
+                CalendarEventNotificationLog.notify_date == today_date
+            )
+        )
+        sent_pairs = {(int(r[0]), int(r[1])) for r in log_res.fetchall()}
+
+        sent_any = False
+        for ev in events:
+            target_time = _normalize_hhmm(getattr(ev, "notify_time", None) or "08:30")
+            if current_time_str < target_time:
+                continue
+
+            alert_info = resolve_event_alert_for_date(ev, today_date)
+            if not alert_info:
+                continue
+
+            if (is_weekend or is_holiday) and not alert_info["is_event_day"]:
+                continue
+
+            if ev.is_all_staff:
+                target_staff_ids = list(active_subscribed_map.keys())
+            else:
+                pids = _safe_int_ids(ev.participant_ids)
+                target_staff_ids = [pid for pid in dict.fromkeys(pids) if pid in active_subscribed_map]
+
+            if not target_staff_ids:
+                continue
+
+            cat_label = EVENT_CATEGORY_META.get(ev.category, EVENT_CATEGORY_META["OTHER"])["label"]
+            d_day = alert_info["d_day"]
+            occ_dt = alert_info["occurrence_date"]
+
+            if d_day == 0:
+                title = f"[오늘 일정 · {cat_label}] {ev.title}"
+            else:
+                title = f"[일정 알림 D-{d_day} · {cat_label}] {ev.title}"
+
+            time_str = "종일" if (ev.is_all_day or not ev.start_time) else (
+                f"{ev.start_time}~{ev.end_time}" if ev.end_time else ev.start_time
+            )
+            body_parts = [f"{occ_dt.month}/{occ_dt.day}", time_str]
+            if ev.location:
+                body_parts.append(ev.location)
+            body = " · ".join(body_parts)
+
+            for sid in target_staff_ids:
+                if (ev.id, sid) in sent_pairs:
+                    continue
+                try:
+                    res_push = await send_push_notification(
+                        user_id=sid,
+                        title=title,
+                        body=body,
+                        url="/calendar",
+                    )
+                    if isinstance(res_push, dict) and res_push.get("sent", 0) > 0:
+                        db.add(
+                            CalendarEventNotificationLog(
+                                event_id=ev.id,
+                                staff_id=sid,
+                                notify_date=today_date,
+                                occurrence_date=occ_dt,
+                                sent_at=now,
+                            )
+                        )
+                        sent_pairs.add((ev.id, sid))
+                        sent_any = True
+                except Exception as e:
+                    print(f"[ERROR] Calendar event push failed (event={ev.id}, staff={sid}): {e}")
+
+        if sent_any:
+            await db.commit()
+
+
 def start_scheduler():
     if not scheduler.running:
         # 매 1분마다 실행 (0초에 실행)
@@ -239,6 +358,15 @@ def start_scheduler():
             max_instances=1,
             misfire_grace_time=30,
         )
+        # 공유 캘린더 일정 알림: 매 1분마다 체크 (ON_DAY / DAILY_UNTIL)
+        scheduler.add_job(
+            check_calendar_events_and_notify,
+            'cron',
+            minute='*',
+            coalesce=True,
+            max_instances=1,
+            misfire_grace_time=30,
+        )
         # 미결재 알림: 매 정각(0분) 마다 실행
         scheduler.add_job(
             check_pending_approvals_and_notify,
@@ -249,4 +377,4 @@ def start_scheduler():
             misfire_grace_time=60,
         )
         scheduler.start()
-        print("Backend: Scheduler started (Attendance Check, Duty Notify & Approval Reminder).")
+        print("Backend: Scheduler started (Attendance Check, Duty Notify, Calendar Events & Approval Reminder).")
