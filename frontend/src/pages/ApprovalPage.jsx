@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
@@ -83,6 +83,17 @@ const ApprovalPage = () => {
     const [filterStartDate, setFilterStartDate] = useState('');
     const [filterEndDate, setFilterEndDate] = useState('');
     const [filterAuthorId, setFilterAuthorId] = useState('');
+
+    const showAuthorFilter = !['MY_DRAFTS', 'WAITING_FOR_ME', 'MY_APPROVALS', 'MY_WAITING', 'MY_COMPLETED', 'MY_REJECTED'].includes(viewMode);
+
+    const sortedStaff = useMemo(() => {
+        return [...(staff || [])].sort((a, b) => {
+            const aActive = a.is_active !== false;
+            const bActive = b.is_active !== false;
+            if (aActive !== bActive) return aActive ? -1 : 1;
+            return (a.name || '').localeCompare(b.name || '', 'ko-KR');
+        });
+    }, [staff]);
 
     // Modal states
     const [showDocDetail, setShowDocDetail] = useState(false);
@@ -180,7 +191,7 @@ const ApprovalPage = () => {
             if (filterDocType) params.doc_type = filterDocType;
             if (filterStartDate) params.start_date = filterStartDate;
             if (filterEndDate) params.end_date = filterEndDate;
-            if (filterAuthorId) params.author_id = filterAuthorId;
+            if (showAuthorFilter && filterAuthorId) params.author_id = filterAuthorId;
 
             const docRes = await api.get('/approval/documents', {
                 params,
@@ -203,7 +214,7 @@ const ApprovalPage = () => {
             if (append) setLoadingMoreDocs(false);
             else setLoading(false);
         }
-    }, [viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId, documents.length]);
+    }, [viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId, showAuthorFilter, documents.length]);
 
     const fetchApprovalLines = useCallback(async () => {
         setLoading(true);
@@ -475,7 +486,35 @@ const ApprovalPage = () => {
                                     {Object.entries(DOC_TYPES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                                 </select>
                             </div>
-                            {/* ... more filters ... */}
+                            {showAuthorFilter && (
+                                <div className="space-y-1">
+                                    <label className="text-xs text-gray-400">작성자</label>
+                                    <select
+                                        className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm min-w-[160px]"
+                                        value={filterAuthorId}
+                                        onChange={(e) => setFilterAuthorId(e.target.value)}
+                                    >
+                                        <option value="">전체</option>
+                                        {sortedStaff.map((s) => (
+                                            <option key={s.id} value={s.id}>
+                                                {s.name}{s.role ? ` (${s.role})` : ''}{s.is_active === false ? ' [퇴사]' : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+                            {(filterDocType || (showAuthorFilter && filterAuthorId)) && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setFilterDocType('');
+                                        setFilterAuthorId('');
+                                    }}
+                                    className="px-3 py-2 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded text-xs font-medium border border-gray-600 transition-colors"
+                                >
+                                    초기화
+                                </button>
+                            )}
                         </Card>
 
                         <Card>
