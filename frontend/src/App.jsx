@@ -29,6 +29,7 @@ const ApprovalDraftPage = lazy(() => import('./components/ApprovalDraftPage'));
 const SettlementPage = lazy(() => import('./pages/SettlementPage'));
 const WeightCalculatorPage = lazy(() => import('./pages/WeightCalculatorPage'));
 const MobileInventoryPage = lazy(() => import('./pages/MobileInventoryPage'));
+const MobileTeamCalendar = lazy(() => import('./components/MobileTeamCalendar'));
 const CalendarPage = lazy(() => import('./pages/CalendarPage'));
 
 const PageLoader = () => (
@@ -109,6 +110,7 @@ const App = () => {
           <Route path="/mobile" element={<ProtectedRoute><MobileLayout /></ProtectedRoute>}>
             <Route path="work-logs" element={<MobileWorkLogPage />} />
             <Route path="attendance" element={<MobileAttendancePage />} />
+            <Route path="calendar" element={<MobileTeamCalendar />} />
             <Route path="inventory" element={<MobileInventoryPage />} />
           </Route>
           <Route path="/weight-calculator" element={<WeightCalculatorPage />} />

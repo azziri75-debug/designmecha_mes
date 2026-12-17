@@ -35,9 +35,9 @@ const MobileRedirectHandler = () => {
                 navigate('/mobile/work-logs?tab=0', { replace: true });
             }
 
-            // 공유 캘린더 접근 시 모바일 팀일정 탭으로 이동
+            // 공유 캘린더 접근 시 모바일 팀일정 페이지로 이동
             if (location.pathname === '/calendar') {
-                navigate('/mobile/attendance?tab=schedule', { replace: true });
+                navigate('/mobile/calendar', { replace: true });
             }
 
             // 대시보드 접근 시 모바일 홈(생산현황)으로 이동

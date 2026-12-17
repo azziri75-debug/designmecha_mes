@@ -30,6 +30,7 @@ import {
     BuildCircle as WorkOrderIcon,
     NotificationsActive as NotificationsActiveIcon,
     NotificationsOff as NotificationsOffIcon,
+    CalendarMonth as CalendarMonthIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../contexts/AuthContext';
 import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
@@ -108,8 +109,11 @@ const MobileLayout = () => {
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
+    const isCalendarPage = location.pathname.startsWith('/mobile/calendar');
+
     // Sync bottom navigation with current path
     const getActiveTab = () => {
+        if (isCalendarPage) return false;
         if (location.pathname.startsWith('/mobile/attendance')) return 4;
         if (location.pathname.startsWith('/mobile/inventory')) return 5;
         const tab = searchParams.get('tab');
@@ -326,6 +330,7 @@ const MobileLayout = () => {
                         )}
                         <Typography variant="h6" sx={{ fontWeight: 'bold', fontSize: '1.1rem', color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {(() => {
+                                if (isCalendarPage) return '팀 일정';
                                 const tab = getActiveTab();
                                 switch(tab) {
                                     case 0: return '생산현황';
@@ -339,7 +344,20 @@ const MobileLayout = () => {
                             })()}
                         </Typography>
                     </Box>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                        <IconButton
+                            size="small"
+                            onClick={() => (isCalendarPage ? scrollToTop() : navigateToTopTab('/mobile/calendar'))}
+                            title="팀 일정 (공유 캘린더)"
+                            aria-label="팀 일정"
+                            sx={{
+                                color: isCalendarPage ? '#ffffff' : '#2563eb',
+                                bgcolor: isCalendarPage ? '#2563eb' : 'rgba(37,99,235,0.1)',
+                                '&:hover': { bgcolor: isCalendarPage ? '#1d4ed8' : 'rgba(37,99,235,0.18)' },
+                            }}
+                        >
+                            <CalendarMonthIcon fontSize="small" />
+                        </IconButton>
                         <IconButton
                             size="small"
                             onClick={handlePushClick}

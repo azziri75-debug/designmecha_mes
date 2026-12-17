@@ -162,23 +162,9 @@ const EditDrawer = ({ open, stock, onClose, onSaved }) => {
 };
 
 /* ──────────────────────────────────────────────────────────
-   재고 카드 (더블탭 → 수정)
+   재고 카드 (싱글탭 → 수정, 컴팩트 레이아웃)
 ────────────────────────────────────────────────────────── */
 const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
-    const tapTimer = useRef(null);
-    const tapCount = useRef(0);
-
-    const handleTap = () => {
-        tapCount.current += 1;
-        if (tapCount.current === 1) {
-            tapTimer.current = setTimeout(() => { tapCount.current = 0; }, 300);
-        } else if (tapCount.current >= 2) {
-            clearTimeout(tapTimer.current);
-            tapCount.current = 0;
-            onEdit(stock);
-        }
-    };
-
     const itemType = stock.product?.item_type;
     const typeLabel = TYPE_MAP[itemType] || itemType || '-';
     const typeColor = TYPE_COLOR[itemType] || '#6b7280';
@@ -187,12 +173,13 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
 
     return (
         <Box
-            onClick={handleTap}
+            onClick={() => onEdit(stock)}
             sx={{
                 bgcolor: '#1e293b',
                 borderRadius: 2,
-                p: 2,
-                mb: 1.5,
+                px: 1.5,
+                py: 1.15,
+                mb: 1,
                 border: '1px solid #334155',
                 cursor: 'pointer',
                 '&:active': { opacity: 0.85 },
@@ -200,8 +187,8 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
             }}
         >
             {/* 상단: 구분 칩 + 품목명 + 수정 아이콘 */}
-            <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', mb: 0.5 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', flex: 1, mr: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.4 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0, flex: 1, mr: 1 }}>
                     <Chip
                         label={typeLabel}
                         size="small"
@@ -210,38 +197,44 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
                             color: typeColor,
                             border: `1px solid ${typeColor}55`,
                             fontWeight: 'bold',
-                            fontSize: '0.68rem',
-                            height: 20,
+                            fontSize: '0.65rem',
+                            height: 18,
+                            flexShrink: 0,
                         }}
                     />
-                    <Typography sx={{ color: 'white', fontWeight: 'bold', fontSize: '0.95rem', lineHeight: 1.3 }}>
+                    <Typography sx={{ color: 'white', fontWeight: 'bold', fontSize: '0.9rem', lineHeight: 1.25 }} noWrap>
                         {stock.product?.name || '-'}
                     </Typography>
                 </Box>
-                <EditIcon sx={{ color: '#475569', fontSize: 16, mt: 0.3, flexShrink: 0 }} />
+                <EditIcon sx={{ color: '#64748b', fontSize: 15, flexShrink: 0 }} />
             </Box>
 
-            {/* 규격 */}
-            <Typography sx={{ color: '#64748b', fontSize: '0.75rem', mb: 1.5, pl: 0.5 }}>
-                {stock.product?.specification || '규격 없음'}
-            </Typography>
-
-            {/* 고객사 */}
-            <Box sx={{ display: 'flex', alignItems: 'center', mb: 1.5 }}>
-                <Typography sx={{ color: '#94a3b8', fontSize: '0.75rem', mr: 1 }}>고객사</Typography>
-                <Typography sx={{ color: '#cbd5e1', fontSize: '0.78rem', fontWeight: 500 }}>
+            {/* 규격 · 고객사 1줄 */}
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.75, px: 0.25 }}>
+                <Typography sx={{ color: '#94a3b8', fontSize: '0.73rem', flex: 1 }} noWrap>
+                    {stock.product?.specification || '규격 없음'}
+                </Typography>
+                <Typography sx={{ color: '#cbd5e1', fontSize: '0.73rem', fontWeight: 500, flexShrink: 0, maxWidth: '42%' }} noWrap>
                     {partnerName}
                 </Typography>
             </Box>
 
-            {/* 재고 수치 */}
+            {/* 재고 수치 (가로 1줄 컴팩트) */}
             <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
-                <Box sx={{ bgcolor: '#0f172a', borderRadius: 1.5, p: 1.5, textAlign: 'center' }}>
-                    <Typography sx={{ color: '#64748b', fontSize: '0.7rem', mb: 0.5 }}>현재고</Typography>
+                <Box sx={{
+                    bgcolor: '#0f172a',
+                    borderRadius: 1.5,
+                    px: 1.25,
+                    py: 0.6,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                }}>
+                    <Typography sx={{ color: '#64748b', fontSize: '0.72rem' }}>현재고</Typography>
                     <Typography sx={{
                         color: currentQty > 0 ? '#f1f5f9' : '#64748b',
                         fontWeight: 'bold',
-                        fontSize: '1.2rem',
+                        fontSize: '0.98rem',
                     }}>
                         {currentQty.toLocaleString()}
                     </Typography>
@@ -249,13 +242,18 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
                 <Box sx={{
                     bgcolor: producingQty > 0 ? '#0c1a2e' : '#0f172a',
                     border: producingQty > 0 ? '1px solid #1e3a5f' : '1px solid transparent',
-                    borderRadius: 1.5, p: 1.5, textAlign: 'center',
+                    borderRadius: 1.5,
+                    px: 1.25,
+                    py: 0.6,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
                 }}>
-                    <Typography sx={{ color: '#64748b', fontSize: '0.7rem', mb: 0.5 }}>생산중</Typography>
+                    <Typography sx={{ color: '#64748b', fontSize: '0.72rem' }}>생산중</Typography>
                     <Typography sx={{
                         color: producingQty > 0 ? '#38bdf8' : '#475569',
                         fontWeight: 'bold',
-                        fontSize: '1.2rem',
+                        fontSize: '0.98rem',
                     }}>
                         {producingQty > 0 ? `+${producingQty.toLocaleString()}` : '-'}
                     </Typography>
@@ -534,7 +532,7 @@ const MobileInventoryPage = () => {
                     {loading ? '로딩 중...' : `총 ${stocks.length}건`}
                 </Typography>
                 <Typography sx={{ color: '#475569', fontSize: '0.75rem', ml: 'auto' }}>
-                    더블탭으로 수정
+                    탭하여 수정
                 </Typography>
             </Box>
 

@@ -13,9 +13,7 @@ import {
     ListBulletIcon,
     ArrowPathIcon,
     HomeIcon,
-    CalendarDaysIcon
 } from '@heroicons/react/24/outline';
-import MobileTeamCalendar from '../components/MobileTeamCalendar';
 
 import { 
     Tabs, 
@@ -35,12 +33,12 @@ const LiveClock = ({ userName }) => {
     }, []);
 
     return (
-        <div className="text-center space-y-2 animate-in fade-in slide-in-from-bottom-4 duration-700">
-            <p className="text-slate-500 text-sm font-medium">반갑습니다, <span className="text-slate-900 font-bold">{userName}님</span></p>
-            <div className="text-5xl font-black tracking-tighter text-slate-900 tabular-nums">
+        <div className="text-center space-y-1 animate-in fade-in slide-in-from-bottom-4 duration-700">
+            <p className="text-slate-500 text-xs font-medium">반갑습니다, <span className="text-slate-900 font-bold">{userName}님</span></p>
+            <div className="text-4xl font-black tracking-tighter text-slate-900 tabular-nums">
                 {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </div>
-            <p className="text-slate-400 text-sm">
+            <p className="text-slate-400 text-xs">
                 {currentTime.toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })}
             </p>
         </div>
@@ -56,17 +54,21 @@ const MobileAttendancePage = () => {
     const [status, setStatus] = useState(null); // 'success' or 'error'
     const [activeTab, setActiveTab] = useState(() => {
         const tabParam = searchParams.get('tab');
-        return ['action', 'history', 'schedule'].includes(tabParam) ? tabParam : 'action';
-    }); // action, history, schedule
+        return ['action', 'history'].includes(tabParam) ? tabParam : 'action';
+    }); // action, history
     const [attendanceRecords, setAttendanceRecords] = useState([]);
     const [summaryData, setSummaryData] = useState(null);
 
     useEffect(() => {
         const tabParam = searchParams.get('tab');
-        if (tabParam && ['action', 'history', 'schedule'].includes(tabParam) && tabParam !== activeTab) {
+        if (tabParam === 'schedule') {
+            navigate('/mobile/calendar', { replace: true });
+            return;
+        }
+        if (tabParam && ['action', 'history'].includes(tabParam) && tabParam !== activeTab) {
             setActiveTab(tabParam);
         }
-    }, [searchParams, activeTab]);
+    }, [searchParams, activeTab, navigate]);
 
     const handleTabChange = (event, newValue) => {
         setActiveTab(newValue);
@@ -168,61 +170,58 @@ const MobileAttendancePage = () => {
                 >
                     <Tab label="출퇴근 기록" value="action" />
                     <Tab label="나의 기록/연차" value="history" />
-                    <Tab label="팀 일정" value="schedule" icon={<CalendarDaysIcon style={{width:16,height:16}}/>} iconPosition="start" />
                 </Tabs>
             </MuiBox>
 
             {activeTab === 'action' ? (
-                <main className="flex flex-col items-center justify-center px-6 py-8 space-y-8">
+                <main className="flex flex-col items-center justify-center px-5 py-4 space-y-4">
                     {/* User Info & Clock */}
                     <LiveClock userName={user?.name} />
 
                     {/* Status Message Display */}
-                    <div className={`h-20 flex items-center justify-center w-full transition-all duration-300 ${message ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}>
-                        {message && (
-                            <div className={`flex items-center space-x-2 px-6 py-3 rounded-2xl border ${status === 'success'
+                    {message && (
+                        <div className="flex items-center justify-center w-full transition-all duration-300">
+                            <div className={`flex items-center space-x-2 px-5 py-2.5 rounded-2xl border ${status === 'success'
                                 ? 'bg-emerald-50 border-emerald-100 text-emerald-700'
                                 : 'bg-red-50 border-red-100 text-red-700'
                                 } shadow-sm active:scale-95 transition-transform`}>
                                 {status === 'success' ? (
-                                    <CheckCircleIcon className="w-6 h-6 animate-bounce" />
+                                    <CheckCircleIcon className="w-5 h-5 animate-bounce" />
                                 ) : (
-                                    <ExclamationCircleIcon className="w-6 h-6 animate-pulse" />
+                                    <ExclamationCircleIcon className="w-5 h-5 animate-pulse" />
                                 )}
-                                <span className="text-lg font-bold">{message}</span>
+                                <span className="text-base font-bold">{message}</span>
                             </div>
-                        )}
-                    </div>
+                        </div>
+                    )}
 
                     {/* Action Buttons */}
-                    <div className="grid grid-cols-1 gap-6 w-full max-w-sm">
+                    <div className="grid grid-cols-1 gap-3.5 w-full max-w-sm">
                         <button
                             disabled={loading}
                             onClick={() => handleClockAction('IN')}
-                            className={`group relative overflow-hidden h-40 rounded-3xl transition-all duration-300 transform active:scale-95 flex flex-col items-center justify-center space-y-2 shadow-xl ${loading ? 'bg-slate-200 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-indigo-600 hover:shadow-blue-200 active:shadow-inner'
+                            className={`group relative overflow-hidden h-32 rounded-2xl transition-all duration-300 transform active:scale-95 flex flex-col items-center justify-center space-y-1.5 shadow-xl ${loading ? 'bg-slate-200 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-indigo-600 hover:shadow-blue-200 active:shadow-inner'
                                 }`}
                         >
                             <div className="absolute inset-0 bg-white/20 opacity-0 group-active:opacity-100 transition-opacity" />
-                            <ClockIcon className={`w-12 h-12 text-white ${loading ? 'animate-spin' : ''}`} />
-                            <span className="text-2xl font-black text-white tracking-widest">출근하기</span>
-                            <div className="absolute bottom-4 text-white/60 text-xs font-medium">WORK START</div>
+                            <ClockIcon className={`w-10 h-10 text-white ${loading ? 'animate-spin' : ''}`} />
+                            <span className="text-xl font-black text-white tracking-widest">출근하기</span>
+                            <div className="absolute bottom-2.5 text-white/60 text-[11px] font-medium">WORK START</div>
                         </button>
 
                         <button
                             disabled={loading}
                             onClick={() => handleClockAction('OUT')}
-                            className={`group relative overflow-hidden h-40 rounded-3xl transition-all duration-300 transform active:scale-95 flex flex-col items-center justify-center space-y-2 shadow-xl ${loading ? 'bg-slate-200 cursor-not-allowed' : 'bg-gradient-to-br from-orange-500 to-red-600 hover:shadow-orange-200 active:shadow-inner'
+                            className={`group relative overflow-hidden h-32 rounded-2xl transition-all duration-300 transform active:scale-95 flex flex-col items-center justify-center space-y-1.5 shadow-xl ${loading ? 'bg-slate-200 cursor-not-allowed' : 'bg-gradient-to-br from-orange-500 to-red-600 hover:shadow-orange-200 active:shadow-inner'
                                 }`}
                         >
                             <div className="absolute inset-0 bg-white/20 opacity-0 group-active:opacity-100 transition-opacity" />
-                            <ArrowRightOnRectangleIcon className={`w-12 h-12 text-white ${loading ? 'animate-spin' : ''}`} />
-                            <span className="text-2xl font-black text-white tracking-widest">퇴근하기</span>
-                            <div className="absolute bottom-4 text-white/60 text-xs font-medium">WORK FINISH</div>
+                            <ArrowRightOnRectangleIcon className={`w-10 h-10 text-white ${loading ? 'animate-spin' : ''}`} />
+                            <span className="text-xl font-black text-white tracking-widest">퇴근하기</span>
+                            <div className="absolute bottom-2.5 text-white/60 text-[11px] font-medium">WORK FINISH</div>
                         </button>
                     </div>
                 </main>
-            ) : activeTab === 'schedule' ? (
-                <MobileTeamCalendar />
             ) : (
                 <main className="flex-1 flex flex-col px-6 py-6 space-y-6 overflow-y-auto">
                     {/* Attendance Summary Grid */}

@@ -67,7 +67,7 @@ const CalendarAlertBanner = ({ userId, variant = 'desktop' }) => {
 
     const handleNavigate = () => {
         if (variant === 'mobile') {
-            navigate('/mobile/attendance?tab=schedule');
+            navigate('/mobile/calendar');
         } else {
             navigate('/calendar');
         }
