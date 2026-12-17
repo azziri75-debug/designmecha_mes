@@ -635,3 +635,12 @@ html.light-mode .mes-chatbot-root textarea {
         color: #ffffff !important;
     }
 }
+
+/* 모바일 터치 피드백 보강 */
+@media (hover: none) and (pointer: coarse) {
+    .MuiButtonBase-root:not(.Mui-disabled):active,
+    [data-haptic]:active {
+        transform: scale(0.97);
+        transition: transform 0.08s ease;
+    }
+}

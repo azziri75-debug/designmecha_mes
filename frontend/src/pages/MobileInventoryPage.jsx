@@ -17,6 +17,7 @@ import api from '../lib/api';
 import useSSE from '../hooks/useSSE';
 import useOverlayBack from '../hooks/useOverlayBack';
 import { getCached, setCached, invalidateCache, MASTER_TTL_MS, LIST_TTL_MS } from '../lib/mobileCache';
+import { hapticSuccess, hapticError } from '../lib/haptics';
 
 const INVENTORY_PAGE_SIZE = 30;
 
@@ -56,9 +57,11 @@ const EditDrawer = ({ open, stock, onClose, onSaved }) => {
             await api.put(`/inventory/stocks/${stock.product_id}`, {
                 current_quantity: Number(currentQty),
             });
+            hapticSuccess();
             onSaved();
             onClose();
         } catch (e) {
+            hapticError();
             alert('수정 실패: ' + (e.response?.data?.detail || e.message));
         } finally {
             setLoading(false);
@@ -173,6 +176,7 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
 
     return (
         <Box
+            data-haptic="light"
             onClick={() => onEdit(stock)}
             sx={{
                 bgcolor: '#1e293b',

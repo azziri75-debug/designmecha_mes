@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSSE } from '../hooks/useSSE';
 import api from '../lib/api';
 import { getCached, setCached, invalidateCache, LIST_TTL_MS } from '../lib/mobileCache';
+import { hapticSuccess, hapticError } from '../lib/haptics';
 import {
     ArrowLeftIcon,
     ArrowRightOnRectangleIcon,
@@ -91,9 +92,11 @@ const MobileAttendancePage = () => {
 
             setMessage(`${timeStr} ${actionLabel} 완료`);
             setStatus('success');
+            hapticSuccess();
             invalidateCache('attendance:history:');
         } catch (err) {
             console.error('Attendance API Error:', err);
+            hapticError();
             setMessage(err.response?.data?.detail || '기록 실패. 다시 시도해 주세요.');
             setStatus('error');
         } finally {
@@ -199,6 +202,7 @@ const MobileAttendancePage = () => {
                     <div className="grid grid-cols-1 gap-3.5 w-full max-w-sm">
                         <button
                             disabled={loading}
+                            data-haptic="medium"
                             onClick={() => handleClockAction('IN')}
                             className={`group relative overflow-hidden h-32 rounded-2xl transition-all duration-300 transform active:scale-95 flex flex-col items-center justify-center space-y-1.5 shadow-xl ${loading ? 'bg-slate-200 cursor-not-allowed' : 'bg-gradient-to-br from-blue-500 to-indigo-600 hover:shadow-blue-200 active:shadow-inner'
                                 }`}
@@ -211,6 +215,7 @@ const MobileAttendancePage = () => {
 
                         <button
                             disabled={loading}
+                            data-haptic="medium"
                             onClick={() => handleClockAction('OUT')}
                             className={`group relative overflow-hidden h-32 rounded-2xl transition-all duration-300 transform active:scale-95 flex flex-col items-center justify-center space-y-1.5 shadow-xl ${loading ? 'bg-slate-200 cursor-not-allowed' : 'bg-gradient-to-br from-orange-500 to-red-600 hover:shadow-orange-200 active:shadow-inner'
                                 }`}

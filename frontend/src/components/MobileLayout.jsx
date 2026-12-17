@@ -38,6 +38,7 @@ import { useWorkOrderBadge } from '../contexts/WorkOrderBadgeContext';
 import usePushNotifications from '../hooks/usePushNotifications';
 import TodayDutyBanner from './TodayDutyBanner';
 import CalendarAlertBanner from './CalendarAlertBanner';
+import { initGlobalMobileHaptics } from '../lib/haptics';
 import {
     wasOverlayJustPopped,
     wasProgrammaticPop,
@@ -104,6 +105,8 @@ const MobileLayout = () => {
         window.addEventListener('scroll', handleScroll, { passive: true });
         return () => window.removeEventListener('scroll', handleScroll);
     }, [handleScroll]);
+
+    useEffect(() => initGlobalMobileHaptics(), []);
 
     const scrollToTop = () => {
         window.scrollTo({ top: 0, behavior: 'smooth' });

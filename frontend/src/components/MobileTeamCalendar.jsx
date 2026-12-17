@@ -387,6 +387,7 @@ const MobileTeamCalendar = () => {
               return (
                 <div
                   key={dateStr}
+                  data-haptic="light"
                   onClick={() => setSelectedDate(isSelected ? null : dateStr)}
                   style={{
                     minHeight: 58,
@@ -737,6 +738,7 @@ const MobileTeamCalendar = () => {
             {LAYERS.map((layer) => (
               <div
                 key={layer.key}
+                data-haptic="light"
                 onClick={() => toggleLayer(layer.key)}
                 style={{
                   background: `${layer.color}18`,
