@@ -225,6 +225,7 @@ const Dashboard = () => {
     const navigate = useNavigate();
     const currentYear = new Date().getFullYear();
     const [selectedYear, setSelectedYear] = useState(currentYear);
+    const [exchangeRate, setExchangeRate] = useState(1350);
     const [loading, setLoading] = useState(true);
     const [summary, setSummary] = useState(null);
     const [mySchedule, setMySchedule] = useState(null);
@@ -245,19 +246,27 @@ const Dashboard = () => {
 
     useEffect(() => {
         setMounted(true);
+        fetch('https://open.er-api.com/v6/latest/USD')
+            .then(r => r.json())
+            .then(j => {
+                if (j?.result === 'success' && j?.rates?.KRW) {
+                    setExchangeRate(Math.round(j.rates.KRW));
+                }
+            })
+            .catch(() => {});
     }, []);
 
-    const fetchSummary = useCallback(async (yr = selectedYear) => {
+    const fetchSummary = useCallback(async (yr = selectedYear, rate = exchangeRate) => {
         setLoading(true);
         try {
-            const res = await api.get('/dashboard/summary', { params: { year: yr } });
+            const res = await api.get('/dashboard/summary', { params: { year: yr, exchange_rate: rate } });
             setSummary(res.data);
         } catch (err) {
             console.error('Failed to fetch dashboard summary:', err);
         } finally {
             setLoading(false);
         }
-    }, [selectedYear]);
+    }, [selectedYear, exchangeRate]);
 
     const fetchMySchedule = useCallback(async () => {
         setScheduleLoading(true);
@@ -272,8 +281,8 @@ const Dashboard = () => {
     }, []);
 
     useEffect(() => {
-        fetchSummary(selectedYear);
-    }, [fetchSummary, selectedYear]);
+        fetchSummary(selectedYear, exchangeRate);
+    }, [fetchSummary, selectedYear, exchangeRate]);
 
     useEffect(() => {
         fetchMySchedule();
@@ -364,7 +373,13 @@ const Dashboard = () => {
                     <h1 className="text-2xl font-extrabold text-white tracking-tight">대시보드</h1>
                     <p className="text-sm text-gray-500 mt-0.5">{todayStr()}</p>
                 </div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                    <span
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-700/50 text-amber-300 text-xs font-semibold tabular-nums"
+                        title="수출(USD) 수주·매출 원화 환산 적용 환율"
+                    >
+                        1 USD = {exchangeRate.toLocaleString('ko-KR')}원
+                    </span>
                     <select
                         value={selectedYear}
                         onChange={(e) => setSelectedYear(Number(e.target.value))}

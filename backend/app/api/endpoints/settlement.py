@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func, extract, and_, String, case
+from sqlalchemy import func, extract, and_, or_, String, case
 from typing import List, Optional, Dict, Any
 from datetime import date
 
@@ -125,7 +125,7 @@ async def get_settlement_sales(
      .join(Product, SalesOrderItem.product_id == Product.id)\
      .where(
          SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
-         DeliveryHistory.statement_json.isnot(None),
+         or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
          get_month_filter(EFFECTIVE_SALES_DATE, year, month)
      )
 
@@ -588,7 +588,7 @@ async def get_chart_summary(
             .join(Product, SalesOrderItem.product_id == Product.id)
             .where(
                 SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
-                DeliveryHistory.statement_json.isnot(None)
+                or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True)  # noqa: E712
             )
         ), EFFECTIVE_SALES_DATE
     ))
@@ -807,7 +807,7 @@ async def get_chart_summary(
         .join(Partner, SalesOrder.partner_id == Partner.id)
         .where(
             SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
-            DeliveryHistory.statement_json.isnot(None)
+            or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True)  # noqa: E712
         ),
         EFFECTIVE_SALES_DATE
     ))
@@ -1023,7 +1023,7 @@ async def _aggregate_accounting(
                 .join(Product, SalesOrderItem.product_id == Product.id)
                 .where(
                     SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
-                    DeliveryHistory.statement_json.isnot(None),
+                    or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
                     Product.group_id.in_(rnd_grp_ids),
                     EFFECTIVE_SALES_DATE.is_not(None),
                 )
@@ -1183,7 +1183,7 @@ async def _get_system_sales_total_krw(
         .join(Product, SalesOrderItem.product_id == Product.id)
         .where(
             SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
-            DeliveryHistory.statement_json.isnot(None),
+            or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
             EFFECTIVE_SALES_DATE.is_not(None),
             get_month_filter(EFFECTIVE_SALES_DATE, year, month),
         )
@@ -1371,7 +1371,7 @@ async def get_annual_analysis(
         .outerjoin(Product, SalesOrderItem.product_id == Product.id)
         .where(
             SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
-            DeliveryHistory.statement_json.isnot(None),
+            or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
             EFFECTIVE_SALES_DATE.is_not(None),
             s_yr_expr.in_(target_years),
         )

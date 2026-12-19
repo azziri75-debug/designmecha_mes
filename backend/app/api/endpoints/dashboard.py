@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
-from sqlalchemy import func, extract, cast, String, or_, and_
+from sqlalchemy import func, extract, cast, String, or_, and_, case
 from datetime import datetime, date, timedelta
 from typing import Dict, Any, Optional, List
 
@@ -94,16 +94,23 @@ def _build_group_breakdown(
 @router.get("/summary")
 async def get_dashboard_summary(
     year: Optional[int] = Query(None),
+    exchange_rate: float = Query(default=1350.0, gt=0, description="USD→KRW 환율"),
     db: AsyncSession = Depends(get_db),
     current_user: Staff = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """대시보드 통합 요약 조회 (SQL 집계 기반 단건 API)"""
+    """대시보드 통합 요약 조회 (SQL 집계 기반 단건 API, 수출 USD→KRW 환산 포함)"""
     now = now_kst()
     target_year = year or now.year
     target_month = now.month if target_year == now.year else 12
     year_start = date(target_year, 1, 1)
     year_end = date(target_year, 12, 31)
     today = now.date()
+
+    def krw_expr(amount_expr, currency_col):
+        return case(
+            (func.upper(func.coalesce(currency_col, "KRW")) == "USD", amount_expr * exchange_rate),
+            else_=amount_expr,
+        )
 
     # 1. 사업부(대그룹) 및 그룹 매핑 로드
     pg_rows = (await db.execute(
@@ -131,13 +138,14 @@ async def get_dashboard_summary(
     monthly_order: Dict[int, Dict[Optional[int], float]] = {m: {} for m in range(1, 13)}
     monthly_sales: Dict[int, Dict[Optional[int], float]] = {m: {} for m in range(1, 13)}
 
-    # 2. 수주금액 집계 (월 x 품목그룹, 취소 제외, SalesOrderItem 단가*수량 기준)
+    # 2. 수주금액 집계 (월 x 품목그룹, 취소 제외, SalesOrderItem 단가*수량 기준, USD→KRW 환산)
     order_month_expr = extract("month", SalesOrder.order_date)
+    order_amt_krw = krw_expr(SalesOrderItem.quantity * SalesOrderItem.unit_price, SalesOrderItem.currency)
     order_agg_stmt = (
         select(
             order_month_expr.label("m"),
             Product.group_id.label("group_id"),
-            func.coalesce(func.sum(SalesOrderItem.quantity * SalesOrderItem.unit_price), 0.0).label("amt"),
+            func.coalesce(func.sum(order_amt_krw), 0.0).label("amt"),
         )
         .select_from(SalesOrder)
         .join(SalesOrderItem, SalesOrder.id == SalesOrderItem.order_id)
@@ -157,13 +165,14 @@ async def get_dashboard_summary(
         major_id = group_to_major.get(gid) if gid else None
         monthly_order[m_int][major_id] = monthly_order[m_int].get(major_id, 0.0) + float(amt or 0.0)
 
-    # 3. 매출액 집계 (settlement.py 기준: 납품완료 + 명세서 발행 부분납품, 세금계산서 발행일 우선)
+    # 3. 매출액 집계 (settlement.py 기준: 납품완료 + 명세서 발행/수출 부분납품, 세금계산서 발행일 우선, USD→KRW 환산)
     sales_month_expr = extract("month", EFFECTIVE_SALES_DATE)
+    sales_amt_krw = krw_expr(DeliveryHistoryItem.quantity * SalesOrderItem.unit_price, SalesOrderItem.currency)
     sales_comp_stmt = (
         select(
             sales_month_expr.label("m"),
             Product.group_id.label("group_id"),
-            func.coalesce(func.sum(DeliveryHistoryItem.quantity * SalesOrderItem.unit_price), 0.0).label("amt"),
+            func.coalesce(func.sum(sales_amt_krw), 0.0).label("amt"),
         )
         .select_from(DeliveryHistory)
         .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
@@ -189,8 +198,9 @@ async def get_dashboard_summary(
         select(
             extract("month", EFFECTIVE_SALES_DATE).label("m"),
             Product.group_id.label("group_id"),
-            (DeliveryHistoryItem.quantity * SalesOrderItem.unit_price).label("amt"),
+            sales_amt_krw.label("amt"),
             DeliveryHistory.statement_json.label("stmt_json"),
+            DeliveryHistory.is_export.label("is_export"),
         )
         .select_from(DeliveryHistory)
         .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
@@ -199,14 +209,14 @@ async def get_dashboard_summary(
         .outerjoin(Product, SalesOrderItem.product_id == Product.id)
         .where(
             SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
-            DeliveryHistory.statement_json.is_not(None),
+            or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
             EFFECTIVE_SALES_DATE.is_not(None),
             EFFECTIVE_SALES_DATE >= year_start,
             EFFECTIVE_SALES_DATE <= year_end,
         )
     )
-    for m_val, gid, amt, stmt_json in (await db.execute(sales_partial_stmt)).all():
-        if isinstance(stmt_json, dict) and set(stmt_json.keys()) == {"extra_statements"}:
+    for m_val, gid, amt, stmt_json, is_export in (await db.execute(sales_partial_stmt)).all():
+        if (not is_export) and isinstance(stmt_json, dict) and set(stmt_json.keys()) == {"extra_statements"}:
             continue
         if not m_val:
             continue
@@ -610,13 +620,14 @@ async def get_dashboard_summary(
         for o in urgent_res
     ]
 
-    # 10. 발주 TOP 5 거래처 (당해연도 수주 기준)
+    # 10. 발주 TOP 5 거래처 (당해연도 수주 기준, USD→KRW 환산)
     top_cust_rows = (await db.execute(
         select(
             Partner.name,
-            func.coalesce(func.sum(SalesOrder.total_amount), 0.0).label("revenue"),
+            func.coalesce(func.sum(order_amt_krw), 0.0).label("revenue"),
         )
         .select_from(SalesOrder)
+        .join(SalesOrderItem, SalesOrder.id == SalesOrderItem.order_id)
         .join(Partner, SalesOrder.partner_id == Partner.id)
         .where(
             SalesOrder.status != OrderStatus.CANCELLED,
@@ -625,7 +636,7 @@ async def get_dashboard_summary(
             SalesOrder.order_date <= year_end,
         )
         .group_by(Partner.id, Partner.name)
-        .order_by(func.sum(SalesOrder.total_amount).desc())
+        .order_by(func.sum(order_amt_krw).desc())
         .limit(5)
     )).all()
     top_customers = [
@@ -699,6 +710,7 @@ async def get_dashboard_summary(
     return {
         "year": target_year,
         "month": target_month,
+        "exchange_rate": exchange_rate,
         "available_years": sorted(year_set, reverse=True),
         "major_groups": major_groups,
         "financial": financial,
