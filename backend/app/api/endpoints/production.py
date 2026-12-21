@@ -3196,6 +3196,7 @@ async def get_worker_performance_details(
     worker_id: int,
     start_date: Union[date, None] = None,
     end_date: Union[date, None] = None,
+    lite: bool = True,
     db: AsyncSession = Depends(deps.get_db),
     current_user: Staff = Depends(deps.get_current_user),
 ) -> Any:
@@ -3207,30 +3208,56 @@ async def get_worker_performance_details(
     if current_user.user_type != "ADMIN" and worker_id != current_user.id:
         raise HTTPException(status_code=403, detail="타인의 실적을 조회할 권한이 없습니다.")
 
+    if lite:
+        plan_item_load = selectinload(WorkLogItem.plan_item).options(
+            selectinload(ProductionPlanItem.product).options(
+                noload(Product.standard_processes),
+                noload(Product.bom_items),
+                noload(Product.price_history),
+            ),
+            noload(ProductionPlanItem.purchase_items),
+            noload(ProductionPlanItem.outsourcing_items),
+            selectinload(ProductionPlanItem.plan).options(
+                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner).options(noload(Partner.contacts)),
+                selectinload(ProductionPlan.stock_production).options(
+                    selectinload(StockProduction.product).options(
+                        noload(Product.standard_processes),
+                        noload(Product.bom_items),
+                        noload(Product.price_history),
+                    ),
+                    selectinload(StockProduction.partner).options(noload(Partner.contacts)),
+                ),
+                selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner).options(noload(Partner.contacts)),
+            ),
+        )
+    else:
+        plan_item_load = selectinload(WorkLogItem.plan_item).options(
+            selectinload(ProductionPlanItem.product).options(
+                selectinload(Product.standard_processes).selectinload(ProductProcess.process),
+                selectinload(Product.bom_items).selectinload(BOM.child_product),
+                selectinload(Product.price_history),
+            ),
+            selectinload(ProductionPlanItem.equipment),
+            selectinload(ProductionPlanItem.worker),
+            selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
+            selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
+            selectinload(ProductionPlanItem.plan).options(
+                selectinload(ProductionPlan.order).selectinload(SalesOrder.partner).selectinload(Partner.contacts),
+                selectinload(ProductionPlan.stock_production).options(
+                    selectinload(StockProduction.product),
+                    selectinload(StockProduction.partner).selectinload(Partner.contacts),
+                ),
+                selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner).selectinload(Partner.contacts),
+            ),
+        )
+
     stmt = (
         select(WorkLogItem)
         .join(WorkLog, WorkLogItem.work_log_id == WorkLog.id)
         .options(
             selectinload(WorkLogItem.work_log),
             selectinload(WorkLogItem.worker),
-            selectinload(WorkLogItem.plan_item).options(
-                selectinload(ProductionPlanItem.product).options(
-                    selectinload(Product.standard_processes).selectinload(ProductProcess.process),
-                    selectinload(Product.bom_items).selectinload(BOM.child_product),
-                ),
-                selectinload(ProductionPlanItem.equipment),
-                selectinload(ProductionPlanItem.worker),
-                selectinload(ProductionPlanItem.purchase_items).selectinload(PurchaseOrderItem.purchase_order),
-                selectinload(ProductionPlanItem.outsourcing_items).selectinload(OutsourcingOrderItem.outsourcing_order),
-                selectinload(ProductionPlanItem.plan).options(
-                    selectinload(ProductionPlan.order).selectinload(SalesOrder.partner),
-                    selectinload(ProductionPlan.stock_production).options(
-                        selectinload(StockProduction.product),
-                        selectinload(StockProduction.partner),
-                    ),
-                    selectinload(ProductionPlan.stock_production_order).selectinload(StockProductionOrder.partner)
-                )
-            )
+            plan_item_load,
         )
         .where(WorkLogItem.worker_id == worker_id)
     )

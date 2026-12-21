@@ -274,7 +274,11 @@ const WorkLogPage = () => {
                 let orderNo = '-';
                 if (plan?.order?.order_no) orderNo = `[수주] ${plan.order.order_no}`;
                 else if (plan?.stock_production?.production_no) orderNo = `[재고] ${plan.stock_production.production_no}`;
-                const partner = plan?.order?.partner?.name || plan?.stock_production?.partner?.name || '-';
+                else if (plan?.stock_production_order?.order_no) orderNo = `[재고] ${plan.stock_production_order.order_no}`;
+                const partner = plan?.order?.partner?.name
+                    || plan?.stock_production?.partner?.name
+                    || plan?.stock_production_order?.partner?.name
+                    || '-';
                 const qty = item.good_quantity || 0;
                 const price = item.unit_price || 0;
                 return [
@@ -705,18 +709,22 @@ const PerformanceRow = ({ row, onUpdate, startDate, endDate }) => {
     const [open, setOpen] = useState(false);
     const [details, setDetails] = useState([]);
     const [loadingDetails, setLoadingDetails] = useState(false);
+    const [detailError, setDetailError] = useState(null);
 
     const fetchDetails = async () => {
         setLoadingDetails(true);
+        setDetailError(null);
         try {
             const params = new URLSearchParams();
             if (startDate) params.append('start_date', startDate);
             if (endDate) params.append('end_date', endDate);
 
             const res = await api.get(`/production/performance/workers/${row.worker_id}/details?${params.toString()}`);
-            setDetails(res.data);
+            setDetails(Array.isArray(res.data) ? res.data : []);
         } catch (error) {
             console.error("Failed to fetch performance details", error);
+            setDetails([]);
+            setDetailError(error.response?.data?.detail || '상세 내역을 불러오는 중 오류가 발생했습니다.');
         } finally {
             setLoadingDetails(false);
         }
@@ -736,7 +744,7 @@ const PerformanceRow = ({ row, onUpdate, startDate, endDate }) => {
                 onClick={() => setOpen(!open)}
             >
                 <td className="px-4 py-4 w-[50px] text-center">
-                    <IconButton size="small">
+                    <IconButton size="small" sx={{ color: '#9ca3af' }}>
                         {open ? <KeyboardArrowUp /> : <KeyboardArrowDown />}
                     </IconButton>
                 </td>
@@ -773,6 +781,8 @@ const PerformanceRow = ({ row, onUpdate, startDate, endDate }) => {
                                     <tbody className="divide-y divide-gray-700 text-gray-300">
                                         {loadingDetails ? (
                                             <tr><td colSpan={12} className="px-3 py-8 text-center text-gray-400 animate-pulse">데이터 로딩 중...</td></tr>
+                                        ) : detailError ? (
+                                            <tr><td colSpan={12} className="px-3 py-8 text-center text-red-400">{detailError}</td></tr>
                                         ) : details.length === 0 ? (
                                             <tr><td colSpan={12} className="px-3 py-8 text-center text-gray-500">조회된 상세 내역이 없습니다.</td></tr>
                                         ) : (
@@ -808,6 +818,7 @@ const PerformanceDetailRow = ({ item, onUpdate }) => {
     if (!isInternal) {
         if (plan?.order?.order_no) orderNo = plan.order.order_no;
         else if (plan?.stock_production?.production_no) orderNo = plan.stock_production.production_no;
+        else if (plan?.stock_production_order?.order_no) orderNo = plan.stock_production_order.order_no;
     }
 
     const handleSave = async () => {
@@ -829,6 +840,7 @@ const PerformanceDetailRow = ({ item, onUpdate }) => {
 
     const perfPartnerName = plan?.order?.partner?.name
         || plan?.stock_production?.partner?.name
+        || plan?.stock_production_order?.partner?.name
         || '-';
 
     // 첨부파일 파싱 — 공정별(item.attachment_file) 우선, 없으면 work_log 헤더 fallback
