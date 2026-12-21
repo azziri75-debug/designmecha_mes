@@ -77,6 +77,7 @@ class PurchaseOrderUpdate(BaseModel):
     partner_id: Optional[int] = None
     order_date: Optional[date] = None
     delivery_date: Optional[date] = None
+    actual_delivery_date: Optional[date] = None
     note: Optional[str] = None
     status: Optional[PurchaseStatus] = None
     purchase_type: Optional[str] = None
@@ -158,6 +159,7 @@ class OutsourcingOrderUpdate(BaseModel):
     partner_id: Optional[int] = None
     order_date: Optional[date] = None
     delivery_date: Optional[date] = None
+    actual_delivery_date: Optional[date] = None
     note: Optional[str] = None
     status: Optional[OutsourcingStatus] = None
     attachment_file: Optional[Any] = None

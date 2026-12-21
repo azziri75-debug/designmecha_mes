@@ -1251,6 +1251,27 @@ const PurchasePage = ({ type }) => {
 };
 
 const PurchaseOrderRow = ({ order, type, expanded, onToggle, onEdit, onDelete, onComplete, onApproval, onOpenFiles, onRefresh, onOpenSheet, readonly }) => {
+    const [editingActualDate, setEditingActualDate] = useState(false);
+    const [actualDateValue, setActualDateValue] = useState(order.actual_delivery_date || '');
+    const [savingActualDate, setSavingActualDate] = useState(false);
+    const canEditActualDate = order.status === 'COMPLETED' || order.status === 'PARTIAL' || Boolean(order.actual_delivery_date);
+
+    const handleSaveActualDate = async () => {
+        setSavingActualDate(true);
+        try {
+            await api.put(`/purchasing/purchase/orders/${order.id}`, {
+                actual_delivery_date: actualDateValue || null,
+            });
+            setEditingActualDate(false);
+            onRefresh();
+        } catch (err) {
+            console.error('Failed to update actual_delivery_date', err);
+            alert('실제납기일 수정 실패: ' + (err.response?.data?.detail || err.message));
+        } finally {
+            setSavingActualDate(false);
+        }
+    };
+
     return (
         <React.Fragment>
             <tr
@@ -1312,10 +1333,60 @@ const PurchaseOrderRow = ({ order, type, expanded, onToggle, onEdit, onDelete, o
                 </td>
                 <td className="px-4 py-4">{order.items?.length} 품목</td>
                 <td className="px-4 py-4 text-orange-600 font-bold">{order.delivery_date}</td>
-                <td className="px-4 py-4 font-bold">
-                    {order.actual_delivery_date
-                        ? <span className="text-green-400">{order.actual_delivery_date}</span>
-                        : <span className="text-gray-500">-</span>}
+                <td
+                    className="px-4 py-4 font-bold"
+                    onClick={editingActualDate ? (e) => e.stopPropagation() : undefined}
+                    onDoubleClick={canEditActualDate ? (e) => e.stopPropagation() : undefined}
+                >
+                    {editingActualDate ? (
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                            <input
+                                type="date"
+                                value={actualDateValue}
+                                onChange={(e) => setActualDateValue(e.target.value)}
+                                className="bg-gray-800 border border-blue-500 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none"
+                                autoFocus
+                            />
+                            <button
+                                type="button"
+                                onClick={handleSaveActualDate}
+                                disabled={savingActualDate}
+                                className="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-medium disabled:opacity-50"
+                            >
+                                {savingActualDate ? '...' : '저장'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setActualDateValue(order.actual_delivery_date || '');
+                                    setEditingActualDate(false);
+                                }}
+                                disabled={savingActualDate}
+                                className="px-1.5 py-0.5 rounded bg-gray-700 hover:bg-gray-600 text-gray-200 text-[11px]"
+                            >
+                                취소
+                            </button>
+                        </div>
+                    ) : canEditActualDate ? (
+                        <Tooltip title="클릭하여 실제납기일 수정">
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActualDateValue(order.actual_delivery_date || '');
+                                    setEditingActualDate(true);
+                                }}
+                                className="inline-flex items-center gap-1 hover:underline cursor-pointer group whitespace-nowrap"
+                            >
+                                <span className={order.actual_delivery_date ? 'text-green-400' : 'text-gray-400'}>
+                                    {order.actual_delivery_date || '미입력'}
+                                </span>
+                                <EditIcon sx={{ fontSize: 13, color: '#93c5fd', opacity: 0.7 }} />
+                            </button>
+                        </Tooltip>
+                    ) : (
+                        <span className="text-gray-500">-</span>
+                    )}
                 </td>
                 <td className="px-4 py-4">
                     {(() => {

@@ -142,6 +142,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
         order_id: '',
         order_date: new Date().toISOString().split('T')[0],
         delivery_date: '',
+        actual_delivery_date: '',
         note: '',
         status: 'PENDING',
         purchase_type: purchaseType || 'PART',
@@ -315,6 +316,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                 order_id: order.order_id || '',
                 order_date: order.order_date,
                 delivery_date: order.delivery_date || '',
+                actual_delivery_date: order.actual_delivery_date || '',
                 note: order.note || '',
                 status: order.status || 'PENDING',
                 purchase_type: order.purchase_type || purchaseType || 'PART',
@@ -358,6 +360,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                 order_id: (firstItem?.type === 'MRP' ? (firstItem?.order_id || firstItem?.plan?.order_id) : firstItem?.plan?.order_id) || '',
                 order_date: new Date().toISOString().split('T')[0],
                 delivery_date: '',
+                actual_delivery_date: '',
                 note: '',
                 display_order_no: formattedOrderNo || 
                                   (firstItem?.type === 'MRP' ? "재고용 (MRP)" : 
@@ -423,6 +426,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                 order_id: '',
                 order_date: new Date().toISOString().split('T')[0],
                 delivery_date: '',
+                actual_delivery_date: '',
                 note: '',
                 purchase_type: purchaseType || 'PART',
                 items: []
@@ -769,6 +773,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                 ...formData,
                 partner_id: formData.partner_id || null,
                 order_id: formData.order_id || null,
+                actual_delivery_date: formData.actual_delivery_date || null,
                 is_import: isImport,
                 items: formData.items.map(item => ({
                     id: item.id || undefined,
@@ -851,6 +856,17 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                         InputLabelProps={{ shrink: true }}
                         required
                     />
+
+                    {order && (formData.status === 'COMPLETED' || formData.status === 'PARTIAL' || formData.actual_delivery_date) && (
+                        <TextField
+                            label="실제납기일 (입고일)"
+                            type="date"
+                            value={formData.actual_delivery_date || ''}
+                            onChange={(e) => setFormData(prev => ({ ...prev, actual_delivery_date: e.target.value }))}
+                            size="small"
+                            InputLabelProps={{ shrink: true }}
+                        />
+                    )}
 
                     <TextField
                         label="비고"

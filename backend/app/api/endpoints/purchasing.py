@@ -2011,7 +2011,7 @@ async def update_purchase_order(
         from app.models.production import ProductionPlanItem, ProductionStatus
         from app.api.utils.status_cascade import on_production_item_completed
         from app.api.endpoints.production import check_and_complete_production_plan
-        if old_status != PurchaseStatus.COMPLETED:
+        if old_status != PurchaseStatus.COMPLETED and not db_order.actual_delivery_date:
             db_order.actual_delivery_date = now_kst().date()
         for item in db_order.items:
             remaining_qty = max(0, int(item.quantity or 0) - int(item.received_quantity or 0))
@@ -2377,7 +2377,7 @@ async def update_outsourcing_order(
         from app.models.production import ProductionPlanItem, ProductionStatus
         from app.api.utils.status_cascade import on_production_item_completed
         from app.api.endpoints.production import check_and_complete_production_plan
-        if old_status != OutsourcingStatus.COMPLETED:
+        if old_status != OutsourcingStatus.COMPLETED and not db_order.actual_delivery_date:
             db_order.actual_delivery_date = now_kst().date()
         for item in db_order.items:
             remaining_qty = max(0, int(item.quantity or 0) - int(item.received_quantity or 0))

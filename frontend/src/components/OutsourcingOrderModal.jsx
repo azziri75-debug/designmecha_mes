@@ -113,6 +113,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
         order_id: '',
         order_date: new Date().toISOString().split('T')[0],
         delivery_date: '',
+        actual_delivery_date: '',
         note: '',
         status: 'PENDING',
         items: [],
@@ -216,6 +217,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                 order_id: order.order_id || '',
                 order_date: order.order_date,
                 delivery_date: order.delivery_date || '',
+                actual_delivery_date: order.actual_delivery_date || '',
                 note: order.note || '',
                 status: order.status || 'PENDING',
                 items: (order.items || []).map(item => ({
@@ -258,6 +260,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                 order_id: firstItem?.plan?.order_id || '',
                 order_date: new Date().toISOString().split('T')[0],
                 delivery_date: '',
+                actual_delivery_date: '',
                 note: '',
                 status: 'PENDING',
                 display_order_no: displayCode,
@@ -308,6 +311,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                 order_id: '',
                 order_date: new Date().toISOString().split('T')[0],
                 delivery_date: '',
+                actual_delivery_date: '',
                 note: '',
                 status: 'PENDING',
                 items: []
@@ -628,6 +632,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                 ...formData,
                 partner_id: formData.partner_id || null,
                 order_id: formData.order_id || null,
+                actual_delivery_date: formData.actual_delivery_date || null,
                 items: formData.items.map(item => ({
                     product_id: item.product_id,
                     quantity: parseInt(item.quantity) || 0,
@@ -728,6 +733,16 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                         InputLabelProps={{ shrink: true }} 
                         required={!(formData.status === 'QUOTATION' || formData.status === 'QUOTATION_COMPLETE')} 
                     />
+                    {order && (formData.status === 'COMPLETED' || formData.status === 'PARTIAL' || formData.actual_delivery_date) && (
+                        <TextField
+                            label="실제납기일 (입고일)"
+                            type="date"
+                            value={formData.actual_delivery_date || ''}
+                            onChange={(e) => setFormData(prev => ({ ...prev, actual_delivery_date: e.target.value }))}
+                            size="small"
+                            InputLabelProps={{ shrink: true }}
+                        />
+                    )}
                     <TextField
                         label="비고"
                         value={formData.note}

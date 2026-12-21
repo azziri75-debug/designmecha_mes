@@ -39,6 +39,13 @@ const PERF_COLS = [
     { key: 'note', label: '비고', width: 250 },
 ];
 
+const getMonthDateRange = (year, month) => {
+    const start = `${year}-${String(month).padStart(2, '0')}-01`;
+    const lastDay = new Date(year, month, 0).getDate();
+    const end = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    return { start, end };
+};
+
 const WorkLogPage = () => {
     const [workLogs, setWorkLogs] = useState([]);
     const [modalOpen, setModalOpen] = useState(false);
@@ -46,19 +53,21 @@ const WorkLogPage = () => {
 
     const [staffList, setStaffList] = useState([]);
 
-    // Filters
-    const [filterMode, setFilterMode] = useState('all'); // 'all' | 'month'
-    const [filterYear, setFilterYear] = useState(new Date().getFullYear());
-    const [filterMonth, setFilterMonth] = useState(new Date().getMonth() + 1);
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
+    // Filters (default: current month)
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth() + 1;
+    const initialRange = getMonthDateRange(currentYear, currentMonth);
+    const [filterMode, setFilterMode] = useState('month'); // 'all' | 'month'
+    const [filterYear, setFilterYear] = useState(currentYear);
+    const [filterMonth, setFilterMonth] = useState(currentMonth);
+    const [startDate, setStartDate] = useState(initialRange.start);
+    const [endDate, setEndDate] = useState(initialRange.end);
     const [selectedWorker, setSelectedWorker] = useState('');
 
     // 년/월 변경 시 startDate/endDate 자동 계산
     const applyMonthFilter = (year, month) => {
-        const start = `${year}-${String(month).padStart(2, '0')}-01`;
-        const lastDay = new Date(year, month, 0).getDate();
-        const end = `${year}-${String(month).padStart(2, '0')}-${lastDay}`;
+        const { start, end } = getMonthDateRange(year, month);
         setStartDate(start);
         setEndDate(end);
     };
@@ -428,7 +437,16 @@ const WorkLogPage = () => {
                     </select>
                 </div>
                 <button
-                    onClick={() => { setFilterMode('all'); setStartDate(''); setEndDate(''); setSelectedWorker(''); }}
+                    onClick={() => {
+                        const today = new Date();
+                        const y = today.getFullYear();
+                        const m = today.getMonth() + 1;
+                        setFilterMode('month');
+                        setFilterYear(y);
+                        setFilterMonth(m);
+                        applyMonthFilter(y, m);
+                        setSelectedWorker('');
+                    }}
                     className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded text-sm h-[38px] transition-colors font-medium border border-gray-600"
                 >
                     초기화
