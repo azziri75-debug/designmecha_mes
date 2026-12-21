@@ -3,8 +3,10 @@ import { X, Plus, Trash2, Search, FileText, Upload, History } from 'lucide-react
 import api from '../lib/api';
 import { cn, safeParseJSON } from '../lib/utils';
 import Select from 'react-select';
+import CreatableSelect from 'react-select/creatable';
 import OrderHistoryModal from './OrderHistoryModal';
 import QuotationHistoryModal from './QuotationHistoryModal';
+import ProductModal from './ProductModal';
 import { formatCurrency } from '../utils/currency';
 import { CurrencySelect } from '../components/CurrencySelect';
 
@@ -126,6 +128,11 @@ const EstimateModal = ({ isOpen, onClose, onSuccess, partners, estimateToEdit = 
     // History Selection Modal States
     const [showOrderSelect, setShowOrderSelect] = useState(false);
     const [showEstimateSelect, setShowEstimateSelect] = useState(false);
+
+    // Quick New Product Modal State
+    const [showProductModal, setShowProductModal] = useState(false);
+    const [newProductInitData, setNewProductInitData] = useState({});
+    const [newProductTargetIndex, setNewProductTargetIndex] = useState(null);
 
     useEffect(() => {
         if (isOpen) {
@@ -590,14 +597,23 @@ const EstimateModal = ({ isOpen, onClose, onSuccess, partners, estimateToEdit = 
                                                     {item.is_discount ? (
                                                         <span className="font-bold text-amber-400">할인금액</span>
                                                     ) : (
-                                                        <Select
+                                                        <CreatableSelect
                                                             options={partnerProducts.map(p => {
                                                                 const base = p.specification ? `${p.name} (${p.specification})` : p.name;
                                                                 const label = !p.partner_id ? `[공용] ${base}` : base;
                                                                 return { value: p, label };
                                                             })}
                                                             value={item.product_id ? { value: item, label: item.product_spec ? `${item.product_name} (${item.product_spec})` : item.product_name } : null}
-                                                            onChange={(opt) => handleProductSelect(index, opt.value)}
+                                                            onChange={(opt) => opt && handleProductSelect(index, opt.value)}
+                                                            formatCreateLabel={(inputValue) => `+ "${inputValue}" 신규 제품으로 등록`}
+                                                            onCreateOption={(inputValue) => {
+                                                                setNewProductInitData({
+                                                                    name: inputValue.trim(),
+                                                                    partner_id: formData.partner_id || '',
+                                                                });
+                                                                setNewProductTargetIndex(index);
+                                                                setShowProductModal(true);
+                                                            }}
                                                             styles={{
                                                                 ...selectStyles,
                                                                 control: (base) => ({ ...base, minHeight: '34px', backgroundColor: '#1F2937', fontSize: '13px' }),
@@ -606,7 +622,7 @@ const EstimateModal = ({ isOpen, onClose, onSuccess, partners, estimateToEdit = 
                                                             }}
                                                             menuPortalTarget={document.body}
                                                             menuPosition="fixed"
-                                                            placeholder="품목 검색..."
+                                                            placeholder="품목 검색 또는 신규 입력..."
                                                             isSearchable
                                                         />
                                                     )}
@@ -727,6 +743,41 @@ const EstimateModal = ({ isOpen, onClose, onSuccess, partners, estimateToEdit = 
                     </div>
                 </div>
             )}
+
+            <ProductModal
+                isOpen={showProductModal}
+                onClose={() => {
+                    setShowProductModal(false);
+                    setNewProductTargetIndex(null);
+                }}
+                type="PRODUCED"
+                initialData={newProductInitData}
+                onSuccess={(createdProduct) => {
+                    if (!createdProduct) return;
+                    setPartnerProducts(prev => {
+                        const exists = prev.some(p => p.id === createdProduct.id);
+                        return exists ? prev.map(p => p.id === createdProduct.id ? createdProduct : p) : [createdProduct, ...prev];
+                    });
+                    if (newProductTargetIndex !== null) {
+                        setFormData(prev => {
+                            const updatedItems = [...prev.items];
+                            if (updatedItems[newProductTargetIndex]) {
+                                updatedItems[newProductTargetIndex] = {
+                                    ...updatedItems[newProductTargetIndex],
+                                    product_id: createdProduct.id,
+                                    product_name: createdProduct.name,
+                                    product_spec: createdProduct.specification || '',
+                                    unit: createdProduct.unit || 'EA',
+                                    unit_price: createdProduct.recent_price || 0,
+                                    currency: createdProduct.price_currency || updatedItems[newProductTargetIndex].currency || (prev.is_export ? 'USD' : 'KRW'),
+                                    is_new: false,
+                                };
+                            }
+                            return { ...prev, items: updatedItems };
+                        });
+                    }
+                }}
+            />
         </div>
     );
 };

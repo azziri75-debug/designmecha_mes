@@ -434,13 +434,7 @@ const ApprovalPage = () => {
         <>
             <div className={cn("space-y-6 approval-page-content", showDocDetail && "print-hide")}>
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div>
-                        <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-                            <FileText className="w-6 h-6 text-blue-500" />
-                            전자결재 및 문서 관리
-                        </h1>
-                        <p className="text-gray-500 text-sm mt-1">휴가, 조퇴, 소모품 신청 및 결재 프로세스</p>
-                    </div>
+                    <p className="text-gray-500 text-sm">휴가, 조퇴, 소모품 신청 및 결재 프로세스</p>
                     <div className="flex gap-2">
                         <button
                             onClick={() => navigate('/approval/draft')}

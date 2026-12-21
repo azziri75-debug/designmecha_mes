@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Any
 from datetime import datetime
 
 # ProductGroup Schemas
@@ -179,3 +179,19 @@ class ProcessCostHistory(BaseModel):
 
 class CloneToTargetsRequest(BaseModel):
     target_product_ids: List[int]
+
+class ProductDrawingAppendRequest(BaseModel):
+    files: List[Any] = []
+
+class ProductStandardProcessSyncItem(BaseModel):
+    sequence: int
+    process_name: str
+    course_type: str = "INTERNAL"
+    partner_name: Optional[str] = None
+    equipment_name: Optional[str] = None
+    estimated_time: Optional[float] = None
+    notes: Optional[str] = None
+    cost: Optional[float] = 0.0
+
+class ProductStandardProcessSyncRequest(BaseModel):
+    processes: List[ProductStandardProcessSyncItem] = []

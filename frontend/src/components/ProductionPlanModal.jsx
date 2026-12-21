@@ -3,7 +3,7 @@ import {
     Dialog, DialogTitle, DialogContent, DialogActions, Button,
     Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
     TextField, Paper, IconButton, Typography, Box, Select, MenuItem,
-    Autocomplete
+    Autocomplete, Checkbox, FormControlLabel
 } from '@mui/material';
 import { Delete as DeleteIcon, Add as AddIcon, DragIndicator } from '@mui/icons-material';
 import api from '../lib/api';
@@ -100,6 +100,11 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
     const [productStockDetails, setProductStockDetails] = useState({}); // { product_id: { current, otherReserved, availCurrent, producingSp, availSp, maxAllocatable } }
     const [stockUseQtys, setStockUseQtys] = useState({}); // { product_id: use_qty }
     const [masterProcesses, setMasterProcesses] = useState([]); // Master process list
+    const [productDetailsMap, setProductDetailsMap] = useState({}); // { product_id: fresh product with standard_processes }
+    const [syncPromptOpen, setSyncPromptOpen] = useState(false);
+    const [changedProducts, setChangedProducts] = useState([]);
+    const [selectedSyncIds, setSelectedSyncIds] = useState(new Set());
+    const [syncingStandard, setSyncingStandard] = useState(false);
     const [colWidths, setColWidths] = useState(() => {
         try {
             const saved = localStorage.getItem(PLAN_COL_STORAGE_KEY);
@@ -199,6 +204,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                 
                 // Fetch stocks & fresh product details (standard_processes) for the existing products
                 const productIds = [...new Set(plan.items.map(i => i.product_id).filter(Boolean))];
+                setProductDetailsMap({});
                 if (productIds.length > 0) {
                     api.get('/inventory/stocks', { params: { product_ids: productIds.join(',') } })
                         .then(res => {
@@ -215,6 +221,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                     })).then(entries => {
                         const productMap = Object.fromEntries(entries.filter(Boolean));
                         if (Object.keys(productMap).length > 0) {
+                            setProductDetailsMap(productMap);
                             setItems(prev => prev.map(it => productMap[it.product_id] ? { ...it, product: productMap[it.product_id] } : it));
                         }
                     });
@@ -250,6 +257,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                     } catch (err) {
                         console.error("General failure in product details fetch", err);
                     }
+                    setProductDetailsMap(productMap);
 
                     // Fetch stocks
                     try {
@@ -560,6 +568,107 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
         dragOverItem.current = null;
     };
 
+    const buildChangedProducts = (currentItems, detailsMap, equipmentList) => {
+        const eqNameById = new Map((equipmentList || []).map(eq => [Number(eq.id), eq.name || '']));
+        const grouped = new Map();
+        (currentItems || []).forEach((it, idx) => {
+            const pid = parseInt(it.product_id, 10);
+            if (!pid || Number.isNaN(pid)) return;
+            if (!grouped.has(pid)) grouped.set(pid, []);
+            grouped.get(pid).push({ ...it, _origIdx: idx });
+        });
+
+        const diffs = [];
+        grouped.forEach((group, pid) => {
+            const prod = detailsMap[pid] || group[0]?.product;
+            if (!prod || !Array.isArray(prod.standard_processes)) return;
+
+            const sortedOld = [...prod.standard_processes].sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+            const sortedNew = [...group].sort((a, b) => {
+                const diffSeq = (parseInt(a.sequence, 10) || 0) - (parseInt(b.sequence, 10) || 0);
+                return diffSeq !== 0 ? diffSeq : a._origIdx - b._origIdx;
+            });
+
+            const oldNorm = sortedOld.map(p => ({
+                process_name: (p.process?.name || '').trim(),
+                course_type: (p.course_type || p.process?.course_type || 'INTERNAL').toUpperCase(),
+                partner_name: (p.partner_name || '').trim(),
+                equipment_name: (p.equipment_name || '').trim(),
+                cost: Math.round(Number(p.cost || 0)),
+            }));
+            const newNorm = sortedNew.map(it => ({
+                process_name: (it.process_name || '').trim(),
+                course_type: (it.course_type || 'INTERNAL').toUpperCase(),
+                partner_name: (it.partner_name || '').trim(),
+                equipment_name: (it.equipment_id ? (eqNameById.get(Number(it.equipment_id)) || '') : (it.equipment_name || '')).trim(),
+                cost: Math.round(Number(it.unit_cost || 0)),
+            }));
+
+            const isChanged = JSON.stringify(oldNorm) !== JSON.stringify(newNorm);
+            if (isChanged && newNorm.length > 0) {
+                diffs.push({
+                    product_id: pid,
+                    product_name: prod.name || group[0]?.product_name || `제품(${pid})`,
+                    oldSummary: oldNorm.length > 0 ? oldNorm.map(p => p.process_name).join(' → ') : '(등록된 기본공정 없음)',
+                    newSummary: newNorm.map(p => p.process_name).join(' → '),
+                    processesPayload: sortedNew.map((it, idx) => ({
+                        sequence: idx + 1,
+                        process_name: (it.process_name || '').trim(),
+                        course_type: (it.course_type || 'INTERNAL').toUpperCase(),
+                        partner_name: (it.partner_name || '').trim() || null,
+                        equipment_name: (it.equipment_id ? (eqNameById.get(Number(it.equipment_id)) || '') : (it.equipment_name || '')).trim() || null,
+                        estimated_time: parseFloat(it.estimated_time) || 0,
+                        notes: it.note || null,
+                        cost: parseFloat(it.unit_cost) || 0,
+                    })),
+                });
+            }
+        });
+        return diffs;
+    };
+
+    const handleSkipSync = () => {
+        setSyncPromptOpen(false);
+        setChangedProducts([]);
+        setSelectedSyncIds(new Set());
+        onSuccess();
+        onClose();
+    };
+
+    const handleConfirmSyncStandard = async () => {
+        const targets = changedProducts.filter(d => selectedSyncIds.has(d.product_id));
+        if (targets.length === 0) {
+            handleSkipSync();
+            return;
+        }
+        setSyncingStandard(true);
+        try {
+            await Promise.all(
+                targets.map(t =>
+                    api.post(`/product/products/${t.product_id}/sync-standard-processes`, {
+                        processes: t.processesPayload,
+                    })
+                )
+            );
+            alert(`${targets.length}개 제품의 기본공정에 반영되었습니다.`);
+            handleSkipSync();
+        } catch (err) {
+            console.error('Failed to sync standard processes', err);
+            alert('기본공정 반영 실패: ' + (err.response?.data?.detail || err.message));
+        } finally {
+            setSyncingStandard(false);
+        }
+    };
+
+    const toggleSyncTarget = (productId) => {
+        setSelectedSyncIds(prev => {
+            const next = new Set(prev);
+            if (next.has(productId)) next.delete(productId);
+            else next.add(productId);
+            return next;
+        });
+    };
+
     const handleSubmit = async () => {
         setLoading(true);
         try {
@@ -599,6 +708,15 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                 await api.put(`/production/plans/${plan.id}`, payload);
             } else {
                 await api.post('/production/plans', payload);
+            }
+            if (!isCompleted) {
+                const diffs = buildChangedProducts(items, productDetailsMap, equipments);
+                if (diffs.length > 0) {
+                    setChangedProducts(diffs);
+                    setSelectedSyncIds(new Set(diffs.map(d => d.product_id)));
+                    setSyncPromptOpen(true);
+                    return;
+                }
             }
             onSuccess();
             onClose();
@@ -1082,6 +1200,52 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                     {loading ? "저장 중..." : (tabIndex === 0 ? "생산계획확정 (Confirm & MRP)" : "생산계획 수정 (Sync)")}
                 </Button>
             </DialogActions>
+
+            <Dialog open={syncPromptOpen} onClose={() => !syncingStandard && handleSkipSync()} maxWidth="sm" fullWidth>
+                <DialogTitle sx={{ fontWeight: 'bold' }}>제품 기본공정 반영 확인</DialogTitle>
+                <DialogContent dividers>
+                    <Typography variant="body2" sx={{ mb: 2 }}>
+                        생산공정이 기본공정과 다르게 변경된 제품이 있습니다. 선택한 제품의 품목관리 기본공정에도 반영하시겠습니까?
+                    </Typography>
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                        {changedProducts.map(diff => (
+                            <Paper key={diff.product_id} variant="outlined" sx={{ p: 1.5 }}>
+                                <FormControlLabel
+                                    control={
+                                        <Checkbox
+                                            checked={selectedSyncIds.has(diff.product_id)}
+                                            onChange={() => toggleSyncTarget(diff.product_id)}
+                                            size="small"
+                                        />
+                                    }
+                                    label={<Typography variant="subtitle2" sx={{ fontWeight: 'bold' }}>{diff.product_name}</Typography>}
+                                />
+                                <Box sx={{ pl: 4, mt: 0.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                                    <Typography variant="caption" color="text.secondary">
+                                        기존: {diff.oldSummary}
+                                    </Typography>
+                                    <Typography variant="caption" color="primary" sx={{ fontWeight: 600 }}>
+                                        변경: {diff.newSummary}
+                                    </Typography>
+                                </Box>
+                            </Paper>
+                        ))}
+                    </Box>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={handleSkipSync} disabled={syncingStandard} color="inherit">
+                        이번 생산에만 적용
+                    </Button>
+                    <Button
+                        onClick={handleConfirmSyncStandard}
+                        disabled={syncingStandard || selectedSyncIds.size === 0}
+                        variant="contained"
+                        color="primary"
+                    >
+                        {syncingStandard ? '반영 중...' : `기본공정에도 반영 (${selectedSyncIds.size}건)`}
+                    </Button>
+                </DialogActions>
+            </Dialog>
         </Dialog>
     );
 };

@@ -522,12 +522,6 @@ const OutsourcingPage = () => {
 
     return (
         <div className="space-y-6">
-            <div className="flex justify-between items-center no-print">
-                <h1 className="text-2xl font-bold text-white">
-                    외주 가공 발주 관리
-                </h1>
-            </div>
-
             {/* Tabs */}
             <div className="flex gap-2 border-b border-gray-700 print-safe-area">
                 {['미발주 현황 (Pending)', '발주 현황 (Ordered)', '완료 내역 (Completed)'].map((label, index) => (
@@ -952,7 +946,7 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                 <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
                     <div className="flex gap-1 justify-center">
                         <Tooltip title="수정">
-                            <IconButton size="small" onClick={() => onEdit(order)}>
+                            <IconButton size="small" color="primary" onClick={() => onEdit(order)}>
                                 <EditIcon fontSize="small" />
                             </IconButton>
                         </Tooltip>
@@ -998,8 +992,8 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                                 <>
                                     {files.length > 0 && (
                                         <Tooltip title={`첨부파일 ${files.length}개`}>
-                                            <IconButton size="small" onClick={() => onOpenFiles(files, order)}>
-                                                <AttachIcon fontSize="small" color="action" />
+                                            <IconButton size="small" sx={{ color: '#fbbf24' }} onClick={() => onOpenFiles(files, order)}>
+                                                <AttachIcon fontSize="small" />
                                             </IconButton>
                                         </Tooltip>
                                     )}
@@ -1029,7 +1023,7 @@ const OutsourcingOrderRow = ({ order, expanded, onToggle, onEdit, onDelete, onCo
                                         }}
                                     />
                                     <Tooltip title="첨부파일 추가">
-                                        <IconButton size="small" onClick={() => document.getElementById(`os-file-${order.id}`).click()}>
+                                        <IconButton size="small" sx={{ color: '#93c5fd' }} onClick={() => document.getElementById(`os-file-${order.id}`).click()}>
                                             <AddIcon sx={{ fontSize: 18 }} />
                                         </IconButton>
                                     </Tooltip>

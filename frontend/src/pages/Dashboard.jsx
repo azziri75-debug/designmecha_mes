@@ -369,10 +369,7 @@ const Dashboard = () => {
         <div className="space-y-6 pb-8">
             {/* ── Header ── */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                <div>
-                    <h1 className="text-2xl font-extrabold text-white tracking-tight">대시보드</h1>
-                    <p className="text-sm text-gray-500 mt-0.5">{todayStr()}</p>
-                </div>
+                <p className="text-sm text-gray-500">{todayStr()}</p>
                 <div className="flex flex-wrap items-center gap-2.5">
                     <span
                         className="px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-700/50 text-amber-300 text-xs font-semibold tabular-nums"

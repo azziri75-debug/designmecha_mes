@@ -298,18 +298,10 @@ const CalendarPage = () => {
         <div className="space-y-4">
             {/* 상단 컨트롤 바 */}
             <div className="bg-gray-900 border border-gray-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-lg">
-                <div className="flex items-center gap-3">
-                    <div className="p-2 bg-blue-500/20 rounded-xl">
-                        <CalendarDays className="w-6 h-6 text-blue-400" />
-                    </div>
-                    <div>
-                        <h1 className="text-xl font-extrabold text-white">공유 캘린더</h1>
-                        <p className="text-xs text-gray-400">
-                            근태·당번·회의 일정·영업 납품계획·자재/외주 입고·생산 완료예정 통합 일정표
-                            {!isAdmin && <span className="ml-2 text-amber-300">(열람 전용 · 등록/수정은 관리자만 가능)</span>}
-                        </p>
-                    </div>
-                </div>
+                <p className="text-xs text-gray-400">
+                    근태·당번·회의 일정·영업 납품계획·자재/외주 입고·생산 완료예정 통합 일정표
+                    {!isAdmin && <span className="ml-2 text-amber-300">(열람 전용 · 등록/수정은 관리자만 가능)</span>}
+                </p>
 
                 {/* 월 이동 */}
                 <div className="flex items-center gap-2">

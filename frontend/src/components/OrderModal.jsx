@@ -1,24 +1,27 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, Plus, Trash2, Search, FileText, Download, Upload, History } from 'lucide-react';
+import { X, Plus, Trash2, Search, FileText, Download, Upload, History, Paperclip } from 'lucide-react';
 import api from '../lib/api';
 import { cn, safeParseJSON } from '../lib/utils';
 import Select from 'react-select';
+import CreatableSelect from 'react-select/creatable';
 import OrderHistoryModal from './OrderHistoryModal';
 import QuotationHistoryModal from './QuotationHistoryModal';
+import ProductModal from './ProductModal';
+import FileViewerModal from './FileViewerModal';
 import { formatCurrency } from '../utils/currency';
 import { CurrencySelect } from '../components/CurrencySelect';
 
 
 const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }) => {
     // ── Resizable Columns ───────────────────────────────────────
-    const COL_KEYS = ['name', 'spec', 'qty', 'price', 'amount', 'note'];
-    const DEFAULT_WIDTHS = { name: 260, spec: 120, qty: 80, price: 130, amount: 110, note: 120 };
+    const COL_KEYS = ['name', 'spec', 'qty', 'price', 'amount', 'drawing', 'note'];
+    const DEFAULT_WIDTHS = { name: 260, spec: 120, qty: 80, price: 130, amount: 110, drawing: 115, note: 120 };
     const LS_KEY = 'order_modal_col_widths';
 
     const [colWidths, setColWidths] = useState(() => {
         try {
             const saved = localStorage.getItem(LS_KEY);
-            if (saved) return JSON.parse(saved);
+            if (saved) return { ...DEFAULT_WIDTHS, ...JSON.parse(saved) };
         } catch {}
         return DEFAULT_WIDTHS;
     });
@@ -120,6 +123,15 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
     const [loadingHistory, setLoadingHistory] = useState(false);
     const [historyTargetIndex, setHistoryTargetIndex] = useState(null);
 
+    // Quick New Product & Item Drawing States
+    const [showProductModal, setShowProductModal] = useState(false);
+    const [newProductInitData, setNewProductInitData] = useState({});
+    const [newProductTargetIndex, setNewProductTargetIndex] = useState(null);
+    const [uploadingDrawingIdx, setUploadingDrawingIdx] = useState(null);
+    const [showDrawingViewer, setShowDrawingViewer] = useState(false);
+    const [drawingViewerFiles, setDrawingViewerFiles] = useState([]);
+    const [drawingViewerTitle, setDrawingViewerTitle] = useState('제품 도면');
+
     useEffect(() => {
         if (isOpen) {
             if (orderToEdit) {
@@ -138,6 +150,7 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                         unit_price: item.unit_price,
                         currency: item.currency || 'KRW',
                         delivered_quantity: item.delivered_quantity || 0,
+                        drawing_file: item.product?.drawing_file || null,
                         note: item.note || ''
                     })),
                     note: orderToEdit.note || '',
@@ -183,6 +196,17 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                 params: { partner_id: partnerId }
             });
             setPartnerProducts(response.data);
+            const productMap = new Map((response.data || []).map(p => [p.id, p]));
+            setFormData(prev => ({
+                ...prev,
+                items: prev.items.map(it => {
+                    const matched = productMap.get(it.product_id);
+                    if (matched && !it.drawing_file && matched.drawing_file) {
+                        return { ...it, drawing_file: matched.drawing_file };
+                    }
+                    return it;
+                })
+            }));
         } catch (error) {
             console.error("Failed to fetch products", error);
         } finally {
@@ -226,6 +250,7 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
             quantity: 0,
             unit_price: 0,
             currency: 'KRW',
+            drawing_file: null,
             note: ''
         };
         setFormData(prev => ({ ...prev, items: [...prev.items, newItem] }));
@@ -249,9 +274,47 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
             product_spec: product.specification,
             unit: product.unit,
             unit_price: recentPrice,
-            currency: product.price_currency || 'KRW'
+            currency: product.price_currency || 'KRW',
+            drawing_file: product.drawing_file || null
         };
         setFormData(prev => ({ ...prev, items: newItems }));
+    };
+
+    const parseItemDrawings = (raw) => {
+        if (!raw) return [];
+        const parsed = safeParseJSON(raw, null);
+        if (!parsed) return [];
+        return (Array.isArray(parsed) ? parsed : [parsed]).filter(Boolean);
+    };
+
+    const handleItemDrawingUpload = async (index, productId, fileList) => {
+        const files = Array.from(fileList || []);
+        if (files.length === 0 || !productId) return;
+        setUploadingDrawingIdx(index);
+        try {
+            const uploaded = [];
+            for (const file of files) {
+                const fd = new FormData();
+                fd.append('file', file);
+                const upRes = await api.post('/upload', fd, {
+                    headers: { 'Content-Type': 'multipart/form-data' }
+                });
+                uploaded.push({ name: upRes.data.filename, url: upRes.data.url });
+            }
+            const syncRes = await api.post(`/product/products/${productId}/drawings`, { files: uploaded });
+            const nextDrawingFile = syncRes.data?.drawing_file || JSON.stringify(syncRes.data?.files || uploaded);
+            setPartnerProducts(prev => prev.map(p => p.id === productId ? { ...p, drawing_file: nextDrawingFile } : p));
+            setFormData(prev => ({
+                ...prev,
+                items: prev.items.map(it => it.product_id === productId ? { ...it, drawing_file: nextDrawingFile } : it)
+            }));
+            alert(`${uploaded.length}개 도면이 품목관리에 추가되었습니다.`);
+        } catch (err) {
+            console.error('Failed to upload item drawing', err);
+            alert('도면 업로드 실패: ' + (err.response?.data?.detail || err.message));
+        } finally {
+            setUploadingDrawingIdx(null);
+        }
     };
 
     // Handler for Estimate Select
@@ -559,12 +622,13 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                                     <col style={{ width: colWidths.qty + 'px' }} />
                                     <col style={{ width: colWidths.price + 'px' }} />
                                     <col style={{ width: colWidths.amount + 'px' }} />
+                                    <col style={{ width: colWidths.drawing + 'px' }} />
                                     <col style={{ width: colWidths.note + 'px' }} />
                                     <col style={{ width: '40px' }} />
                                 </colgroup>
                                 <thead className="bg-gray-800 text-xs uppercase font-medium">
                                     <tr>
-                                        {[['name','품명'],['spec','규격'],['qty','수량'],['price','단가'],['amount','금액'],['note','비고']].map(([key, label]) => (
+                                        {[['name','품명'],['spec','규격'],['qty','수량'],['price','단가'],['amount','금액'],['drawing','도면'],['note','비고']].map(([key, label]) => (
                                             <th key={key} className="px-4 py-2" style={{ position: 'relative', userSelect: 'none' }}>
                                                 {label}
                                                 <div
@@ -585,7 +649,7 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                                 <tbody className="divide-y divide-gray-800">
                                     {formData.items.length === 0 ? (
                                         <tr>
-                                            <td colSpan="7" className="px-4 py-8 text-center text-gray-600">
+                                            <td colSpan="8" className="px-4 py-8 text-center text-gray-600">
                                                 등록된 품목이 없습니다.
                                             </td>
                                         </tr>
@@ -597,14 +661,23 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                                                     {isLocked ? (
                                                         <span className="text-gray-300 text-sm px-2">{item.product_name}</span>
                                                     ) : (
-                                                    <Select
+                                                    <CreatableSelect
                                                         options={partnerProducts.map(p => {
                                                             const base = p.specification ? `${p.name} (${p.specification})` : p.name;
                                                             const label = !p.partner_id ? `[공용] ${base}` : base;
                                                             return { value: p, label };
                                                         })}
                                                         value={item.product_id ? { value: item, label: item.product_spec ? `${item.product_name} (${item.product_spec})` : item.product_name } : null}
-                                                        onChange={(opt) => handleProductSelect(index, opt.value)}
+                                                        onChange={(opt) => opt && handleProductSelect(index, opt.value)}
+                                                        formatCreateLabel={(inputValue) => `+ "${inputValue}" 신규 제품으로 등록`}
+                                                        onCreateOption={(inputValue) => {
+                                                            setNewProductInitData({
+                                                                name: inputValue.trim(),
+                                                                partner_id: formData.partner_id || '',
+                                                            });
+                                                            setNewProductTargetIndex(index);
+                                                            setShowProductModal(true);
+                                                        }}
                                                         styles={{
                                                             ...selectStyles,
                                                             control: (base) => ({ ...base, minHeight: '34px', backgroundColor: '#1F2937', fontSize: '13px' }),
@@ -613,7 +686,7 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                                                         }}
                                                         menuPortalTarget={document.body}
                                                         menuPosition="fixed"
-                                                        placeholder="품목 검색..."
+                                                        placeholder="품목 검색 또는 신규 입력..."
                                                         isSearchable
                                                     />
                                                     )}
@@ -657,6 +730,56 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                                                 <td className="px-4 py-2 text-right font-medium text-blue-400">
                                                     {formatCurrency(item.quantity * item.unit_price, item.currency || 'KRW')}
                                                 </td>
+                                                <td className="px-2 py-2 text-center">
+                                                    {item.product_id ? (() => {
+                                                        const drawings = parseItemDrawings(item.drawing_file);
+                                                        const isUploading = uploadingDrawingIdx === index;
+                                                        return (
+                                                            <div className="flex flex-col items-center gap-1">
+                                                                {drawings.length > 0 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            setDrawingViewerFiles(drawings);
+                                                                            setDrawingViewerTitle(`${item.product_name || '제품'} 도면`);
+                                                                            setShowDrawingViewer(true);
+                                                                        }}
+                                                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-cyan-300 bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-700/60 whitespace-nowrap"
+                                                                        title="등록된 도면 보기"
+                                                                    >
+                                                                        <Paperclip className="w-3 h-3" />
+                                                                        <span>도면 {drawings.length}</span>
+                                                                    </button>
+                                                                )}
+                                                                <label
+                                                                    className={cn(
+                                                                        "inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] border cursor-pointer whitespace-nowrap transition-colors",
+                                                                        isUploading
+                                                                            ? "text-gray-500 border-gray-700 bg-gray-800 cursor-wait"
+                                                                            : "text-blue-300 border-blue-700/60 bg-blue-950/40 hover:bg-blue-900/50"
+                                                                    )}
+                                                                    title="파일 업로드 시 품목관리의 해당 제품 도면에 자동 추가됩니다"
+                                                                >
+                                                                    <Upload className="w-2.5 h-2.5" />
+                                                                    <span>{isUploading ? '업로드...' : '+ 도면'}</span>
+                                                                    <input
+                                                                        type="file"
+                                                                        multiple
+                                                                        disabled={isUploading}
+                                                                        className="hidden"
+                                                                        onChange={(e) => {
+                                                                            const selectedFiles = e.target.files;
+                                                                            e.target.value = '';
+                                                                            handleItemDrawingUpload(index, item.product_id, selectedFiles);
+                                                                        }}
+                                                                    />
+                                                                </label>
+                                                            </div>
+                                                        );
+                                                    })() : (
+                                                        <span className="text-gray-600 text-xs">-</span>
+                                                    )}
+                                                </td>
                                                 <td className="px-4 py-2">
                                                     <input
                                                         type="text"
@@ -685,14 +808,14 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                                                     <tr>
                                                         <td colSpan="4" className="px-4 py-1.5 text-right text-gray-400 text-sm">화 합계</td>
                                                         <td className="px-4 py-1.5 text-right text-blue-400">{formatCurrency(krwTotal, 'KRW')}</td>
-                                                        <td colSpan="2"></td>
+                                                        <td colSpan="3"></td>
                                                     </tr>
                                                 )}
                                                 {usdTotal !== 0 && (
                                                     <tr>
                                                         <td colSpan="4" className="px-4 py-1.5 text-right text-gray-400 text-sm">$ 합계</td>
                                                         <td className="px-4 py-1.5 text-right text-emerald-400">{formatCurrency(usdTotal, 'USD')}</td>
-                                                        <td colSpan="2"></td>
+                                                        <td colSpan="3"></td>
                                                     </tr>
                                                 )}
                                             </tfoot>
@@ -797,6 +920,48 @@ const OrderModal = ({ isOpen, onClose, onSuccess, partners, orderToEdit = null }
                     </div>
                 </div>
             )}
+
+            <ProductModal
+                isOpen={showProductModal}
+                onClose={() => {
+                    setShowProductModal(false);
+                    setNewProductTargetIndex(null);
+                }}
+                type="PRODUCED"
+                initialData={newProductInitData}
+                onSuccess={(createdProduct) => {
+                    if (!createdProduct) return;
+                    setPartnerProducts(prev => {
+                        const exists = prev.some(p => p.id === createdProduct.id);
+                        return exists ? prev.map(p => p.id === createdProduct.id ? createdProduct : p) : [createdProduct, ...prev];
+                    });
+                    if (newProductTargetIndex !== null) {
+                        setFormData(prev => {
+                            const updatedItems = [...prev.items];
+                            if (updatedItems[newProductTargetIndex]) {
+                                updatedItems[newProductTargetIndex] = {
+                                    ...updatedItems[newProductTargetIndex],
+                                    product_id: createdProduct.id,
+                                    product_name: createdProduct.name,
+                                    product_spec: createdProduct.specification || '',
+                                    unit: createdProduct.unit || 'EA',
+                                    unit_price: createdProduct.recent_price || 0,
+                                    currency: createdProduct.price_currency || 'KRW',
+                                    drawing_file: createdProduct.drawing_file || null,
+                                };
+                            }
+                            return { ...prev, items: updatedItems };
+                        });
+                    }
+                }}
+            />
+
+            <FileViewerModal
+                isOpen={showDrawingViewer}
+                onClose={() => setShowDrawingViewer(false)}
+                files={drawingViewerFiles}
+                title={drawingViewerTitle}
+            />
         </div>
     );
 };

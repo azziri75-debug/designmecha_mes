@@ -4,6 +4,7 @@ from sqlalchemy.future import select
 from sqlalchemy import delete, or_, func
 from sqlalchemy.orm import selectinload, joinedload, noload
 from typing import List, Optional, Any
+import json
 
 from app.api.deps import get_db
 from app.models.product import Product, Process, ProductProcess, ProductGroup, BOM, ProductPriceHistory as ProductPriceHistoryModel
@@ -14,7 +15,8 @@ from app.schemas.product import (
     ProductCreate, ProductResponse, ProcessCreate, ProcessResponse, 
     ProductUpdate, ProcessUpdate, ProductGroupCreate, ProductGroupResponse, 
     ProductGroupUpdate, ProductPriceHistory, ProcessCostHistory, ProcessQuickCreate,
-    BOMItemCreate, BOMItemResponse, CloneToTargetsRequest
+    BOMItemCreate, BOMItemResponse, CloneToTargetsRequest,
+    ProductDrawingAppendRequest, ProductStandardProcessSyncRequest
 )
 
 router = APIRouter()
@@ -858,4 +860,149 @@ async def clone_product_to_targets(
     except Exception as e:
         await db.rollback()
         raise HTTPException(status_code=500, detail=f"Clone failed: {str(e)}")
+
+
+def _parse_drawing_files(raw: Any) -> List[Any]:
+    if not raw:
+        return []
+    parsed = raw
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return []
+        try:
+            parsed = json.loads(stripped)
+        except Exception:
+            return [{"name": stripped.split("/")[-1], "url": stripped}]
+    if isinstance(parsed, list):
+        return [f for f in parsed if f]
+    if isinstance(parsed, dict):
+        return [parsed]
+    return []
+
+
+@router.post("/products/{product_id}/drawings")
+async def append_product_drawings(
+    product_id: int,
+    request: ProductDrawingAppendRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    result = await db.execute(select(Product).where(Product.id == product_id))
+    product = result.scalar_one_or_none()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    existing = _parse_drawing_files(product.drawing_file)
+    seen_urls = set()
+    for f in existing:
+        if isinstance(f, dict) and f.get("url"):
+            seen_urls.add(f["url"])
+        elif isinstance(f, str):
+            seen_urls.add(f)
+
+    merged = list(existing)
+    for item in (request.files or []):
+        if not item:
+            continue
+        url = item.get("url") if isinstance(item, dict) else (item if isinstance(item, str) else None)
+        if url and url in seen_urls:
+            continue
+        if url:
+            seen_urls.add(url)
+        merged.append(item)
+
+    product.drawing_file = json.dumps(merged, ensure_ascii=False) if merged else None
+    await db.commit()
+    await db.refresh(product)
+    return {
+        "product_id": product.id,
+        "drawing_file": product.drawing_file,
+        "files": merged,
+    }
+
+
+@router.post("/products/{product_id}/sync-standard-processes")
+async def sync_product_standard_processes(
+    product_id: int,
+    request: ProductStandardProcessSyncRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    result = await db.execute(
+        select(Product)
+        .options(selectinload(Product.standard_processes).selectinload(ProductProcess.process))
+        .where(Product.id == product_id)
+    )
+    product = result.unique().scalar_one_or_none()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    attachment_by_key = {}
+    attachment_by_name = {}
+    for pp in (product.standard_processes or []):
+        if pp.attachment_file and pp.process and pp.process.name:
+            name_key = pp.process.name.strip().lower()
+            ctype = (pp.course_type or pp.process.course_type or "INTERNAL").upper()
+            attachment_by_key.setdefault((name_key, ctype), pp.attachment_file)
+            attachment_by_name.setdefault(name_key, pp.attachment_file)
+
+    proc_result = await db.execute(select(Process))
+    all_processes = proc_result.scalars().all()
+    proc_by_key = {}
+    proc_by_name = {}
+    for p in all_processes:
+        if p.name:
+            nk = p.name.strip().lower()
+            ct = (p.course_type or "INTERNAL").upper()
+            proc_by_key.setdefault((nk, ct), p)
+            proc_by_name.setdefault(nk, p)
+
+    sorted_items = sorted(request.processes or [], key=lambda x: x.sequence)
+    valid_items = [it for it in sorted_items if (it.process_name or "").strip()]
+
+    try:
+        resolved_rows = []
+        for idx, it in enumerate(valid_items, start=1):
+            clean_name = it.process_name.strip()
+            nk = clean_name.lower()
+            ct = (it.course_type or "INTERNAL").upper()
+            proc = proc_by_key.get((nk, ct)) or proc_by_name.get(nk)
+            if not proc:
+                proc = Process(
+                    name=clean_name,
+                    course_type=ct,
+                    group_id=product.group_id,
+                )
+                db.add(proc)
+                await db.flush()
+                proc_by_key[(nk, ct)] = proc
+                proc_by_name.setdefault(nk, proc)
+
+            preserved_attach = attachment_by_key.get((nk, ct)) or attachment_by_name.get(nk)
+            resolved_rows.append(
+                ProductProcess(
+                    product_id=product.id,
+                    process_id=proc.id,
+                    sequence=idx,
+                    course_type=ct,
+                    partner_name=it.partner_name or None,
+                    equipment_name=it.equipment_name or None,
+                    estimated_time=it.estimated_time,
+                    notes=it.notes,
+                    cost=it.cost or 0.0,
+                    attachment_file=preserved_attach,
+                )
+            )
+
+        await db.execute(delete(ProductProcess).where(ProductProcess.product_id == product_id))
+        for row in resolved_rows:
+            db.add(row)
+
+        await db.commit()
+        return {
+            "product_id": product.id,
+            "synced_count": len(resolved_rows),
+        }
+    except Exception as e:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail=f"Standard process sync failed: {str(e)}")
 

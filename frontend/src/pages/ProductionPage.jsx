@@ -28,6 +28,42 @@ const Card = ({ children, className }) => (
     </div>
 );
 
+const parseDrawingFiles = (raw) => {
+    if (!raw) return [];
+    const parsed = safeParseJSON(raw, null);
+    if (!parsed) return [];
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    return list.filter(Boolean);
+};
+
+const collectDrawingsFromProducts = (products = []) => {
+    const seen = new Set();
+    const validProducts = products.filter(Boolean);
+    const uniqueNames = new Set(validProducts.map(p => p.name).filter(Boolean));
+    const prefixName = uniqueNames.size > 1;
+    const collected = [];
+
+    validProducts.forEach(prod => {
+        const files = parseDrawingFiles(prod.drawing_file);
+        files.forEach(file => {
+            const url = typeof file === 'string' ? file : (file?.url || '');
+            const baseName = typeof file === 'string' ? (file.split('/').pop() || '도면') : (file?.name || '도면');
+            const key = url || `${prod.id || prod.name}:${baseName}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            if (typeof file === 'string') {
+                collected.push({ url, name: prefixName && prod.name ? `[${prod.name}] ${baseName}` : baseName });
+            } else {
+                collected.push({
+                    ...file,
+                    name: prefixName && prod.name ? `[${prod.name}] ${baseName}` : baseName,
+                });
+            }
+        });
+    });
+    return collected;
+};
+
 const UNPLANNED_COLS = [
     { key: 'no', label: '수주/재고번호', width: 150 },
     { key: 'partner', label: '거래처', width: 150 },
@@ -36,6 +72,7 @@ const UNPLANNED_COLS = [
     { key: 'delivery', label: '납기일', width: 120 },
     { key: 'note', label: '비고', width: 150 },
     { key: 'amount', label: '금액', width: 120 },
+    { key: 'drawing', label: '도면', width: 75 },
     { key: 'action', label: '작업', width: 120, noResize: true },
 ];
 
@@ -52,6 +89,7 @@ const PLAN_COLS = [
     { key: 'defect', label: '불량', width: 50 },
     { key: 'processCount', label: '공정수', width: 70 },
     { key: 'cost', label: '총 공정 비용', width: 110 },
+    { key: 'drawing', label: '도면', width: 70 },
     { key: 'attach', label: '첨부파일', width: 70 },
     { key: 'manage', label: '관리', width: 180, noResize: true },
 ];
@@ -482,12 +520,15 @@ const ProductionPage = () => {
         else setEndDate(val);
     };
 
+    const handleOpenDrawings = (files, title) => {
+        setViewingFiles(files);
+        setViewingFileTitle(title || '제품 도면');
+        setOnDeleteFile(null);
+        setShowFileModal(true);
+    };
+
     return (
         <div className="space-y-6">
-            <div className="flex justify-between items-center no-print">
-                <h1 className="text-2xl font-bold text-white">생산 관리</h1>
-            </div>
-
             {/* Tabs */}
             <div className="flex gap-2 border-b border-gray-700 print-safe-area">
                 {['생산 대기 수주', '생산현황', '생산 완료'].map((label, index) => (
@@ -599,6 +640,7 @@ const ProductionPage = () => {
                             plannedIds={allPlannedIds}
                             loading={loadingOrders || loadingStocks || !allPlannedIds}
                             onCreatePlan={handleCreateClick}
+                            onOpenDrawings={handleOpenDrawings}
                             searchQuery={searchQuery}
                             filterPartner={filterPartner}
                         />
@@ -625,6 +667,7 @@ const ProductionPage = () => {
                                 setOnDeleteFile(null);
                                 setShowFileModal(true);
                             }}
+                            onOpenDrawings={handleOpenDrawings}
                             onShowDefects={(d) => {
                                 setSelectedDefects(d);
                                 setDefectModalOpen(true);
@@ -652,6 +695,7 @@ const ProductionPage = () => {
                                 setOnDeleteFile(null);
                                 setShowFileModal(true);
                             }}
+                            onOpenDrawings={handleOpenDrawings}
                             onShowDefects={(d) => {
                                 setSelectedDefects(d);
                                 setDefectModalOpen(true);
@@ -711,7 +755,7 @@ const DefectInfoModal = ({ isOpen, onClose, defects }) => {
     );
 };
 
-const UnplannedOrdersTable = ({ orders, stockProductions, plannedIds, loading, onCreatePlan, searchQuery, filterPartner }) => {
+const UnplannedOrdersTable = ({ orders, stockProductions, plannedIds, loading, onCreatePlan, onOpenDrawings, searchQuery, filterPartner }) => {
     const planOrderIds = (plannedIds?.orders || []).map(id => Number(id));
     const planStockProdIds = (plannedIds?.stocks || []).map(id => Number(id));
 
@@ -765,9 +809,9 @@ const UnplannedOrdersTable = ({ orders, stockProductions, plannedIds, loading, o
             ) : (
                 combinedList.map(item =>
                     item.type === 'order' ? (
-                        <UnplannedOrderRow key={`order-${item.data.id}`} order={item.data} onCreatePlan={onCreatePlan} />
+                        <UnplannedOrderRow key={`order-${item.data.id}`} order={item.data} onCreatePlan={onCreatePlan} onOpenDrawings={onOpenDrawings} />
                     ) : (
-                        <UnplannedStockProductionRow key={`sp-${item.data.id}`} stockProduction={item.data} onCreatePlan={onCreatePlan} />
+                        <UnplannedStockProductionRow key={`sp-${item.data.id}`} stockProduction={item.data} onCreatePlan={onCreatePlan} onOpenDrawings={onOpenDrawings} />
                     )
                 )
             )}
@@ -775,18 +819,35 @@ const UnplannedOrdersTable = ({ orders, stockProductions, plannedIds, loading, o
     );
 };
 
-const UnplannedOrderRow = ({ order, onCreatePlan }) => {
+const UnplannedOrderRow = ({ order, onCreatePlan, onOpenDrawings }) => {
     const [open, setOpen] = useState(false);
+    const allDrawings = useMemo(
+        () => collectDrawingsFromProducts((order.items || []).map(it => it.product)),
+        [order.items]
+    );
     return (
         <React.Fragment>
             <tr className="hover:bg-gray-800/40 transition-colors cursor-pointer select-none divide-x divide-gray-700/30 text-gray-300" onClick={() => setOpen(!open)} onDoubleClick={() => onCreatePlan(order)}>
-                <td className="px-4 py-4 truncate"><Chip label="수주" size="small" variant="outlined" sx={{ mr: 1, height: 20 }} />{order.order_no}</td>
+                <td className="px-4 py-4 truncate"><Chip label="수주" size="small" sx={{ mr: 1, height: 20, fontSize: '0.68rem', bgcolor: '#e3f2fd', color: '#1565c0', fontWeight: 'bold' }} />{order.order_no}</td>
                 <td className="px-4 py-4 truncate">{order.partner?.name}</td>
                 <td className="px-4 py-4 truncate">{order.items?.[0]?.product?.name}{order.items?.length > 1 ? ` 외 ${order.items.length - 1}건` : ''}</td>
                 <td className="px-4 py-4 whitespace-nowrap">{order.order_date}</td>
                 <td className="px-4 py-4 whitespace-nowrap text-orange-600">{order.delivery_date}</td>
                 <td className="px-4 py-4 truncate">{order.note || '-'}</td>
                 <td className="px-4 py-4 whitespace-nowrap text-right">{formatCurrency(order.total_amount, order.items?.[0]?.currency || 'KRW')}</td>
+                <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}>
+                    {allDrawings.length > 0 ? (
+                        <button
+                            type="button"
+                            onClick={() => onOpenDrawings?.(allDrawings, `${order.order_no || '수주'} 도면`)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs text-cyan-300 bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-700/60 transition-colors whitespace-nowrap"
+                            title={`등록 도면 보기 (${allDrawings.length}건)`}
+                        >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>{allDrawings.length}</span>
+                        </button>
+                    ) : <span className="text-gray-600 text-xs">-</span>}
+                </td>
                 <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}><Button variant="contained" size="small" startIcon={<AddIcon />} onClick={() => onCreatePlan(order)}>계획</Button></td>
             </tr>
             {open && (
@@ -797,10 +858,31 @@ const UnplannedOrderRow = ({ order, onCreatePlan }) => {
                                 <h4 className="text-sm font-semibold mb-2 text-gray-300">수주 품목 목록</h4>
                                 <table className="w-full text-xs text-left text-gray-300 bg-gray-950 border border-gray-800 overflow-hidden rounded-md">
                                     <thead className="bg-gray-800/80 text-gray-400 font-semibold text-[11px] uppercase tracking-wider border-b border-gray-700">
-                                        <tr><th className="px-4 py-2">품명</th><th className="px-4 py-2">규격</th><th className="px-4 py-2 text-right">수량</th></tr>
+                                        <tr><th className="px-4 py-2">품명</th><th className="px-4 py-2">규격</th><th className="px-4 py-2 text-right">수량</th><th className="px-4 py-2 text-center w-24">도면</th></tr>
                                     </thead>
                                     <tbody className="divide-y divide-gray-800">
-                                        {order.items?.map(it => <tr key={it.id} className="hover:bg-gray-800/40"><td className="px-4 py-2">{it.product?.name}</td><td className="px-4 py-2">{it.product?.specification}</td><td className="px-4 py-2 text-right">{it.quantity}</td></tr>)}
+                                        {order.items?.map(it => {
+                                            const itemDrawings = parseDrawingFiles(it.product?.drawing_file);
+                                            return (
+                                                <tr key={it.id} className="hover:bg-gray-800/40">
+                                                    <td className="px-4 py-2">{it.product?.name}</td>
+                                                    <td className="px-4 py-2">{it.product?.specification}</td>
+                                                    <td className="px-4 py-2 text-right">{it.quantity}</td>
+                                                    <td className="px-4 py-2 text-center">
+                                                        {itemDrawings.length > 0 ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => onOpenDrawings?.(itemDrawings, `${it.product?.name || '제품'} 도면`)}
+                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-cyan-300 bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-700/60 transition-colors"
+                                                            >
+                                                                <FileText className="w-3 h-3" />
+                                                                <span>{itemDrawings.length}건</span>
+                                                            </button>
+                                                        ) : <span className="text-gray-600">-</span>}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>
@@ -812,13 +894,14 @@ const UnplannedOrderRow = ({ order, onCreatePlan }) => {
     );
 };
 
-const UnplannedStockProductionRow = ({ stockProduction, onCreatePlan }) => {
+const UnplannedStockProductionRow = ({ stockProduction, onCreatePlan, onOpenDrawings }) => {
     const [open, setOpen] = useState(false);
     const orderNo = stockProduction.order_no || stockProduction.production_no || `SP-${stockProduction.id}`;
     const partnerName = stockProduction.partner?.name || '사내';
     const items = stockProduction.items || (stockProduction.product ? [{ product: stockProduction.product, quantity: stockProduction.quantity }] : []);
     const firstProductName = items[0]?.product?.name || stockProduction.product?.name || '-';
     const productDisplay = items.length > 1 ? `${firstProductName} 외 ${items.length - 1}건` : firstProductName;
+    const allDrawings = collectDrawingsFromProducts(items.map(it => it.product));
 
     return (
         <React.Fragment>
@@ -830,6 +913,19 @@ const UnplannedStockProductionRow = ({ stockProduction, onCreatePlan }) => {
                 <td className="px-4 py-4 whitespace-nowrap text-orange-600">{stockProduction.target_date || '-'}</td>
                 <td className="px-4 py-4 truncate">{stockProduction.note || '-'}</td>
                 <td className="px-4 py-4 text-right">-</td>
+                <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}>
+                    {allDrawings.length > 0 ? (
+                        <button
+                            type="button"
+                            onClick={() => onOpenDrawings?.(allDrawings, `${orderNo} 도면`)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs text-cyan-300 bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-700/60 transition-colors whitespace-nowrap"
+                            title={`등록 도면 보기 (${allDrawings.length}건)`}
+                        >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>{allDrawings.length}</span>
+                        </button>
+                    ) : <span className="text-gray-600 text-xs">-</span>}
+                </td>
                 <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}><Button variant="outlined" color="success" size="small" startIcon={<AddIcon />} onClick={() => onCreatePlan(null, stockProduction)}>계획</Button></td>
             </tr>
             {open && (
@@ -840,16 +936,31 @@ const UnplannedStockProductionRow = ({ stockProduction, onCreatePlan }) => {
                                 <h4 className="text-sm font-semibold mb-2 text-gray-300">재고 생산 제품 상세 목록</h4>
                                 <table className="w-full text-xs text-left text-gray-300 bg-gray-950 border border-gray-800 overflow-hidden rounded-md">
                                     <thead className="bg-gray-800/80 text-gray-400 font-semibold text-[11px] uppercase tracking-wider border-b border-gray-700">
-                                        <tr><th className="px-4 py-2">품명</th><th className="px-4 py-2">규격</th><th className="px-4 py-2 text-right">수량</th></tr>
+                                        <tr><th className="px-4 py-2">품명</th><th className="px-4 py-2">규격</th><th className="px-4 py-2 text-right">수량</th><th className="px-4 py-2 text-center w-24">도면</th></tr>
                                     </thead>
                                     <tbody className="divide-y divide-gray-800">
-                                        {items.map((it, idx) => (
-                                            <tr key={it.id || idx} className="hover:bg-gray-800/40">
-                                                <td className="px-4 py-2">{it.product?.name || '-'}</td>
-                                                <td className="px-4 py-2">{it.product?.specification || '-'}</td>
-                                                <td className="px-4 py-2 text-right">{it.quantity?.toLocaleString() || 0}</td>
-                                            </tr>
-                                        ))}
+                                        {items.map((it, idx) => {
+                                            const itemDrawings = parseDrawingFiles(it.product?.drawing_file);
+                                            return (
+                                                <tr key={it.id || idx} className="hover:bg-gray-800/40">
+                                                    <td className="px-4 py-2">{it.product?.name || '-'}</td>
+                                                    <td className="px-4 py-2">{it.product?.specification || '-'}</td>
+                                                    <td className="px-4 py-2 text-right">{it.quantity?.toLocaleString() || 0}</td>
+                                                    <td className="px-4 py-2 text-center">
+                                                        {itemDrawings.length > 0 ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => onOpenDrawings?.(itemDrawings, `${it.product?.name || '제품'} 도면`)}
+                                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-cyan-300 bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-700/60 transition-colors"
+                                                            >
+                                                                <FileText className="w-3 h-3" />
+                                                                <span>{itemDrawings.length}건</span>
+                                                            </button>
+                                                        ) : <span className="text-gray-600">-</span>}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>
@@ -899,7 +1010,7 @@ const calcPlanProgress = (plan) => {
     return Math.round(groupPcts.reduce((s, p) => s + p, 0) / groupPcts.length);
 };
 
-const ProductionPlansTable = ({ plans, defects, loading, onEdit, onDelete, onComplete, onConfirm, onPrint, onOpenFiles, onOpenProcessFiles, onShowDefects, onRefresh, readonly }) => {
+const ProductionPlansTable = ({ plans, defects, loading, onEdit, onDelete, onComplete, onConfirm, onPrint, onOpenFiles, onOpenProcessFiles, onOpenDrawings, onShowDefects, onRefresh, readonly }) => {
 
     const [managedCols, setManagedCols] = useState(PLAN_COLS);
 
@@ -923,14 +1034,14 @@ const ProductionPlansTable = ({ plans, defects, loading, onEdit, onDelete, onCom
                 <tr><td colSpan={PLAN_COLS.length} className="px-4 py-12 text-center text-gray-500">데이터가 없습니다.</td></tr>
             ) : (
                 plans.map(plan => (
-                    <Row key={plan.id} plan={plan} defects={defectsByPlanMap.get(plan.id) || []} onEdit={onEdit} onDelete={onDelete} onComplete={onComplete} onConfirm={onConfirm} onPrint={onPrint} onOpenFiles={onOpenFiles} onOpenProcessFiles={onOpenProcessFiles} onShowDefects={onShowDefects} onRefresh={onRefresh} readonly={readonly} />
+                    <Row key={plan.id} plan={plan} defects={defectsByPlanMap.get(plan.id) || []} onEdit={onEdit} onDelete={onDelete} onComplete={onComplete} onConfirm={onConfirm} onPrint={onPrint} onOpenFiles={onOpenFiles} onOpenProcessFiles={onOpenProcessFiles} onOpenDrawings={onOpenDrawings} onShowDefects={onShowDefects} onRefresh={onRefresh} readonly={readonly} />
                 ))
             )}
         </ResizableTable>
     );
 };
 
-const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, onOpenFiles, onOpenProcessFiles, onShowDefects, onRefresh, readonly }) => {
+const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, onOpenFiles, onOpenProcessFiles, onOpenDrawings, onShowDefects, onRefresh, readonly }) => {
     const [open, setOpen] = useState(false);
     const order = plan.order;
     const spo = plan.stock_production_order || plan.stock_production?.order;
@@ -946,13 +1057,21 @@ const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, 
                 product_id: item.product_id,
                 product_name: item.product?.name || item.product_name || `품목(${pid})`, 
                 product_spec: item.product?.specification || "", 
-                product_unit: item.product?.unit || "EA", 
+                product_unit: item.product?.unit || "EA",
+                product: item.product || null,
+                product_drawings: parseDrawingFiles(item.product?.drawing_file),
                 items: [] 
             };
         }
         acc[pid].items.push(item);
         return acc;
     }, {}) || {};
+
+    const planDrawings = useMemo(() => {
+        const prods = Object.values(groupedItems).map(g => g.product).filter(Boolean);
+        if (prods.length === 0 && sp?.product) prods.push(sp.product);
+        return collectDrawingsFromProducts(prods);
+    }, [plan.items, sp?.product]);
 
     const typeMap = { 'INTERNAL': '사내', 'PURCHASE': '구매', 'OUTSOURCING': '외주' };
 
@@ -963,7 +1082,7 @@ const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, 
                 <td className="px-4 py-4 truncate">
                     {order ? (
                         <div className="flex items-center gap-1">
-                            <Chip label="수주" size="small" sx={{ height: 18, fontSize: '0.6rem', bgcolor: '#e3f2fd' }} />
+                            <Chip label="수주" size="small" sx={{ height: 18, fontSize: '0.6rem', bgcolor: '#e3f2fd', color: '#1565c0', fontWeight: 'bold' }} />
                             {order.order_no}
                         </div>
                     ) : (spo || sp || plan.stock_production_order_id || plan.stock_production_id) ? (
@@ -1046,6 +1165,19 @@ const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, 
                 <td className="px-4 py-4 text-center">{plan.items?.length || 0}</td>
                 <td className="px-4 py-4 text-right font-bold text-emerald-400">{formatCurrency(plan.items?.reduce((sum, item) => sum + (item.cost || 0), 0) || 0, 'KRW')}</td>
                 <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}>
+                    {planDrawings.length > 0 ? (
+                        <button
+                            type="button"
+                            onClick={() => onOpenDrawings?.(planDrawings, `${orderNo || `Plan-${plan.id}`} 도면`)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs text-cyan-300 bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-700/60 transition-colors whitespace-nowrap"
+                            title={`등록 도면 보기 (${planDrawings.length}건)`}
+                        >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>{planDrawings.length}</span>
+                        </button>
+                    ) : <span className="text-gray-600 text-xs">-</span>}
+                </td>
+                <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}>
                     {safeParseJSON(plan.attachment_file, []).length > 0 && <IconButton size="small" color="primary" onClick={() => onOpenFiles(safeParseJSON(plan.attachment_file, []), plan)}><FileText className="w-4 h-4" /></IconButton>}
                 </td>
                 <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
@@ -1078,6 +1210,16 @@ const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, 
                                                 <span>품명: {group.product_name}</span>
                                                 {group.product_spec && <span className="text-gray-400 font-normal">규격: {group.product_spec}</span>}
                                                 <span>수량: {group.items[0]?.quantity}</span>
+                                                {group.product_drawings?.length > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => onOpenDrawings?.(group.product_drawings, `${group.product_name} 도면`)}
+                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-cyan-300 bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-700/60 transition-colors"
+                                                    >
+                                                        <FileText className="w-3 h-3" />
+                                                        <span>도면 보기 ({group.product_drawings.length})</span>
+                                                    </button>
+                                                )}
                                             </div>
                                             {gProg.allDone || plan.status === 'COMPLETED' ? (
                                                 <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-blue-900/50 text-blue-300 border border-blue-700">

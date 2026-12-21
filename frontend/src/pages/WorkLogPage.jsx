@@ -318,37 +318,33 @@ const WorkLogPage = () => {
 
     return (
         <div className="space-y-6">
-            <div className="flex justify-between items-center no-print">
-                <h1 className="text-2xl font-bold text-white">
-                    작업일지 및 실적 관리
-                </h1>
+            {/* Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700 print-safe-area">
+                <div className="flex gap-2">
+                    {['작업일지 목록', '실적 관리 (작업자별)'].map((label, index) => (
+                        <button
+                            key={index}
+                            className={cn(
+                                "px-4 py-2 text-sm font-medium transition-colors relative flex items-center gap-2",
+                                tabValue === index ? "text-blue-400" : "text-gray-400 hover:text-gray-300"
+                            )}
+                            onClick={() => setTabValue(index)}
+                        >
+                            {index === 0 ? <ListIcon fontSize="small" /> : <PerformanceIcon fontSize="small" />}
+                            {label}
+                            {tabValue === index && (
+                                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400" />
+                            )}
+                        </button>
+                    ))}
+                </div>
                 <button
                     onClick={handleCreateClick}
-                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors"
+                    className="mb-1.5 flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium transition-colors no-print"
                 >
                     <AddIcon fontSize="small" />
                     새 작업일지 등록
                 </button>
-            </div>
-
-            {/* Tabs */}
-            <div className="flex gap-2 border-b border-gray-700 print-safe-area">
-                {['작업일지 목록', '실적 관리 (작업자별)'].map((label, index) => (
-                    <button
-                        key={index}
-                        className={cn(
-                            "px-4 py-2 text-sm font-medium transition-colors relative flex items-center gap-2",
-                            tabValue === index ? "text-blue-400" : "text-gray-400 hover:text-gray-300"
-                        )}
-                        onClick={() => setTabValue(index)}
-                    >
-                        {index === 0 ? <ListIcon fontSize="small" /> : <PerformanceIcon fontSize="small" />}
-                        {label}
-                        {tabValue === index && (
-                            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400" />
-                        )}
-                    </button>
-                ))}
             </div>
 
             <Card className="p-4 flex flex-wrap gap-4 items-end mb-4 print-safe-area">

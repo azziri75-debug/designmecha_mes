@@ -118,42 +118,40 @@ const QualityPage = () => {
 
     return (
         <div className="space-y-6">
-            <div className="flex justify-between items-center">
-                <h1 className="text-2xl font-bold text-white">품질 관리</h1>
+            {/* Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700">
+                <div className="flex gap-2">
+                    <button
+                        className={cn(
+                            "px-4 py-2 text-sm font-medium transition-colors relative",
+                            activeTab === 'occurred' ? "text-red-400" : "text-gray-400 hover:text-gray-300"
+                        )}
+                        onClick={() => setActiveTab('occurred')}
+                    >
+                        불량발생현황
+                        {activeTab === 'occurred' && (
+                            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-red-400" />
+                        )}
+                    </button>
+                    <button
+                        className={cn(
+                            "px-4 py-2 text-sm font-medium transition-colors relative",
+                            activeTab === 'resolved' ? "text-green-400" : "text-gray-400 hover:text-gray-300"
+                        )}
+                        onClick={() => setActiveTab('resolved')}
+                    >
+                        처리된 불량내역
+                        {activeTab === 'resolved' && (
+                            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-green-400" />
+                        )}
+                    </button>
+                </div>
                 <button
                     onClick={() => setShowRegModal(true)}
-                    className="flex items-center gap-2 px-4 py-2 bg-red-600 rounded-lg hover:bg-red-500 text-white font-medium"
+                    className="mb-1.5 flex items-center gap-2 px-4 py-2 bg-red-600 rounded-lg hover:bg-red-500 text-white font-medium text-sm"
                 >
                     <Plus className="w-4 h-4" />
                     불량 발생 등록
-                </button>
-            </div>
-
-            {/* Tabs */}
-            <div className="flex gap-2 border-b border-gray-700">
-                <button
-                    className={cn(
-                        "px-4 py-2 text-sm font-medium transition-colors relative",
-                        activeTab === 'occurred' ? "text-red-400" : "text-gray-400 hover:text-gray-300"
-                    )}
-                    onClick={() => setActiveTab('occurred')}
-                >
-                    불량발생현황
-                    {activeTab === 'occurred' && (
-                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-red-400" />
-                    )}
-                </button>
-                <button
-                    className={cn(
-                        "px-4 py-2 text-sm font-medium transition-colors relative",
-                        activeTab === 'resolved' ? "text-green-400" : "text-gray-400 hover:text-gray-300"
-                    )}
-                    onClick={() => setActiveTab('resolved')}
-                >
-                    처리된 불량내역
-                    {activeTab === 'resolved' && (
-                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-green-400" />
-                    )}
                 </button>
             </div>
 

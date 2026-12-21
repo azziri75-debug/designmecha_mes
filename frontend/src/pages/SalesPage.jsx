@@ -345,21 +345,9 @@ const SalesPage = () => {
 
     return (
         <div className="space-y-6">
-            <div className="flex justify-between items-center">
-                <h1 className="text-2xl font-bold text-white">영업 및 납품 관리</h1>
-                {(activeTab === 'estimates' || activeTab === 'orders') && (
-                    <button
-                        onClick={() => activeTab === 'estimates' ? setShowEstimateModal(true) : setShowOrderModal(true)}
-                        className="flex items-center gap-2 px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 text-white font-medium"
-                    >
-                        <Plus className="w-4 h-4" />
-                        {activeTab === 'estimates' ? '신규 견적 등록' : '신규 수주 등록'}
-                    </button>
-                )}
-            </div>
-
             {/* Tabs */}
-            <div className="flex flex-wrap gap-2 border-b border-gray-700">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700">
+                <div className="flex flex-wrap gap-2">
                 <button
                     className={cn(
                         "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap",
@@ -410,6 +398,16 @@ const SalesPage = () => {
                         <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-amber-400" />
                     )}
                 </button>
+                </div>
+                {(activeTab === 'estimates' || activeTab === 'orders') && (
+                    <button
+                        onClick={() => activeTab === 'estimates' ? setShowEstimateModal(true) : setShowOrderModal(true)}
+                        className="mb-1.5 flex items-center gap-2 px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 text-white font-medium text-sm"
+                    >
+                        <Plus className="w-4 h-4" />
+                        {activeTab === 'estimates' ? '신규 견적 등록' : '신규 수주 등록'}
+                    </button>
+                )}
             </div>
 
             {(activeTab === 'delivery_list' || activeTab === 'undelivered') ? (

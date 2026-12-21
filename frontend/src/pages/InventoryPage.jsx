@@ -489,13 +489,7 @@ const InventoryPage = () => {
     return (
         <div className="space-y-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                    <h2 className="text-2xl font-bold text-white flex items-center gap-2">
-                        <Boxes className="w-6 h-6 text-blue-500" />
-                        재고 및 재고생산 관리
-                    </h2>
-                    <p className="text-gray-400">품목별 현재고 현황 및 계획 생산 요청을 관리합니다.</p>
-                </div>
+                <p className="text-gray-400">품목별 현재고 현황 및 계획 생산 요청을 관리합니다.</p>
                 <div className="flex items-center gap-2">
                     <Button variant="outline" onClick={() => fetchData({ append: false })} size="sm">
                         새로고침

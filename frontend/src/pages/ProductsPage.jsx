@@ -974,53 +974,48 @@ const ProductsPage = ({ type: initialType = 'PRODUCED' }) => {
 
     return (
         <div className="space-y-6 relative">
-            <div className="flex items-center justify-between">
-                <div>
-                    <h2 className="text-2xl font-bold text-white tracking-tight">
-                        {getPageTitle()}
-                    </h2>
-                    <div className="flex flex-wrap gap-4 mt-4 border-b border-gray-700">
-                        <button
-                            type="button"
-                            onClick={() => handleTabChange('produced')}
-                            className={cn(
-                                "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
-                                currentTab === 'produced' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
-                            )}
-                        >
-                            제품 목록
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => handleTabChange('processes')}
-                            className={cn(
-                                "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
-                                currentTab === 'processes' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
-                            )}
-                        >
-                            공정 관리 (마스터)
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => handleTabChange('parts')}
-                            className={cn(
-                                "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
-                                currentTab === 'parts' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
-                            )}
-                        >
-                            부품 목록
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => handleTabChange('consumables')}
-                            className={cn(
-                                "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
-                                currentTab === 'consumables' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
-                            )}
-                        >
-                            소모품 목록
-                        </button>
-                    </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-700">
+                <div className="flex flex-wrap gap-4">
+                    <button
+                        type="button"
+                        onClick={() => handleTabChange('produced')}
+                        className={cn(
+                            "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
+                            currentTab === 'produced' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
+                        )}
+                    >
+                        제품 목록
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => handleTabChange('processes')}
+                        className={cn(
+                            "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
+                            currentTab === 'processes' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
+                        )}
+                    >
+                        공정 관리 (마스터)
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => handleTabChange('parts')}
+                        className={cn(
+                            "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
+                            currentTab === 'parts' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
+                        )}
+                    >
+                        부품 목록
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => handleTabChange('consumables')}
+                        className={cn(
+                            "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
+                            currentTab === 'consumables' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
+                        )}
+                    >
+                        소모품 목록
+                    </button>
                 </div>
 
                 {activeTab === 'products' && (
@@ -1034,7 +1029,7 @@ const ProductsPage = ({ type: initialType = 'PRODUCED' }) => {
                             setDetailSubTab('info');
                             setShowProductModal(true);
                         }}
-                        className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-blue-900/20"
+                        className="mb-1.5 flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors shadow-lg shadow-blue-900/20"
                     >
                         <Plus className="w-4 h-4" />
                         <span>{getNewProductButtonText()}</span>

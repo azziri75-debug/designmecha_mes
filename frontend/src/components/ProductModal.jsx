@@ -77,20 +77,26 @@ const ProductModal = ({
     };
 
     const handleFileChange = async (e) => {
-        const file = e.target.files[0];
-        if (file) {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (files.length === 0) return;
+        const uploadedList = [];
+        for (const file of files) {
             const fileData = await handleFileUpload(file);
-            if (fileData) {
+            if (fileData) uploadedList.push(fileData);
+        }
+        if (uploadedList.length > 0) {
+            setProductFormData(prev => {
                 let currentFiles = [];
                 try {
-                    const parsed = safeParseJSON(productFormData.drawing_file, []);
+                    const parsed = safeParseJSON(prev.drawing_file, []);
                     currentFiles = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
                 } catch {
                     currentFiles = [];
                 }
-                const updatedFiles = [...currentFiles, fileData];
-                setProductFormData(prev => ({ ...prev, drawing_file: JSON.stringify(updatedFiles) }));
-            }
+                const updatedFiles = [...currentFiles, ...uploadedList];
+                return { ...prev, drawing_file: JSON.stringify(updatedFiles) };
+            });
         }
     };
 
@@ -110,12 +116,15 @@ const ProductModal = ({
         e.preventDefault();
         setLoading(true);
         try {
+            const { major_group_id, ...rest } = productFormData;
             const payload = {
-                ...productFormData,
+                ...rest,
                 item_type: type,
-                unit: productFormData.unit || 'EA',
+                unit: rest.unit || 'EA',
                 // 거래처 미선택(공용) 시 null로 변환 (빈 문자열은 int 파싱 오류 유발)
-                partner_id: productFormData.partner_id || null,
+                partner_id: rest.partner_id ? parseInt(rest.partner_id, 10) : null,
+                group_id: rest.group_id ? parseInt(rest.group_id, 10) : null,
+                recent_price: parseFloat(rest.recent_price) || 0,
             };
 
             let res;
@@ -306,7 +315,7 @@ const ProductModal = ({
                             <label className="text-xs font-semibold text-gray-400 uppercase tracking-wider">도면 및 첨부 파일</label>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="border-2 border-dashed border-gray-700 rounded-xl p-6 text-center hover:bg-gray-700/20 hover:border-gray-600 transition-all relative group flex flex-col items-center justify-center min-h-[120px]">
-                                    <input type="file" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" onChange={handleFileChange} />
+                                    <input type="file" multiple className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" onChange={handleFileChange} />
                                     <div className="flex flex-col items-center gap-2 text-gray-500 group-hover:text-gray-400">
                                         <Upload className="w-8 h-8" />
                                         <div className="text-xs">

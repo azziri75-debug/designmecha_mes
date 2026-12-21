@@ -541,17 +541,6 @@ const DataManagementPage = () => {
 
     return (
         <div className="space-y-6">
-            {/* 헤더 */}
-            <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center">
-                    <Database className="w-5 h-5 text-blue-400" />
-                </div>
-                <div>
-                    <h2 className="text-lg font-bold text-white">DB 관리</h2>
-                    <p className="text-xs text-gray-500">데이터 가져오기 / 내보내기 (Access DB ↔ MES)</p>
-                </div>
-            </div>
-
             {/* 탭 */}
             <div className="flex gap-2 p-1 bg-gray-900/60 rounded-xl border border-gray-800">
                 {tabs.map((t) => (
