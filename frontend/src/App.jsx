@@ -15,7 +15,6 @@ const ProductsPage = lazy(() => import('./pages/ProductsPage'));
 const ProductionPage = lazy(() => import('./pages/ProductionPage'));
 const PurchasePage = lazy(() => import('./pages/PurchasePage'));
 const OutsourcingPage = lazy(() => import('./pages/OutsourcingPage'));
-const DeliveryPage = lazy(() => import('./pages/DeliveryPage'));
 const QualityPage = lazy(() => import('./pages/QualityPage'));
 const InventoryPage = lazy(() => import('./pages/InventoryPage'));
 const WorkLogPage = lazy(() => import('./pages/WorkLogPage'));
@@ -41,13 +40,18 @@ const PageLoader = () => (
 const ProtectedRoute = ({ children, menuKey }) => {
   const { user, hasPermission } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
-  if (menuKey && !hasPermission(menuKey)) {
-    return (
-      <div className="p-8 text-center">
-        <p className="text-red-400 text-lg font-bold">⚠ 접근 권한이 없습니다</p>
-        <p className="text-gray-500 mt-2">관리자에게 문의하세요.</p>
-      </div>
-    );
+  if (menuKey) {
+    const allowed = Array.isArray(menuKey)
+      ? menuKey.some((k) => hasPermission(k))
+      : hasPermission(menuKey);
+    if (!allowed) {
+      return (
+        <div className="p-8 text-center">
+          <p className="text-red-400 text-lg font-bold">⚠ 접근 권한이 없습니다</p>
+          <p className="text-gray-500 mt-2">관리자에게 문의하세요.</p>
+        </div>
+      );
+    }
   }
   return children;
 };
@@ -90,7 +94,7 @@ const App = () => {
             <Route path="/products/parts" element={<ProtectedRoute menuKey="products_parts"><ProductsPage type="PART" /></ProtectedRoute>} />
             <Route path="/products/consumables" element={<ProtectedRoute menuKey="products_consumables"><ProductsPage type="CONSUMABLE" /></ProtectedRoute>} />
             <Route path="/products" element={<Navigate to="/products/produced" replace />} />
-            <Route path="/sales" element={<ProtectedRoute menuKey="sales_order"><SalesPage /></ProtectedRoute>} />
+            <Route path="/sales" element={<ProtectedRoute menuKey={['sales_order', 'delivery']}><SalesPage /></ProtectedRoute>} />
             <Route path="/purchasing/materials" element={<ProtectedRoute menuKey="purchasing_materials"><PurchasePage type="PART" /></ProtectedRoute>} />
             <Route path="/purchasing/consumables" element={<ProtectedRoute menuKey="purchasing_consumables"><PurchasePage type="CONSUMABLE" /></ProtectedRoute>} />
             <Route path="/purchasing" element={<Navigate to="/purchasing/materials" replace />} />
@@ -98,7 +102,7 @@ const App = () => {
             <Route path="/work-logs" element={<ProtectedRoute menuKey="worklogs"><WorkLogPage /></ProtectedRoute>} />
             <Route path="/outsourcing" element={<ProtectedRoute menuKey="outsourcing"><OutsourcingPage /></ProtectedRoute>} />
             <Route path="/quality" element={<ProtectedRoute menuKey="quality_status"><QualityPage /></ProtectedRoute>} />
-            <Route path="/delivery" element={<ProtectedRoute menuKey="delivery"><DeliveryPage /></ProtectedRoute>} />
+            <Route path="/delivery" element={<Navigate to="/sales?tab=delivery_list" replace />} />
             <Route path="/inventory" element={<ProtectedRoute menuKey="inventory"><InventoryPage /></ProtectedRoute>} />
             <Route path="/approval" element={<ProtectedRoute menuKey="approval"><ApprovalPage /></ProtectedRoute>} />
             <Route path="/approval/draft" element={<ProtectedRoute menuKey="approval"><ApprovalDraftPage /></ProtectedRoute>} />

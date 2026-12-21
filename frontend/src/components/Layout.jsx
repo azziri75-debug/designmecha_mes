@@ -160,12 +160,11 @@ const Layout = () => {
         { icon: Users, label: '기초정보', to: '/basics', menuKey: 'basics' },
         { icon: Blocks, label: '생산제품관리', to: '/products/produced', menuKey: 'products_produced' },
         { icon: Cpu, label: '부품관리', to: '/products/parts', menuKey: 'products_parts' },
-        { icon: DollarSign, label: '영업관리', to: '/sales', menuKey: 'sales_order' },
+        { icon: DollarSign, label: '영업및납품관리', to: '/sales', menuKeys: ['sales_order', 'delivery'] },
         { icon: Factory, label: '생산관리', to: '/production', menuKey: 'production' },
         { icon: ShoppingCart, label: '자재구매관리', to: '/purchasing/materials', menuKey: 'purchasing_materials' },
         { icon: Truck, label: '외주발주관리', to: '/outsourcing', menuKey: 'outsourcing' },
         { icon: ClipboardCheck, label: '작업일지관리', to: '/work-logs', menuKey: 'worklogs' },
-        { icon: Truck, label: '납품관리', to: '/delivery', menuKey: 'delivery' },
         { icon: Boxes, label: '재고및재고생산관리', to: '/inventory', menuKey: 'inventory' },
         { icon: ClipboardCheck, label: '품질관리', to: '/quality', menuKey: 'quality_status' },
         { icon: Shield, label: '고객불만관리', to: '/complaints', menuKey: 'quality_complaints' },
@@ -179,6 +178,9 @@ const Layout = () => {
 
     // Filter nav items based on user permissions
     const visibleNavItems = navItems.filter(item => {
+        if (Array.isArray(item.menuKeys) && item.menuKeys.length > 0) {
+            return item.menuKeys.some(k => hasPermission(k));
+        }
         if (!item.menuKey) return true; // Dashboard always visible
         const permitted = hasPermission(item.menuKey);
         return permitted;

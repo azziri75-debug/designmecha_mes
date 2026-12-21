@@ -34,9 +34,10 @@ const DELIVERY_COLS = [
     { key: 'details',      label: '상세',      width: 80,  noResize: true },
 ];
 
-const DeliveryPage = () => {
+const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
     const { isDark } = useTheme();
     const [activeTab, setActiveTab] = useState('list'); // 'list' | 'undelivered'
+    const currentTab = forcedTab || activeTab;
     const [undeliveredRefreshKey, setUndeliveredRefreshKey] = useState(0);
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -162,11 +163,13 @@ const DeliveryPage = () => {
         return () => clearTimeout(timer);
     }, [partnerFilter]);
 
-    // 필터 변경 시 1페이지 재조회
+    // 필터 변경 시 1페이지 재조회 (납품현황 리스트 탭일 때만)
     useEffect(() => {
-        fetchOrders({ append: false });
+        if (currentTab === 'list') {
+            fetchOrders({ append: false });
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [debouncedPartnerFilter, selectedMajorGroupId, dateRange.start, dateRange.end, dateType, statusFilter, hideCompleted]);
+    }, [currentTab, debouncedPartnerFilter, selectedMajorGroupId, dateRange.start, dateRange.end, dateType, statusFilter, hideCompleted]);
 
     const handleDownloadExcel = async () => {
         let exportOrders = displayedOrders;
@@ -375,8 +378,10 @@ const DeliveryPage = () => {
     };
 
     return (
-        <div className="min-h-screen bg-gray-900 text-gray-100 p-4 md:p-6">
-            <div className="w-full space-y-6">
+        <div className={embedded ? "w-full text-gray-100" : "min-h-screen bg-gray-900 text-gray-100 p-4 md:p-6"}>
+            <div className={embedded ? "w-full space-y-4" : "w-full space-y-6"}>
+                {!embedded && (
+                    <>
                 {/* Header Section */}
                 <div className="flex flex-wrap justify-between items-center gap-4">
                     <div className="space-y-1 min-w-0">
@@ -417,7 +422,7 @@ const DeliveryPage = () => {
                         onClick={() => setActiveTab('list')}
                         className={cn(
                             "px-4 py-2.5 text-sm font-bold border-b-2 transition-colors whitespace-nowrap",
-                            activeTab === 'list'
+                            currentTab === 'list'
                                 ? "border-blue-500 text-blue-400"
                                 : "border-transparent text-gray-400 hover:text-gray-200"
                         )}
@@ -429,7 +434,7 @@ const DeliveryPage = () => {
                         onClick={() => setActiveTab('undelivered')}
                         className={cn(
                             "px-4 py-2.5 text-sm font-bold border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5",
-                            activeTab === 'undelivered'
+                            currentTab === 'undelivered'
                                 ? "border-amber-400 text-amber-300"
                                 : "border-transparent text-gray-400 hover:text-gray-200"
                         )}
@@ -438,8 +443,10 @@ const DeliveryPage = () => {
                         <span>품목별 미납현황</span>
                     </button>
                 </div>
+                    </>
+                )}
 
-                {activeTab === 'undelivered' ? (
+                {currentTab === 'undelivered' ? (
                     <UndeliveredItemsTab
                         groups={groups}
                         refreshKey={undeliveredRefreshKey}

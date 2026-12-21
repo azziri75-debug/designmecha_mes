@@ -450,7 +450,7 @@ const Dashboard = () => {
                     sub={`생산완료 ${fmt(delivWait.production_completed)}건 · 부분납품 ${fmt(delivWait.partially_delivered)}건`}
                     icon={Truck}
                     color="purple"
-                    onClick={() => navigate('/delivery')}
+                    onClick={() => navigate('/sales?tab=delivery_list')}
                 />
                 <StatCard
                     title="미발주 건수"
@@ -891,7 +891,7 @@ const Dashboard = () => {
                                         key={o.id}
                                         className={`flex items-center justify-between p-2.5 rounded-lg border text-xs cursor-pointer hover:scale-[1.01] transition-transform
                                                     ${isOverdue ? 'bg-red-900/20 border-red-800/50' : 'bg-amber-900/15 border-amber-800/40'}`}
-                                        onClick={() => navigate('/delivery')}
+                                        onClick={() => navigate('/sales?tab=delivery_list')}
                                     >
                                         <div>
                                             <p className="font-medium text-white">{o.order_no}</p>

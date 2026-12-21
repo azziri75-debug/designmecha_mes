@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { safeParseJSON } from '../lib/utils';
 import api from '../lib/api';
-import { Plus, Search, FileText, Calendar, DollarSign, User, Package, Save, Download, Printer, X, Globe } from 'lucide-react';
+import { Plus, Search, FileText, Calendar, DollarSign, User, Package, Save, Download, Printer, X, Globe, Truck } from 'lucide-react';
 import { cn } from '../lib/utils';
 import Select from 'react-select';
 import FileViewerModal from '../components/FileViewerModal';
@@ -11,7 +12,10 @@ import EstimateSheetModal from '../components/EstimateSheetModal';
 import ExportQuotationPrintModal from '../components/ExportQuotationPrintModal';
 import ResizableTable from '../components/ResizableTable';
 import LoadMoreFooter from '../components/LoadMoreFooter';
+import DeliveryPage from './DeliveryPage';
 import { formatCurrency } from '../utils/currency';
+
+const VALID_SALES_TABS = ['estimates', 'orders', 'delivery_list', 'undelivered'];
 
 const SALES_PAGE_SIZE = 50;
 
@@ -49,7 +53,23 @@ const ORDER_COLS = [
 ];
 
 const SalesPage = () => {
-    const [activeTab, setActiveTab] = useState('estimates'); // 'estimates' | 'orders'
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [activeTab, setActiveTab] = useState(() => {
+        const t = searchParams.get('tab');
+        return VALID_SALES_TABS.includes(t) ? t : 'estimates';
+    }); // 'estimates' | 'orders' | 'delivery_list' | 'undelivered'
+
+    useEffect(() => {
+        const t = searchParams.get('tab');
+        if (t && VALID_SALES_TABS.includes(t) && t !== activeTab) {
+            setActiveTab(t);
+        }
+    }, [searchParams, activeTab]);
+
+    const handleTabChange = (tab) => {
+        setActiveTab(tab);
+        setSearchParams({ tab }, { replace: true });
+    };
     const [estimates, setEstimates] = useState([]);
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -202,7 +222,7 @@ const SalesPage = () => {
     useEffect(() => {
         if (activeTab === 'estimates') {
             fetchEstimates({ append: false });
-        } else {
+        } else if (activeTab === 'orders') {
             fetchOrders({ append: false });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -301,24 +321,26 @@ const SalesPage = () => {
     return (
         <div className="space-y-6">
             <div className="flex justify-between items-center">
-                <h1 className="text-2xl font-bold text-white">영업 관리</h1>
-                <button
-                    onClick={() => activeTab === 'estimates' ? setShowEstimateModal(true) : setShowOrderModal(true)}
-                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 text-white font-medium"
-                >
-                    <Plus className="w-4 h-4" />
-                    {activeTab === 'estimates' ? '신규 견적 등록' : '신규 수주 등록'}
-                </button>
+                <h1 className="text-2xl font-bold text-white">영업 및 납품 관리</h1>
+                {(activeTab === 'estimates' || activeTab === 'orders') && (
+                    <button
+                        onClick={() => activeTab === 'estimates' ? setShowEstimateModal(true) : setShowOrderModal(true)}
+                        className="flex items-center gap-2 px-4 py-2 bg-blue-600 rounded-lg hover:bg-blue-500 text-white font-medium"
+                    >
+                        <Plus className="w-4 h-4" />
+                        {activeTab === 'estimates' ? '신규 견적 등록' : '신규 수주 등록'}
+                    </button>
+                )}
             </div>
 
             {/* Tabs */}
-            <div className="flex gap-2 border-b border-gray-700">
+            <div className="flex flex-wrap gap-2 border-b border-gray-700">
                 <button
                     className={cn(
-                        "px-4 py-2 text-sm font-medium transition-colors relative",
+                        "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap",
                         activeTab === 'estimates' ? "text-blue-400" : "text-gray-400 hover:text-gray-300"
                     )}
-                    onClick={() => setActiveTab('estimates')}
+                    onClick={() => handleTabChange('estimates')}
                 >
                     견적 관리
                     {activeTab === 'estimates' && (
@@ -327,18 +349,51 @@ const SalesPage = () => {
                 </button>
                 <button
                     className={cn(
-                        "px-4 py-2 text-sm font-medium transition-colors relative",
+                        "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap",
                         activeTab === 'orders' ? "text-blue-400" : "text-gray-400 hover:text-gray-300"
                     )}
-                    onClick={() => setActiveTab('orders')}
+                    onClick={() => handleTabChange('orders')}
                 >
                     수주 관리
                     {activeTab === 'orders' && (
                         <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400" />
                     )}
                 </button>
+                <button
+                    className={cn(
+                        "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap flex items-center gap-1.5",
+                        activeTab === 'delivery_list' ? "text-blue-400" : "text-gray-400 hover:text-gray-300"
+                    )}
+                    onClick={() => handleTabChange('delivery_list')}
+                >
+                    <Truck className="w-4 h-4" />
+                    <span>납품현황 리스트</span>
+                    {activeTab === 'delivery_list' && (
+                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400" />
+                    )}
+                </button>
+                <button
+                    className={cn(
+                        "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap flex items-center gap-1.5",
+                        activeTab === 'undelivered' ? "text-amber-300" : "text-gray-400 hover:text-gray-300"
+                    )}
+                    onClick={() => handleTabChange('undelivered')}
+                >
+                    <Package className="w-4 h-4" />
+                    <span>품목별 미납현황</span>
+                    {activeTab === 'undelivered' && (
+                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-amber-400" />
+                    )}
+                </button>
             </div>
 
+            {(activeTab === 'delivery_list' || activeTab === 'undelivered') ? (
+                <DeliveryPage
+                    embedded
+                    forcedTab={activeTab === 'undelivered' ? 'undelivered' : 'list'}
+                />
+            ) : (
+                <>
             {/* Content & Filters */}
             <Card className="p-4 flex flex-wrap gap-4 items-end mb-4">
                 <div className="flex-1 min-w-[150px] space-y-1">
@@ -746,6 +801,8 @@ const SalesPage = () => {
                     </div>
                 )}
             </Card>
+                </>
+            )}
 
             <FileViewerModal
                 isOpen={showFileModal}

@@ -788,7 +788,7 @@ const CalendarPage = () => {
                                             <div className="pt-2 border-t border-gray-800 flex justify-between items-center">
                                                 <button
                                                     type="button"
-                                                    onClick={() => navigate('/delivery')}
+                                                    onClick={() => navigate('/sales?tab=delivery_list')}
                                                     className="flex items-center gap-1 text-sky-400 hover:text-sky-300 font-semibold"
                                                 >
                                                     <ExternalLink className="w-3.5 h-3.5" /> 납품관리 이동
@@ -815,7 +815,7 @@ const CalendarPage = () => {
                                         <div className="flex justify-end pt-2 border-t border-gray-800">
                                             <button
                                                 type="button"
-                                                onClick={() => navigate('/delivery')}
+                                                onClick={() => navigate('/sales?tab=delivery_list')}
                                                 className="flex items-center gap-1 px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 rounded-lg text-xs font-semibold"
                                             >
                                                 <ExternalLink className="w-3.5 h-3.5" /> 납품관리 이동
