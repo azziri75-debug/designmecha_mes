@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../lib/api';
 import { Plus, Search, Package, MoreHorizontal, X, Upload, FileText, Filter, Settings, Trash2, Edit2, Save, History, Bolt, Copy, Printer } from 'lucide-react';
 import CreatableSelect from 'react-select/creatable';
@@ -16,6 +17,13 @@ import { CurrencySelect } from '../components/CurrencySelect';
 
 const PRODUCTS_PAGE_SIZE = 50;
 
+const VALID_ITEM_TABS = ['produced', 'processes', 'parts', 'consumables'];
+const tabFromInitialType = (t) => {
+    if (t === 'PART') return 'parts';
+    if (t === 'CONSUMABLE') return 'consumables';
+    if (t === 'PROCESSES') return 'processes';
+    return 'produced';
+};
 
 const Card = ({ children, className }) => (
     <div className={cn("bg-gray-800 rounded-xl border border-gray-700", className)}>
@@ -23,8 +31,26 @@ const Card = ({ children, className }) => (
     </div>
 );
 
-const ProductsPage = ({ type }) => {
-    const [activeTab, setActiveTab] = useState(type === 'PROCESSES' ? 'processes' : 'products'); // 'products' | 'processes'
+const ProductsPage = ({ type: initialType = 'PRODUCED' }) => {
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [currentTab, setCurrentTab] = useState(() => {
+        const q = searchParams.get('tab');
+        return VALID_ITEM_TABS.includes(q) ? q : tabFromInitialType(initialType);
+    });
+
+    useEffect(() => {
+        const q = searchParams.get('tab');
+        if (q && VALID_ITEM_TABS.includes(q) && q !== currentTab) {
+            setCurrentTab(q);
+        }
+    }, [searchParams, currentTab]);
+
+    const activeTab = currentTab === 'processes' ? 'processes' : 'products';
+    const type = currentTab === 'parts'
+        ? 'PART'
+        : currentTab === 'consumables'
+        ? 'CONSUMABLE'
+        : 'PRODUCED';
     const [products, setProducts] = useState([]);
     const [allParts, setAllParts] = useState([]); // All PART items for BOM combobox
     const [processes, setProcesses] = useState([]); // Master processes
@@ -117,10 +143,28 @@ const ProductsPage = ({ type }) => {
 
     // Removed useEffect for activeTab based on type, now set directly in useState
 
-    // Reset activeTab when type prop changes (fixes tab switching bug)
-    useEffect(() => {
-        setActiveTab(type === 'PROCESSES' ? 'processes' : 'products');
+    const handleTabChange = (nextTab) => {
+        if (nextTab === currentTab) return;
+        setCurrentTab(nextTab);
+        setSearchParams({ tab: nextTab }, { replace: true });
         setSearchQuery('');
+        setDebouncedSearchQuery('');
+        setSelectedPartnerId('');
+        setSelectedMajorGroupId('');
+        setExpandedProductId(null);
+        setIsCloneMode(false);
+        setTargetProductIds([]);
+        if (nextTab !== 'processes') {
+            setProducts([]);
+        }
+    };
+
+    // Reset tab-scoped states when item type changes via URL navigation
+    useEffect(() => {
+        setSelectedPartnerId('');
+        setExpandedProductId(null);
+        setIsCloneMode(false);
+        setTargetProductIds([]);
     }, [type]);
 
     useEffect(() => {
@@ -916,13 +960,7 @@ const ProductsPage = ({ type }) => {
     };
 
     const getPageTitle = () => {
-        switch (type) {
-            case 'PRODUCED': return '생산제품 관리';
-            case 'PART': return '부품 관리';
-            case 'CONSUMABLE': return '소모품 관리';
-            case 'PROCESSES': return '공정 관리';
-            default: return '제품 및 공정 관리';
-        }
+        return '품목 관리';
     };
 
     const getNewProductButtonText = () => {
@@ -941,27 +979,47 @@ const ProductsPage = ({ type }) => {
                     <h2 className="text-2xl font-bold text-white tracking-tight">
                         {getPageTitle()}
                     </h2>
-                    <div className="flex space-x-4 mt-4 border-b border-gray-700">
+                    <div className="flex flex-wrap gap-4 mt-4 border-b border-gray-700">
                         <button
-                            onClick={() => setActiveTab('products')}
+                            type="button"
+                            onClick={() => handleTabChange('produced')}
                             className={cn(
-                                "pb-2 text-sm font-medium transition-colors",
-                                activeTab === 'products' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
+                                "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
+                                currentTab === 'produced' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
                             )}
                         >
                             제품 목록
                         </button>
-                        {type === 'PRODUCED' && (
-                            <button
-                                onClick={() => setActiveTab('processes')}
-                                className={cn(
-                                    "pb-2 text-sm font-medium transition-colors",
-                                    activeTab === 'processes' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
-                                )}
-                            >
-                                공정 관리 (마스터)
-                            </button>
-                        )}
+                        <button
+                            type="button"
+                            onClick={() => handleTabChange('processes')}
+                            className={cn(
+                                "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
+                                currentTab === 'processes' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
+                            )}
+                        >
+                            공정 관리 (마스터)
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleTabChange('parts')}
+                            className={cn(
+                                "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
+                                currentTab === 'parts' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
+                            )}
+                        >
+                            부품 목록
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleTabChange('consumables')}
+                            className={cn(
+                                "pb-2 text-sm font-medium transition-colors whitespace-nowrap",
+                                currentTab === 'consumables' ? "text-blue-500 border-b-2 border-blue-500" : "text-gray-400 hover:text-white"
+                            )}
+                        >
+                            소모품 목록
+                        </button>
                     </div>
                 </div>
 
@@ -991,7 +1049,7 @@ const ProductsPage = ({ type }) => {
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                             <input
                                 type="text"
-                                placeholder={type === 'PART' ? '부품명 검색...' : '제품명 검색...'}
+                                placeholder={type === 'PART' ? '부품명 검색...' : type === 'CONSUMABLE' ? '소모품명 검색...' : '제품명 검색...'}
                                 value={searchQuery}
                                 onChange={e => setSearchQuery(e.target.value)}
                                 className="w-full bg-gray-900 border border-gray-700 text-white text-sm rounded-lg pl-10 pr-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -1055,7 +1113,7 @@ const ProductsPage = ({ type }) => {
                             </thead>
                             <tbody className="divide-y divide-gray-700">
                                 {loading ? (
-                                    <tr><td colSpan="9" className="text-center py-8">Loading...</td></tr>
+                                    <tr><td colSpan={getColCount()} className="text-center py-8">Loading...</td></tr>
                                 ) : products.length > 0 ? products.map((product) => (
                                         <React.Fragment key={product.id}>
                                             <tr

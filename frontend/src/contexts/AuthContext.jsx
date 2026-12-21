@@ -7,9 +7,9 @@ const AuthContext = createContext(null);
 const MENUS = [
     { key: 'dashboard', label: '대시보드' },
     { key: 'basics', label: '기초 정보' },
-    { key: 'products_produced', label: '생산 제품 관리' },
-    { key: 'products_parts', label: '부품 관리' },
-    { key: 'products_consumables', label: '소모품 관리' },
+    { key: 'products_produced', label: '품목 관리 (생산제품)' },
+    { key: 'products_parts', label: '품목 관리 (부품)' },
+    { key: 'products_consumables', label: '품목 관리 (소모품)' },
     { key: 'sales_order', label: '영업 및 납품 관리' },
     { key: 'sales_settlement', label: '결산 자료' },
     { key: 'production', label: '생산 관리' },

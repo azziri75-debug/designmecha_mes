@@ -49,7 +49,7 @@ const ORDER_COLS = [
     { key: 'items',   label: '품목 수',  width: 80 },
     { key: 'attach',  label: '첨부파일', width: 90 },
     { key: 'note',    label: '비고',    width: 150 },
-    { key: 'actions', label: '관리',   width: 100, noResize: true },
+    { key: 'actions', label: '관리',   width: 145, noResize: true },
 ];
 
 const SalesPage = () => {
@@ -58,6 +58,9 @@ const SalesPage = () => {
         const t = searchParams.get('tab');
         return VALID_SALES_TABS.includes(t) ? t : 'estimates';
     }); // 'estimates' | 'orders' | 'delivery_list' | 'undelivered'
+
+    const rawOrderId = searchParams.get('orderId');
+    const focusedOrderId = rawOrderId && !Number.isNaN(Number(rawOrderId)) ? Number(rawOrderId) : null;
 
     useEffect(() => {
         const t = searchParams.get('tab');
@@ -70,6 +73,20 @@ const SalesPage = () => {
         setActiveTab(tab);
         setSearchParams({ tab }, { replace: true });
     };
+
+    const handleNavigateToDelivery = (ord) => {
+        setActiveTab('delivery_list');
+        setSearchParams({ tab: 'delivery_list', orderId: String(ord.id) }, { replace: true });
+    };
+
+    const handleNavigateToOrder = (ord) => {
+        setActiveTab('orders');
+        setSearchParams({ tab: 'orders', orderId: String(ord.id) }, { replace: true });
+    };
+
+    const handleClearFocusOrder = useCallback(() => {
+        setSearchParams({ tab: activeTab }, { replace: true });
+    }, [activeTab, setSearchParams]);
     const [estimates, setEstimates] = useState([]);
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -187,22 +204,30 @@ const SalesPage = () => {
         const controller = new AbortController();
         fetchAbortRef.current = controller;
 
-        const skip = append ? orders.length : 0;
-        if (append) setLoadingMoreOrders(true);
+        const isFocused = activeTab === 'orders' && Boolean(focusedOrderId);
+        const skip = (append && !isFocused) ? orders.length : 0;
+        if (append && !isFocused) setLoadingMoreOrders(true);
         else setLoading(true);
         try {
-            const params = { skip, limit: SALES_PAGE_SIZE };
-            if (startDate) params.start_date = startDate;
-            if (endDate) params.end_date = endDate;
-            if (statusFilter) params.status = statusFilter;
-            if (selectedPartnerId) params.partner_id = selectedPartnerId;
-            if (debouncedSearchQuery) params.product_name = debouncedSearchQuery;
-            if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
+            const params = isFocused
+                ? { order_id: focusedOrderId, skip: 0, limit: 1 }
+                : { skip, limit: SALES_PAGE_SIZE };
+            if (!isFocused) {
+                if (startDate) params.start_date = startDate;
+                if (endDate) params.end_date = endDate;
+                if (statusFilter) params.status = statusFilter;
+                if (selectedPartnerId) params.partner_id = selectedPartnerId;
+                if (debouncedSearchQuery) params.product_name = debouncedSearchQuery;
+                if (selectedMajorGroupId) params.major_group_id = selectedMajorGroupId;
+            }
 
             const res = await api.get('/sales/orders/', { params, signal: controller.signal });
             const list = Array.isArray(res.data) ? res.data : [];
-            setHasMoreOrders(list.length === SALES_PAGE_SIZE);
-            if (append) {
+            setHasMoreOrders(!isFocused && list.length === SALES_PAGE_SIZE);
+            if (isFocused) {
+                setOrders(list);
+                setExpandedOrders(list.length > 0 ? new Set([list[0].id]) : new Set());
+            } else if (append) {
                 setOrders(prev => {
                     const seen = new Set(prev.map(o => o.id));
                     return [...prev, ...list.filter(o => !seen.has(o.id))];
@@ -214,10 +239,10 @@ const SalesPage = () => {
             if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
             console.error("Failed to fetch orders", error);
         } finally {
-            if (append) setLoadingMoreOrders(false);
+            if (append && !isFocused) setLoadingMoreOrders(false);
             else setLoading(false);
         }
-    }, [startDate, endDate, statusFilter, selectedPartnerId, debouncedSearchQuery, selectedMajorGroupId, orders.length]);
+    }, [activeTab, focusedOrderId, startDate, endDate, statusFilter, selectedPartnerId, debouncedSearchQuery, selectedMajorGroupId, orders.length]);
 
     useEffect(() => {
         if (activeTab === 'estimates') {
@@ -226,7 +251,7 @@ const SalesPage = () => {
             fetchOrders({ append: false });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab, startDate, endDate, statusFilter, selectedPartnerId, debouncedSearchQuery, selectedMajorGroupId]);
+    }, [activeTab, focusedOrderId, startDate, endDate, statusFilter, selectedPartnerId, debouncedSearchQuery, selectedMajorGroupId]);
 
     // Note: Re-fetching on filter change
 
@@ -391,6 +416,9 @@ const SalesPage = () => {
                 <DeliveryPage
                     embedded
                     forcedTab={activeTab === 'undelivered' ? 'undelivered' : 'list'}
+                    focusOrderId={activeTab === 'delivery_list' ? focusedOrderId : null}
+                    onClearFocusOrder={handleClearFocusOrder}
+                    onNavigateToOrder={handleNavigateToOrder}
                 />
             ) : (
                 <>
@@ -403,7 +431,10 @@ const SalesPage = () => {
                         placeholder="전체 사업부"
                         options={groups.filter(g => g.type === 'MAJOR').map(g => ({ value: g.id, label: g.name }))}
                         value={groups.find(g => g.id === selectedMajorGroupId) ? { value: selectedMajorGroupId, label: groups.find(g => g.id === selectedMajorGroupId).name } : null}
-                        onChange={(opt) => setSelectedMajorGroupId(opt ? opt.value : "")}
+                        onChange={(opt) => {
+                            if (activeTab === 'orders' && focusedOrderId) handleClearFocusOrder();
+                            setSelectedMajorGroupId(opt ? opt.value : "");
+                        }}
                         styles={{
                             control: (base) => ({
                                 ...base,
@@ -433,7 +464,10 @@ const SalesPage = () => {
                         noOptionsMessage={() => "거래처가 없습니다"}
                         options={partners.map(p => ({ value: p.id, label: p.name }))}
                         value={partners.find(p => p.id === selectedPartnerId) ? { value: selectedPartnerId, label: partners.find(p => p.id === selectedPartnerId).name } : null}
-                        onChange={(opt) => setSelectedPartnerId(opt ? opt.value : "")}
+                        onChange={(opt) => {
+                            if (activeTab === 'orders' && focusedOrderId) handleClearFocusOrder();
+                            setSelectedPartnerId(opt ? opt.value : "");
+                        }}
                         styles={{
                             control: (base) => ({
                                 ...base,
@@ -462,7 +496,10 @@ const SalesPage = () => {
                             placeholder="검색어 입력..."
                             className="w-full bg-gray-700 border-gray-600 rounded text-white pl-9 pr-3 py-2 text-sm h-[38px]"
                             value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
+                            onChange={(e) => {
+                                if (activeTab === 'orders' && focusedOrderId) handleClearFocusOrder();
+                                setSearchQuery(e.target.value);
+                            }}
                         />
                         <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     </div>
@@ -473,7 +510,10 @@ const SalesPage = () => {
                         type="date"
                         className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm h-[38px]"
                         value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
+                        onChange={(e) => {
+                            if (activeTab === 'orders' && focusedOrderId) handleClearFocusOrder();
+                            setStartDate(e.target.value);
+                        }}
                     />
                 </div>
                 <div className="space-y-1">
@@ -482,7 +522,10 @@ const SalesPage = () => {
                         type="date"
                         className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm h-[38px]"
                         value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
+                        onChange={(e) => {
+                            if (activeTab === 'orders' && focusedOrderId) handleClearFocusOrder();
+                            setEndDate(e.target.value);
+                        }}
                     />
                 </div>
 
@@ -492,7 +535,10 @@ const SalesPage = () => {
                         <select
                             className="w-full bg-gray-700 border-gray-600 rounded text-white px-3 py-2 text-sm h-[38px]"
                             value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
+                            onChange={(e) => {
+                                if (activeTab === 'orders' && focusedOrderId) handleClearFocusOrder();
+                                setStatusFilter(e.target.value);
+                            }}
                         >
                             <option value="">전체 (Status)</option>
                             <option value="PENDING">대기</option>
@@ -505,6 +551,23 @@ const SalesPage = () => {
                     </div>
                 )}
             </Card>
+
+            {activeTab === 'orders' && focusedOrderId && (
+                <div className="mb-3 px-4 py-2.5 rounded-lg bg-blue-950/40 border border-blue-700/60 flex items-center justify-between gap-3 text-sm">
+                    <span className="text-blue-200">
+                        선택한 수주 내역만 표시 중입니다
+                        {orders[0] ? ` (${orders[0].order_no || `#${orders[0].id}`}${orders[0].partner?.name ? ` · ${orders[0].partner.name}` : ''})` : ''}
+                    </span>
+                    <button
+                        type="button"
+                        onClick={handleClearFocusOrder}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600/30 hover:bg-blue-600/50 text-blue-100 border border-blue-500/50 text-xs font-medium transition-colors whitespace-nowrap"
+                    >
+                        <X className="w-3.5 h-3.5" />
+                        전체 수주 보기
+                    </button>
+                </div>
+            )}
 
             <Card className="p-0 overflow-hidden min-h-[500px]">
                 {loading ? (
@@ -609,7 +672,10 @@ const SalesPage = () => {
                                 orders.map((ord) => (
                                     <React.Fragment key={ord.id}>
                                         <tr
-                                            className="hover:bg-gray-800/40 transition-colors cursor-pointer select-none divide-x divide-gray-700/30 text-gray-300 border-b border-gray-700/50"
+                                            className={cn(
+                                                "hover:bg-gray-800/40 transition-colors cursor-pointer select-none divide-x divide-gray-700/30 text-gray-300 border-b border-gray-700/50",
+                                                focusedOrderId === ord.id && "ring-1 ring-inset ring-blue-500/70 bg-blue-950/25"
+                                            )}
                                             onClick={() => toggleOrder(ord.id)}
                                             onDoubleClick={() => handleEditOrder(ord)}
                                         >
@@ -688,7 +754,16 @@ const SalesPage = () => {
                                             </td>
                                             <td className="px-4 py-4 truncate">{ord.note}</td>
                                             <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex items-center gap-2 whitespace-nowrap">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleNavigateToDelivery(ord)}
+                                                        className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 hover:underline text-xs whitespace-nowrap"
+                                                        title="납품현황 리스트에서 해당 수주 보기"
+                                                    >
+                                                        <Truck className="w-3.5 h-3.5" />
+                                                        납품
+                                                    </button>
                                                     <button onClick={() => handleEditOrder(ord)} className="text-blue-400 hover:underline text-xs">수정</button>
                                                     <button onClick={() => handleDeleteOrder(ord.id)} className="text-red-400 hover:underline text-xs">삭제</button>
                                                 </div>

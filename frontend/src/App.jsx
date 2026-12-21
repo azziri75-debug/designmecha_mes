@@ -90,10 +90,10 @@ const App = () => {
           <Route element={<Layout />}>
             <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
             <Route path="/basics" element={<ProtectedRoute menuKey="basics"><BasicsPage /></ProtectedRoute>} />
-            <Route path="/products/produced" element={<ProtectedRoute menuKey="products_produced"><ProductsPage type="PRODUCED" /></ProtectedRoute>} />
-            <Route path="/products/parts" element={<ProtectedRoute menuKey="products_parts"><ProductsPage type="PART" /></ProtectedRoute>} />
-            <Route path="/products/consumables" element={<ProtectedRoute menuKey="products_consumables"><ProductsPage type="CONSUMABLE" /></ProtectedRoute>} />
-            <Route path="/products" element={<Navigate to="/products/produced" replace />} />
+            <Route path="/products" element={<ProtectedRoute menuKey={['products_produced', 'products_parts', 'products_consumables']}><ProductsPage /></ProtectedRoute>} />
+            <Route path="/products/produced" element={<Navigate to="/products?tab=produced" replace />} />
+            <Route path="/products/parts" element={<Navigate to="/products?tab=parts" replace />} />
+            <Route path="/products/consumables" element={<Navigate to="/products?tab=consumables" replace />} />
             <Route path="/sales" element={<ProtectedRoute menuKey={['sales_order', 'delivery']}><SalesPage /></ProtectedRoute>} />
             <Route path="/purchasing/materials" element={<ProtectedRoute menuKey="purchasing_materials"><PurchasePage type="PART" /></ProtectedRoute>} />
             <Route path="/purchasing/consumables" element={<ProtectedRoute menuKey="purchasing_consumables"><PurchasePage type="CONSUMABLE" /></ProtectedRoute>} />

@@ -665,6 +665,7 @@ async def _fetch_production_progress_by_order_product(db: AsyncSession, order_id
 async def read_orders(
     skip: int = 0,
     limit: int = 5000,
+    order_id: Optional[int] = None,
     partner_id: Optional[int] = None,
     major_group_id: Optional[int] = None,
     status: Optional[str] = None,
@@ -711,6 +712,9 @@ async def read_orders(
             selectinload(SalesOrder.partner),
             selectinload(SalesOrder.delivery_histories).selectinload(DeliveryHistory.items)
         )
+
+    if order_id is not None:
+        query = query.where(SalesOrder.id == order_id)
 
     if partner_id:
         query = query.where(SalesOrder.partner_id == partner_id)

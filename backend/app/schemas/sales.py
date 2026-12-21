@@ -327,6 +327,7 @@ class DeliveryStatusResponse(BaseModel):
     total_amount: float
     total_delivered_amount: float = 0.0
     note: Optional[str] = None
+    attachment_file: Optional[Union[List[Any], str]] = None
     status: Optional[str] = None
     created_at: datetime
     partner: Optional[PartnerSimple] = None

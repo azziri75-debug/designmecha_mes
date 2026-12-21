@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 
 import { Card, Button, Typography, TextField, Grid, Divider, CircularProgress, IconButton, Tooltip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
-import { Search, Plus, Printer, FileText, CheckCircle2, Clock, AlertCircle, TrendingUp, Package, Truck, ChevronDown, ChevronRight, FileDown } from 'lucide-react';
+import { Search, Plus, Printer, FileText, Paperclip, CheckCircle2, Clock, AlertCircle, TrendingUp, Package, Truck, ChevronDown, ChevronRight, FileDown, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { applyNumberFormatToSheet, formatDisplayWidth } from '../lib/excelUtils';
 import { format } from 'date-fns';
 import api from '../lib/api';
-import { cn } from '../lib/utils';
+import { cn, safeParseJSON } from '../lib/utils';
 import { useTheme } from '../contexts/ThemeContext';
 import ResizableTable from '../components/ResizableTable';
 import DeliveryModal from '../components/DeliveryModal';
@@ -30,11 +30,18 @@ const DELIVERY_COLS = [
     { key: 'order_amount', label: '수주금액', width: 150 },
     { key: 'deliv_amount', label: '납품금액',width: 150 },
     { key: 'status',       label: '상태',       width: 100 },
+    { key: 'attach',       label: '첨부파일',   width: 85 },
     { key: 'actions',      label: '납품등록',      width: 100, noResize: true },
     { key: 'details',      label: '상세',      width: 80,  noResize: true },
 ];
 
-const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
+const DeliveryPage = ({
+    embedded = false,
+    forcedTab = null,
+    focusOrderId = null,
+    onClearFocusOrder = null,
+    onNavigateToOrder = null,
+}) => {
     const { isDark } = useTheme();
     const [activeTab, setActiveTab] = useState('list'); // 'list' | 'undelivered'
     const currentTab = forcedTab || activeTab;
@@ -48,8 +55,8 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
     const fetchAbortRef = useRef(null);
 
     // 👇 [수정할 코드] 상태값을 DELIVERY_COMPLETED 로 정확히 타겟팅 👇
-    const displayedOrders = hideCompleted 
-        ? orders.filter(o => o.status !== 'DELIVERY_COMPLETED' && o.status !== 'DELIVERED' && o.status !== 'COMPLETED') 
+    const displayedOrders = (!focusOrderId && hideCompleted)
+        ? orders.filter(o => o.status !== 'DELIVERY_COMPLETED' && o.status !== 'DELIVERED' && o.status !== 'COMPLETED')
         : orders;
 
     const [showDeliveryModal, setShowDeliveryModal] = useState(false);
@@ -59,6 +66,7 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
     // File Viewer
     const [showFileModal, setShowFileModal] = useState(false);
     const [currentFiles, setCurrentFiles] = useState([]);
+    const [fileModalTitle, setFileModalTitle] = useState('수주 관련 문서');
 
     // Transaction Statement Modal
     const [showStatementModal, setShowStatementModal] = useState(false);
@@ -97,20 +105,27 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
         const controller = new AbortController();
         fetchAbortRef.current = controller;
 
-        const skip = append ? orders.length : 0;
-        if (append) setLoadingMoreOrders(true);
+        const isFocused = Boolean(focusOrderId);
+        const skip = (append && !isFocused) ? orders.length : 0;
+        if (append && !isFocused) setLoadingMoreOrders(true);
         else setLoading(true);
         try {
             const params = new URLSearchParams();
-            if (dateRange.start) params.append('start_date', dateRange.start);
-            if (dateRange.end) params.append('end_date', dateRange.end);
-            params.append('date_type', dateType);
-            if (debouncedPartnerFilter) params.append('partner_name', debouncedPartnerFilter);
-            if (statusFilter !== 'ALL') params.append('status', statusFilter);
-            if (selectedMajorGroupId) params.append('major_group_id', selectedMajorGroupId);
-            if (hideCompleted) params.append('hide_completed', 'true');
-            params.append('skip', String(skip));
-            params.append('limit', String(DELIVERY_PAGE_SIZE));
+            if (isFocused) {
+                params.append('order_id', String(focusOrderId));
+                params.append('skip', '0');
+                params.append('limit', '1');
+            } else {
+                if (dateRange.start) params.append('start_date', dateRange.start);
+                if (dateRange.end) params.append('end_date', dateRange.end);
+                params.append('date_type', dateType);
+                if (debouncedPartnerFilter) params.append('partner_name', debouncedPartnerFilter);
+                if (statusFilter !== 'ALL') params.append('status', statusFilter);
+                if (selectedMajorGroupId) params.append('major_group_id', selectedMajorGroupId);
+                if (hideCompleted) params.append('hide_completed', 'true');
+                params.append('skip', String(skip));
+                params.append('limit', String(DELIVERY_PAGE_SIZE));
+            }
 
             const response = await api.get(`/sales/delivery-status?${params.toString()}`, {
                 signal: controller.signal,
@@ -121,8 +136,11 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
                 const parsed = Number(headerTotal);
                 if (!Number.isNaN(parsed)) setTotalCount(parsed);
             }
-            setHasMoreOrders(list.length === DELIVERY_PAGE_SIZE);
-            if (append) {
+            setHasMoreOrders(!isFocused && list.length === DELIVERY_PAGE_SIZE);
+            if (isFocused) {
+                setOrders(list);
+                setExpandedOrder(list.length > 0 ? list[0].id : null);
+            } else if (append) {
                 setOrders(prev => {
                     const seen = new Set(prev.map(o => o.id));
                     return [...prev, ...list.filter(o => !seen.has(o.id))];
@@ -134,10 +152,10 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
             if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') return;
             console.error("Failed to fetch orders", error);
         } finally {
-            if (append) setLoadingMoreOrders(false);
+            if (append && !isFocused) setLoadingMoreOrders(false);
             else setLoading(false);
         }
-    }, [dateRange.start, dateRange.end, dateType, debouncedPartnerFilter, statusFilter, selectedMajorGroupId, hideCompleted, orders.length]);
+    }, [focusOrderId, dateRange.start, dateRange.end, dateType, debouncedPartnerFilter, statusFilter, selectedMajorGroupId, hideCompleted, orders.length]);
 
     const fetchGroups = async () => {
         try {
@@ -169,7 +187,7 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
             fetchOrders({ append: false });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentTab, debouncedPartnerFilter, selectedMajorGroupId, dateRange.start, dateRange.end, dateType, statusFilter, hideCompleted]);
+    }, [currentTab, focusOrderId, debouncedPartnerFilter, selectedMajorGroupId, dateRange.start, dateRange.end, dateType, statusFilter, hideCompleted]);
 
     const handleDownloadExcel = async () => {
         let exportOrders = displayedOrders;
@@ -562,6 +580,25 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
                     </Grid>
                 </Card>
 
+                {focusOrderId && (
+                    <div className="mb-3 px-4 py-2.5 rounded-lg bg-blue-950/40 border border-blue-700/60 flex items-center justify-between gap-3 text-sm">
+                        <span className="text-blue-200">
+                            선택한 수주 내역만 표시 중입니다
+                            {orders[0] ? ` (${orders[0].order_no || `#${orders[0].id}`}${orders[0].partner?.name ? ` · ${orders[0].partner.name}` : ''})` : ''}
+                        </span>
+                        {onClearFocusOrder && (
+                            <button
+                                type="button"
+                                onClick={onClearFocusOrder}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600/30 hover:bg-blue-600/50 text-blue-100 border border-blue-500/50 text-xs font-medium transition-colors whitespace-nowrap"
+                            >
+                                <X className="w-3.5 h-3.5" />
+                                전체 납품현황 보기
+                            </button>
+                        )}
+                    </div>
+                )}
+
                 {/* Orders List */}
                 <Card sx={{ bgcolor: '#0a0a0a', border: '1px solid #222', borderRadius: '2rem', overflow: 'hidden' }}>
                     {loading ? (
@@ -583,12 +620,27 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
                                                 onClick={() => handleExpandToggle(ord.id)} 
                                                 className={cn(
                                                     "cursor-pointer group transition-all duration-300 hover:bg-gray-800/40 border-b border-gray-800 text-gray-300",
-                                                    expandedOrder === ord.id && "bg-gray-800/30"
+                                                    expandedOrder === ord.id && "bg-gray-800/30",
+                                                    focusOrderId && Number(focusOrderId) === ord.id && "ring-1 ring-inset ring-blue-500/70 bg-blue-950/25"
                                                 )}
                                             >
                                                 <td className="px-6 py-5">
                                                     <div className="font-bold text-gray-200">{ord.partner?.name}</div>
-                                                    <div className="text-[10px] text-gray-600 font-mono mt-0.5">{ord.order_no}</div>
+                                                    {onNavigateToOrder ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                onNavigateToOrder(ord);
+                                                            }}
+                                                            className="block text-[11px] text-blue-400 hover:text-blue-300 hover:underline font-mono mt-0.5 text-left"
+                                                            title="수주관리에서 해당 수주 보기"
+                                                        >
+                                                            {ord.order_no}
+                                                        </button>
+                                                    ) : (
+                                                        <div className="text-[10px] text-gray-600 font-mono mt-0.5">{ord.order_no}</div>
+                                                    )}
                                                 </td>
                                                 <td className="px-6 py-5 text-sm font-bold text-gray-300">
                                                     {(() => {
@@ -643,6 +695,31 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
                                                         </button>
                                                     )}
                                                 </td>
+                                                <td className="px-4 py-5 text-center" onClick={(e) => e.stopPropagation()}>
+                                                    {(() => {
+                                                        const parsed = safeParseJSON(ord.attachment_file, []);
+                                                        const files = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+                                                        if (files.length > 0) {
+                                                            return (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setCurrentFiles(files);
+                                                                        setFileModalTitle(`${ord.order_no || '수주'} 첨부파일`);
+                                                                        setShowFileModal(true);
+                                                                    }}
+                                                                    className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 text-xs px-2 py-1 rounded bg-blue-900/20 hover:bg-blue-900/40 border border-blue-800/40 transition-colors whitespace-nowrap"
+                                                                    title={`수주 첨부파일 보기 (${files.length}건)`}
+                                                                >
+                                                                    <Paperclip className="w-3.5 h-3.5" />
+                                                                    <span>{files.length}</span>
+                                                                </button>
+                                                            );
+                                                        }
+                                                        return <span className="text-gray-600 text-xs">-</span>;
+                                                    })()}
+                                                </td>
                                                 <td className="px-6 py-5 text-center">
                                                     <button
                                                         onClick={(e) => { e.stopPropagation(); handleDeliveryClick(ord); }}
@@ -665,7 +742,7 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
                                             {/* Expanded Detail Panel */}
                                             {expandedOrder === ord.id && (
                                                 <tr className="bg-gray-900/30">
-                                                    <td colSpan="12" className="px-8 py-0 border-none">
+                                                    <td colSpan={DELIVERY_COLS.length} className="px-8 py-0 border-none">
                                                         <div className="py-6 grid grid-cols-2 gap-8 border-t border-gray-800/50">
                                                             {/* Items Detail Table */}
                                                             <div className="bg-gray-950/50 rounded-xl border border-gray-700 p-4 shadow-xl">
@@ -850,7 +927,7 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
                                     ))}
                                     {displayedOrders.length === 0 && (
                                         <tr>
-                                            <td colSpan="12" className="px-6 py-12 text-center text-gray-500">
+                                            <td colSpan={DELIVERY_COLS.length} className="px-6 py-12 text-center text-gray-500">
                                                 데이터가 없습니다.
                                             </td>
                                         </tr>
@@ -885,10 +962,10 @@ const DeliveryPage = ({ embedded = false, forcedTab = null }) => {
             )}
             {showFileModal && (
                 <FileViewerModal
-                    open={showFileModal}
+                    isOpen={showFileModal}
                     onClose={() => setShowFileModal(false)}
                     files={currentFiles}
-                    title="수주 관련 문서"
+                    title={fileModalTitle}
                 />
             )}
 
