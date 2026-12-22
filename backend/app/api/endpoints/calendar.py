@@ -57,7 +57,38 @@ LEAVE_CATEGORY_LABELS = {
     "EVENT_LEAVE": "경조휴가",
     "OVERTIME": "야근/특근",
     "SPECIAL": "특근/기타",
+    "VACATION": "휴가",
+    "휴가": "휴가",
+    "연차": "연차",
+    "반차": "반차",
+    "오전반차": "오전반차",
+    "오후반차": "오후반차",
+    "병가": "병가",
+    "조퇴": "조퇴",
+    "외출": "외출",
+    "경조휴가": "경조휴가",
+    "경조사": "경조휴가",
+    "야근": "야근/특근",
+    "특근": "특근/기타",
 }
+
+LEAVE_DISPLAY_CATS = list(LEAVE_CATEGORY_LABELS.keys())
+LEAVE_RED_CATS = {
+    "ANNUAL", "HALF_DAY", "SICK", "EVENT_LEAVE", "VACATION",
+    "휴가", "연차", "반차", "오전반차", "오후반차", "병가", "경조휴가", "경조사",
+}
+
+
+def _resolve_leave_label(cnt: Dict[str, Any]) -> str:
+    raw = str(cnt.get("vacation_type") or cnt.get("leave_type") or "휴가").strip()
+    if "반차" in raw:
+        hd = str(cnt.get("half_day_type") or "").strip()
+        if "오전" in hd or "오전" in raw:
+            return "오전반차"
+        if "오후" in hd or "오후" in raw:
+            return "오후반차"
+        return "반차"
+    return raw or "휴가"
 
 
 def _get_holidays_in_range(start_dt: date, end_dt: date) -> Dict[str, str]:
@@ -443,9 +474,11 @@ async def get_calendar_month(
                 },
             })
 
-    # ── 2. 근태/휴가/조퇴/외출 (EmployeeTimeRecord + 결재 대기 결재문서) ──
-    APPROVAL_CATEGORIES = {"ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE"}
-    LEAVE_DISPLAY_CATS = ["ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE", "OVERTIME", "SPECIAL"]
+    # ── 2. 근태/휴가/조퇴/외출 (EmployeeTimeRecord + 완료/결재중 결재문서 보완) ──
+    APPROVAL_CATEGORIES = {
+        "ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE", "VACATION",
+        "휴가", "연차", "반차", "오전반차", "오후반차", "병가", "조퇴", "외출", "경조휴가", "경조사",
+    }
 
     etr_stmt = (
         select(EmployeeTimeRecord)
@@ -461,7 +494,7 @@ async def get_calendar_month(
         .order_by(EmployeeTimeRecord.record_date.asc(), EmployeeTimeRecord.id.asc())
     )
     etr_rows = (await db.execute(etr_stmt)).scalars().all()
-    seen_approval_ids = set()
+    seen_approval_dates = set()
 
     for rec in etr_rows:
         if rec.status in ("REJECTED", "CANCELLED"):
@@ -473,11 +506,11 @@ async def get_calendar_month(
             if not doc or doc.deleted_at is not None or doc.status in (ApprovalStatus.REJECTED, ApprovalStatus.CANCELLED):
                 continue
         if rec.approval_id:
-            seen_approval_ids.add(rec.approval_id)
+            seen_approval_dates.add((rec.approval_id, rec.record_date.isoformat()))
 
         staff_name = rec.staff.name if rec.staff else staff_map.get(rec.staff_id, {}).get("name", "-")
         cat_label = LEAVE_CATEGORY_LABELS.get(rec.category, rec.category)
-        if rec.category == "HALF_DAY" and rec.content:
+        if rec.category in ("HALF_DAY", "반차") and rec.content:
             if "오전" in rec.content:
                 cat_label = "오전반차"
             elif "오후" in rec.content:
@@ -491,7 +524,7 @@ async def get_calendar_month(
             "date": rec.record_date.isoformat(),
             "title": f"[{cat_label}] {staff_name}",
             "subtitle": rec.content or "",
-            "color": "#ef4444" if rec.category in ("ANNUAL", "HALF_DAY", "SICK", "EVENT_LEAVE") else "#f97316",
+            "color": "#ef4444" if rec.category in LEAVE_RED_CATS else "#f97316",
             "is_overdue": False,
             "meta": {
                 "staff_name": staff_name,
@@ -503,47 +536,55 @@ async def get_calendar_month(
             },
         })
 
-    # 결재 진행 중인 휴가/조퇴·외출/야근 문서도 표시 (중복 제외)
-    pending_docs_stmt = (
+    # 결재 완료되었으나 근태 기록이 누락된 문서(레거시 VACATION 등) + 결재 진행 중 문서 모두 표시
+    leave_docs_stmt = (
         select(ApprovalDocument)
         .options(selectinload(ApprovalDocument.author))
         .where(
             ApprovalDocument.doc_type.in_(["LEAVE_REQUEST", "VACATION", "EARLY_LEAVE", "OVERTIME"]),
-            ApprovalDocument.status.in_([ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]),
+            ApprovalDocument.status.in_([ApprovalStatus.COMPLETED, ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]),
             ApprovalDocument.deleted_at.is_(None),
         )
     )
-    pending_docs = (await db.execute(pending_docs_stmt)).scalars().all()
-    for doc in pending_docs:
-        if doc.id in seen_approval_ids:
-            continue
+    leave_docs = (await db.execute(leave_docs_stmt)).scalars().all()
+    for doc in leave_docs:
         cnt = doc.content or {}
         author_name = doc.author.name if doc.author else staff_map.get(doc.author_id, {}).get("name", "-")
+        is_completed = str(getattr(doc.status, "value", doc.status)).upper() == "COMPLETED"
 
         if doc.doc_type in ("LEAVE_REQUEST", "VACATION"):
-            s_dt = _safe_parse_date(cnt.get("start_date"))
+            s_dt = _safe_parse_date(cnt.get("start_date") or cnt.get("date"))
             e_dt = _safe_parse_date(cnt.get("end_date")) or s_dt
             if not s_dt:
                 continue
-            v_type = cnt.get("vacation_type") or "휴가"
+            if e_dt < s_dt:
+                e_dt = s_dt
+            v_label = _resolve_leave_label(cnt)
+            reason = cnt.get("reason") or cnt.get("vacation_reason") or ""
+            is_multi_day = e_dt > s_dt
             cur = max(s_dt, grid_start)
             last = min(e_dt, grid_end)
             while cur <= last:
+                cur_iso = cur.isoformat()
+                if (is_multi_day and cur.weekday() >= 5) or ((doc.id, cur_iso) in seen_approval_dates):
+                    cur += timedelta(days=1)
+                    continue
+                seen_approval_dates.add((doc.id, cur_iso))
                 items.append({
-                    "uid": f"app-{doc.id}-{cur.isoformat()}",
+                    "uid": f"app-{doc.id}-{cur_iso}",
                     "layer": "LEAVE",
-                    "sub_type": "PENDING_LEAVE",
-                    "sub_label": f"{v_type}(결재중)",
-                    "date": cur.isoformat(),
-                    "title": f"[{v_type}·결재중] {author_name}",
-                    "subtitle": cnt.get("reason") or "",
-                    "color": "#fb7185",
+                    "sub_type": "ANNUAL" if is_completed else "PENDING_LEAVE",
+                    "sub_label": v_label if is_completed else f"{v_label}(결재중)",
+                    "date": cur_iso,
+                    "title": f"[{v_label}] {author_name}" if is_completed else f"[{v_label}·결재중] {author_name}",
+                    "subtitle": reason,
+                    "color": "#ef4444" if is_completed else "#fb7185",
                     "is_overdue": False,
                     "meta": {
                         "staff_name": author_name,
-                        "category_label": f"{v_type} (결재대기)",
-                        "content": cnt.get("reason") or "",
-                        "status": "PENDING",
+                        "category_label": v_label if is_completed else f"{v_label} (결재대기)",
+                        "content": reason,
+                        "status": "APPROVED" if is_completed else "PENDING",
                         "approval_id": doc.id,
                     },
                 })
@@ -551,48 +592,58 @@ async def get_calendar_month(
         elif doc.doc_type == "EARLY_LEAVE":
             d_dt = _safe_parse_date(cnt.get("date"))
             if d_dt and grid_start <= d_dt <= grid_end:
+                d_iso = d_dt.isoformat()
+                if (doc.id, d_iso) in seen_approval_dates:
+                    continue
+                seen_approval_dates.add((doc.id, d_iso))
                 l_type = cnt.get("leave_type") or cnt.get("type") or "조퇴/외출"
                 t1 = cnt.get("leave_time") or cnt.get("time") or ""
                 t2 = cnt.get("return_time") or cnt.get("end_time") or ""
                 time_txt = f"{t1}~{t2}" if t2 else t1
+                reason_txt = f"{time_txt} {cnt.get('reason') or ''}".strip()
                 items.append({
-                    "uid": f"app-{doc.id}-{d_dt.isoformat()}",
+                    "uid": f"app-{doc.id}-{d_iso}",
                     "layer": "LEAVE",
-                    "sub_type": "PENDING_EARLY",
-                    "sub_label": f"{l_type}(결재중)",
-                    "date": d_dt.isoformat(),
-                    "title": f"[{l_type}·결재중] {author_name}",
-                    "subtitle": f"{time_txt} {cnt.get('reason') or ''}".strip(),
-                    "color": "#fb923c",
+                    "sub_type": "EARLY_LEAVE" if is_completed else "PENDING_EARLY",
+                    "sub_label": l_type if is_completed else f"{l_type}(결재중)",
+                    "date": d_iso,
+                    "title": f"[{l_type}] {author_name}" if is_completed else f"[{l_type}·결재중] {author_name}",
+                    "subtitle": reason_txt,
+                    "color": "#f97316" if is_completed else "#fb923c",
                     "is_overdue": False,
                     "meta": {
                         "staff_name": author_name,
-                        "category_label": f"{l_type} (결재대기)",
-                        "content": f"{time_txt} {cnt.get('reason') or ''}".strip(),
-                        "status": "PENDING",
+                        "category_label": l_type if is_completed else f"{l_type} (결재대기)",
+                        "content": reason_txt,
+                        "status": "APPROVED" if is_completed else "PENDING",
                         "approval_id": doc.id,
                     },
                 })
         elif doc.doc_type == "OVERTIME":
             d_dt = _safe_parse_date(cnt.get("date"))
             if d_dt and grid_start <= d_dt <= grid_end:
+                d_iso = d_dt.isoformat()
+                if (doc.id, d_iso) in seen_approval_dates:
+                    continue
+                seen_approval_dates.add((doc.id, d_iso))
                 t1 = cnt.get("start_time") or ""
                 t2 = cnt.get("end_time") or ""
+                reason_txt = f"{t1}~{t2} {cnt.get('reason') or ''}".strip()
                 items.append({
-                    "uid": f"app-{doc.id}-{d_dt.isoformat()}",
+                    "uid": f"app-{doc.id}-{d_iso}",
                     "layer": "LEAVE",
-                    "sub_type": "PENDING_OVERTIME",
-                    "sub_label": "야근/특근(결재중)",
-                    "date": d_dt.isoformat(),
-                    "title": f"[야근·결재중] {author_name}",
-                    "subtitle": f"{t1}~{t2} {cnt.get('reason') or ''}".strip(),
-                    "color": "#f59e0b",
+                    "sub_type": "OVERTIME" if is_completed else "PENDING_OVERTIME",
+                    "sub_label": "야근/특근" if is_completed else "야근/특근(결재중)",
+                    "date": d_iso,
+                    "title": f"[야근/특근] {author_name}" if is_completed else f"[야근·결재중] {author_name}",
+                    "subtitle": reason_txt,
+                    "color": "#f97316" if is_completed else "#f59e0b",
                     "is_overdue": False,
                     "meta": {
                         "staff_name": author_name,
-                        "category_label": "야근/특근 (결재대기)",
-                        "content": f"{t1}~{t2} {cnt.get('reason') or ''}".strip(),
-                        "status": "PENDING",
+                        "category_label": "야근/특근" if is_completed else "야근/특근 (결재대기)",
+                        "content": reason_txt,
+                        "status": "APPROVED" if is_completed else "PENDING",
                         "approval_id": doc.id,
                     },
                 })
@@ -1043,10 +1094,12 @@ async def get_my_upcoming_schedule(
                 )
             )
 
-    # ── 2. 본인 근태/휴가/조퇴/외출/야근 (EmployeeTimeRecord + 결재중 ApprovalDocument) ──
-    APPROVAL_CATEGORIES = {"ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE"}
-    LEAVE_DISPLAY_CATS = ["ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE", "OVERTIME", "SPECIAL"]
-    seen_approval_ids = set()
+    # ── 2. 본인 근태/휴가/조퇴/외출/야근 (EmployeeTimeRecord + 완료/결재중 ApprovalDocument 보완) ──
+    APPROVAL_CATEGORIES = {
+        "ANNUAL", "HALF_DAY", "SICK", "EARLY_LEAVE", "OUTING", "EVENT_LEAVE", "VACATION",
+        "휴가", "연차", "반차", "오전반차", "오후반차", "병가", "조퇴", "외출", "경조휴가", "경조사",
+    }
+    seen_approval_dates = set()
 
     if uid is not None and uid != 9999:
         etr_stmt = (
@@ -1072,19 +1125,19 @@ async def get_my_upcoming_schedule(
                 if not doc or doc.deleted_at is not None or doc.status in (ApprovalStatus.REJECTED, ApprovalStatus.CANCELLED):
                     continue
             if rec.approval_id:
-                seen_approval_ids.add(rec.approval_id)
+                seen_approval_dates.add((rec.approval_id, rec.record_date.isoformat()))
 
             cat_label = LEAVE_CATEGORY_LABELS.get(rec.category, rec.category)
-            if rec.category == "HALF_DAY" and rec.content:
+            if rec.category in ("HALF_DAY", "반차") and rec.content:
                 if "오전" in rec.content:
                     cat_label = "오전반차"
                 elif "오후" in rec.content:
                     cat_label = "오후반차"
 
             time_text = ""
-            if rec.category in ("EARLY_LEAVE", "OUTING", "OVERTIME") and rec.approval_doc:
+            if rec.category in ("EARLY_LEAVE", "OUTING", "OVERTIME", "조퇴", "외출", "야근", "특근") and rec.approval_doc:
                 cnt = rec.approval_doc.content or {}
-                if rec.category == "OVERTIME":
+                if rec.category in ("OVERTIME", "야근", "특근"):
                     t1, t2 = cnt.get("start_time") or "", cnt.get("end_time") or ""
                 else:
                     t1 = cnt.get("leave_time") or cnt.get("time") or ""
@@ -1101,41 +1154,49 @@ async def get_my_upcoming_schedule(
                     title=cat_label,
                     subtitle=rec.content or "",
                     time_text=time_text,
-                    color="#ef4444" if rec.category in ("ANNUAL", "HALF_DAY", "SICK", "EVENT_LEAVE") else "#f97316",
+                    color="#ef4444" if rec.category in LEAVE_RED_CATS else "#f97316",
                     sort_time="00:00",
                 )
             )
 
-        # 결재 진행 중인 본인 휴가/조퇴·외출/야근 문서
-        pending_docs_stmt = select(ApprovalDocument).where(
+        # 결재 완료되었으나 근태 기록이 누락된 본인 문서 + 결재 진행 중 본인 문서
+        leave_docs_stmt = select(ApprovalDocument).where(
             ApprovalDocument.author_id == uid,
             ApprovalDocument.doc_type.in_(["LEAVE_REQUEST", "VACATION", "EARLY_LEAVE", "OVERTIME"]),
-            ApprovalDocument.status.in_([ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]),
+            ApprovalDocument.status.in_([ApprovalStatus.COMPLETED, ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]),
             ApprovalDocument.deleted_at.is_(None),
         )
-        pending_docs = (await db.execute(pending_docs_stmt)).scalars().all()
-        for doc in pending_docs:
-            if doc.id in seen_approval_ids:
-                continue
+        leave_docs = (await db.execute(leave_docs_stmt)).scalars().all()
+        for doc in leave_docs:
             cnt = doc.content or {}
+            is_completed = str(getattr(doc.status, "value", doc.status)).upper() == "COMPLETED"
             if doc.doc_type in ("LEAVE_REQUEST", "VACATION"):
-                s_dt = _safe_parse_date(cnt.get("start_date"))
+                s_dt = _safe_parse_date(cnt.get("start_date") or cnt.get("date"))
                 e_dt = _safe_parse_date(cnt.get("end_date")) or s_dt
                 if not s_dt:
                     continue
-                v_type = cnt.get("vacation_type") or "휴가"
+                if e_dt < s_dt:
+                    e_dt = s_dt
+                v_label = _resolve_leave_label(cnt)
+                reason = cnt.get("reason") or cnt.get("vacation_reason") or ""
+                is_multi_day = e_dt > s_dt
                 cur = max(s_dt, this_week_start)
                 last = min(e_dt, next_week_end)
                 while cur <= last:
+                    cur_iso = cur.isoformat()
+                    if (is_multi_day and cur.weekday() >= 5) or ((doc.id, cur_iso) in seen_approval_dates):
+                        cur += timedelta(days=1)
+                        continue
+                    seen_approval_dates.add((doc.id, cur_iso))
                     all_items.append(
                         _make_item(
-                            item_uid=f"my-app-{doc.id}-{cur.isoformat()}",
+                            item_uid=f"my-app-{doc.id}-{cur_iso}",
                             dt=cur,
                             layer="LEAVE",
-                            sub_label="근태(결재중)",
-                            title=f"{v_type} (결재중)",
-                            subtitle=cnt.get("reason") or "",
-                            color="#fb7185",
+                            sub_label="근태" if is_completed else "근태(결재중)",
+                            title=v_label if is_completed else f"{v_label} (결재중)",
+                            subtitle=reason,
+                            color="#ef4444" if is_completed else "#fb7185",
                             sort_time="00:00",
                         )
                     )
@@ -1143,39 +1204,47 @@ async def get_my_upcoming_schedule(
             elif doc.doc_type == "EARLY_LEAVE":
                 d_dt = _safe_parse_date(cnt.get("date"))
                 if d_dt and this_week_start <= d_dt <= next_week_end:
+                    d_iso = d_dt.isoformat()
+                    if (doc.id, d_iso) in seen_approval_dates:
+                        continue
+                    seen_approval_dates.add((doc.id, d_iso))
                     l_type = cnt.get("leave_type") or cnt.get("type") or "조퇴/외출"
                     t1 = cnt.get("leave_time") or cnt.get("time") or ""
                     t2 = cnt.get("return_time") or cnt.get("end_time") or ""
                     time_txt = f"{t1}~{t2}" if t2 else t1
                     all_items.append(
                         _make_item(
-                            item_uid=f"my-app-{doc.id}-{d_dt.isoformat()}",
+                            item_uid=f"my-app-{doc.id}-{d_iso}",
                             dt=d_dt,
                             layer="LEAVE",
-                            sub_label="근태(결재중)",
-                            title=f"{l_type} (결재중)",
+                            sub_label="근태" if is_completed else "근태(결재중)",
+                            title=l_type if is_completed else f"{l_type} (결재중)",
                             subtitle=cnt.get("reason") or "",
                             time_text=time_txt,
-                            color="#fb923c",
+                            color="#f97316" if is_completed else "#fb923c",
                             sort_time=t1 or "00:00",
                         )
                     )
             elif doc.doc_type == "OVERTIME":
                 d_dt = _safe_parse_date(cnt.get("date"))
                 if d_dt and this_week_start <= d_dt <= next_week_end:
+                    d_iso = d_dt.isoformat()
+                    if (doc.id, d_iso) in seen_approval_dates:
+                        continue
+                    seen_approval_dates.add((doc.id, d_iso))
                     t1 = cnt.get("start_time") or ""
                     t2 = cnt.get("end_time") or ""
                     time_txt = f"{t1}~{t2}" if t2 else t1
                     all_items.append(
                         _make_item(
-                            item_uid=f"my-app-{doc.id}-{d_dt.isoformat()}",
+                            item_uid=f"my-app-{doc.id}-{d_iso}",
                             dt=d_dt,
                             layer="LEAVE",
-                            sub_label="근태(결재중)",
-                            title="야근/특근 (결재중)",
+                            sub_label="근태" if is_completed else "근태(결재중)",
+                            title="야근/특근" if is_completed else "야근/특근 (결재중)",
                             subtitle=cnt.get("reason") or "",
                             time_text=time_txt,
-                            color="#f59e0b",
+                            color="#f97316" if is_completed else "#f59e0b",
                             sort_time=t1 or "18:00",
                         )
                     )

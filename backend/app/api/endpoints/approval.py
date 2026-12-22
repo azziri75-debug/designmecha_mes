@@ -1425,20 +1425,20 @@ async def process_consumables(db: AsyncSession, doc: ApprovalDocument):
 async def create_attendance_record(db: AsyncSession, doc: ApprovalDocument):
     """결재 완료된 문서 기반 근태 기록 자동 생성 및 연차 차감"""
     try:
-        if doc.doc_type not in ["EARLY_LEAVE", "OVERTIME", "LEAVE_REQUEST"]:
+        if doc.doc_type not in ["EARLY_LEAVE", "OVERTIME", "LEAVE_REQUEST", "VACATION"]:
             return
 
         content = doc.content or {}
         
-        if doc.doc_type == "LEAVE_REQUEST":
-            start_date_str = content.get("start_date")
-            end_date_str = content.get("end_date")
+        if doc.doc_type in ["LEAVE_REQUEST", "VACATION"]:
+            start_date_str = content.get("start_date") or content.get("date")
+            end_date_str = content.get("end_date") or start_date_str
             if not start_date_str: return
             
             # 🚨 수정: 시간/타임존 찌꺼기가 묻어와도 무조건 YYYY-MM-DD만 파싱하도록 방어
             start_date = date.fromisoformat(str(start_date_str).split('T')[0])
             end_date = date.fromisoformat(str(end_date_str).split('T')[0]) if end_date_str else start_date
-            v_type = content.get("vacation_type", "연차")
+            v_type = content.get("vacation_type") or content.get("leave_type") or "연차"
             
             # 연차 레코드 조회/생성
             leave_record = await get_or_create_annual_leave(db, doc.author_id, start_date.year)
