@@ -194,11 +194,18 @@ const Layout = () => {
         <div className="flex h-screen bg-gray-900 text-gray-100 overflow-hidden font-sans">
             {/* Sidebar */}
             <aside className="w-64 flex-shrink-0 border-r border-gray-800 bg-gray-950 flex flex-col">
-                <div className="h-16 flex items-center px-6 border-b border-gray-800">
-                    <div className="font-bold text-lg tracking-tight text-blue-500 flex items-center gap-2">
-                        <Factory className="w-5 h-5" />
+                <div className="h-16 flex items-center px-5 border-b border-gray-800">
+                    <Link
+                        to="/"
+                        className="font-bold text-base tracking-tight text-[var(--color-primary-text)] flex items-center gap-2.5 whitespace-nowrap"
+                    >
+                        <img
+                            src="/logo-192.png"
+                            alt="DESIGNMECHA 로고"
+                            className="w-8 h-8 rounded-lg bg-white p-0.5 object-contain border border-[var(--border-default)] shrink-0"
+                        />
                         <span>DESIGNMECHA MES</span>
-                    </div>
+                    </Link>
                 </div>
 
                 <div className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
