@@ -1110,7 +1110,7 @@ const Row = ({ plan, defects, onEdit, onDelete, onComplete, onConfirm, onPrint, 
                     ) : '-'}
                 </td>
                 <td className="px-4 py-4 whitespace-nowrap text-right">{formatCurrency(order?.total_amount || 0, (() => { const cur = order?.items?.find(it => it.currency && it.currency !== 'KRW')?.currency; return cur || order?.items?.[0]?.currency || 'KRW'; })())}</td>
-                <td className="px-4 py-4 truncate max-w-[150px]">{order?.note || sp?.note || '-'}</td>
+                <td className="px-4 py-4 truncate max-w-[150px]">{(plan.note !== null && plan.note !== undefined ? plan.note : (order?.note || spo?.note || sp?.note)) || '-'}</td>
                 <td className="px-4 py-3">
                     {plan.status === 'COMPLETED' ? (
                         <span className="px-2 py-0.5 rounded text-xs font-medium bg-green-900/50 text-green-400 border border-green-700">

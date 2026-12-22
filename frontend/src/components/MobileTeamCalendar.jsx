@@ -229,7 +229,7 @@ const MobileTeamCalendar = () => {
   const selectedEvents = selectedDate ? (eventMap[selectedDate] || []) : [];
 
   return (
-    <div style={{ background: '#f8fafc', minHeight: '100vh', fontFamily: 'inherit', paddingBottom: 24 }}>
+    <div style={{ background: '#f8fafc', minHeight: '100vh', width: '100%', maxWidth: '100%', boxSizing: 'border-box', overflowX: 'hidden', fontFamily: 'inherit', paddingBottom: 24 }}>
       {/* ── 헤더: 월 네비게이션 + 레이어 필터 ─────────────────── */}
       <div
         style={{
@@ -254,13 +254,14 @@ const MobileTeamCalendar = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
             ‹
           </button>
 
-          <div style={{ textAlign: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+          <div style={{ textAlign: 'center', minWidth: 0, flex: 1, padding: '0 6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 8 }}>
               <span style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.5px' }}>
                 {year}년 {month}월
               </span>
@@ -301,6 +302,7 @@ const MobileTeamCalendar = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
             ›
@@ -349,8 +351,8 @@ const MobileTeamCalendar = () => {
       </div>
 
       {/* ── 캘린더 그리드 ───────────────────────────────────── */}
-      <div style={{ padding: '10px 8px 0' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', marginBottom: 4 }}>
+      <div style={{ padding: '10px 6px 0', width: '100%', boxSizing: 'border-box', overflowX: 'hidden' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', width: '100%', boxSizing: 'border-box', marginBottom: 4 }}>
           {DAYS.map((d, i) => (
             <div
               key={d}
@@ -372,9 +374,9 @@ const MobileTeamCalendar = () => {
             불러오는 중...
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 2, width: '100%', boxSizing: 'border-box' }}>
             {cells.map((dateStr, idx) => {
-              if (!dateStr) return <div key={`empty-${idx}`} />;
+              if (!dateStr) return <div key={`empty-${idx}`} style={{ minWidth: 0 }} />;
 
               const dayNum = parseInt(dateStr.slice(8), 10);
               const dayOfWeek = new Date(`${dateStr}T00:00:00`).getDay();
@@ -390,7 +392,10 @@ const MobileTeamCalendar = () => {
                   data-haptic="light"
                   onClick={() => setSelectedDate(isSelected ? null : dateStr)}
                   style={{
+                    minWidth: 0,
                     minHeight: 58,
+                    overflow: 'hidden',
+                    boxSizing: 'border-box',
                     borderRadius: 8,
                     padding: '4px 2px',
                     cursor: 'pointer',
@@ -445,7 +450,7 @@ const MobileTeamCalendar = () => {
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: '0 1px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: '0 1px', minWidth: 0, overflow: 'hidden' }}>
                     {dayEvents.slice(0, 2).map((ev) => {
                       const c = ev.color || '#3b82f6';
                       return (
@@ -458,6 +463,9 @@ const MobileTeamCalendar = () => {
                             display: 'flex',
                             alignItems: 'center',
                             gap: 2,
+                            minWidth: 0,
+                            width: '100%',
+                            boxSizing: 'border-box',
                             overflow: 'hidden',
                           }}
                         >
@@ -474,6 +482,9 @@ const MobileTeamCalendar = () => {
                             style={{
                               fontSize: 9,
                               fontWeight: 600,
+                              display: 'block',
+                              flex: 1,
+                              minWidth: 0,
                               whiteSpace: 'nowrap',
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
@@ -734,7 +745,7 @@ const MobileTeamCalendar = () => {
           <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', marginBottom: 8, paddingLeft: 2 }}>
             {year}년 {month}월 일정 요약
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
             {LAYERS.map((layer) => (
               <div
                 key={layer.key}
@@ -745,6 +756,8 @@ const MobileTeamCalendar = () => {
                   border: activeLayers[layer.key] !== false ? `1px solid ${layer.color}44` : '1px solid #e2e8f0',
                   borderRadius: 10,
                   padding: '9px 10px',
+                  minWidth: 0,
+                  boxSizing: 'border-box',
                   opacity: activeLayers[layer.key] !== false ? 1 : 0.45,
                   cursor: 'pointer',
                 }}

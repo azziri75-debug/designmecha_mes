@@ -470,6 +470,7 @@ def _serialize_plan_simple_lite(plan: Optional[ProductionPlan]) -> Optional[dict
         "plan_date": plan.plan_date,
         "status": plan.status,
         "actual_completion_date": plan.actual_completion_date,
+        "note": plan.note,
         "attachment_file": plan.attachment_file,
         "sheet_metadata": plan.sheet_metadata,
         "created_at": plan.created_at,
@@ -1038,11 +1039,21 @@ async def create_production_plan(
             sub_res = await db.execute(select(StockProduction.id).where(StockProduction.order_id == plan_in.stock_production_order_id).limit(1))
             target_stock_prod_id = sub_res.scalars().first()
 
+        initial_note = plan_in.note
+        if initial_note is None:
+            if plan_in.order_id:
+                initial_note = order.note
+            elif plan_in.stock_production_order_id:
+                initial_note = spo.note
+            elif plan_in.stock_production_id:
+                initial_note = sp.note
+
         plan = ProductionPlan(
             order_id=plan_in.order_id,
             stock_production_id=target_stock_prod_id,
             stock_production_order_id=plan_in.stock_production_order_id,
             plan_date=plan_in.plan_date,
+            note=initial_note,
             status=ProductionStatus.IN_PROGRESS
         )
         db.add(plan)
@@ -2527,6 +2538,7 @@ def _serialize_work_log_detail(log: WorkLog) -> dict:
                     "actual_completion_date": plan.actual_completion_date,
                     "attachment_file": plan.attachment_file,
                     "sheet_metadata": plan.sheet_metadata,
+                    "note": plan.note,
                     "order_id": plan.order_id,
                     "stock_production_id": plan.stock_production_id,
                     "stock_production_order_id": plan.stock_production_order_id,
@@ -3544,23 +3556,28 @@ async def get_my_work_orders(
             partner_name = "-"
             delivery_date = None
 
-        # 표준공정 첨부파일 — sequence 매칭 우선, 없으면 공정명 매칭
+        # 표준공정 첨부파일 및 작업내용 — sequence 매칭 우선, 없으면 공정명 매칭
         std_proc_file = None
+        matched_std_proc = None
         if item.product and item.product.standard_processes:
             # 1) sequence 일치
-            matched = next(
+            matched_std_proc = next(
                 (sp for sp in item.product.standard_processes if sp.sequence == item.sequence),
                 None
             )
             # 2) process_name 일치
-            if not matched:
-                matched = next(
+            if not matched_std_proc:
+                matched_std_proc = next(
                     (sp for sp in item.product.standard_processes
                      if sp.process and sp.process.name == item.process_name),
                     None
                 )
-            if matched and matched.attachment_file:
-                std_proc_file = matched.attachment_file  # String 경로
+            if matched_std_proc and matched_std_proc.attachment_file:
+                std_proc_file = matched_std_proc.attachment_file  # String 경로
+
+        work_note = (item.note or "").strip() or (
+            matched_std_proc.notes.strip() if matched_std_proc and matched_std_proc.notes else None
+        )
 
         # 생산계획 공정 첨부파일 (JSON) — 공정별 개별 첨부
         plan_item_files = []
@@ -3595,7 +3612,12 @@ async def get_my_work_orders(
             "start_date": item.start_date,
             "end_date": item.end_date,
             "work_center": item.work_center,
-            "note": item.note,
+            "note": work_note,
+            "plan_note": (
+                plan.note
+                if (plan and plan.note is not None)
+                else ((order.note if order else None) or (stock.note if stock else None))
+            ),
             # 제품
             "product": {
                 "id": item.product.id if item.product else None,

@@ -453,6 +453,13 @@ async def startup_event():
                     if "currency" not in ei_cols_list:
                         await db.execute(text("ALTER TABLE estimate_items ADD COLUMN currency VARCHAR(3) DEFAULT 'KRW'"))
                         print("Startup: Added currency to estimate_items (SQLite)")
+
+                    # ── production_plans.note (SQLite) ──
+                    pp_cols = await db.execute(text("PRAGMA table_info('production_plans')"))
+                    pp_cols_list = [row[1] for row in pp_cols.fetchall()]
+                    if "note" not in pp_cols_list:
+                        await db.execute(text("ALTER TABLE production_plans ADD COLUMN note TEXT"))
+                        print("Startup: Added note to production_plans (SQLite)")
                 else:
                     # stamp_image
                     r = await db.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='staff' AND column_name='stamp_image'"))
@@ -675,6 +682,13 @@ async def startup_event():
                         await db.commit()
                         print("Startup: Added stock_production_order_id to production_plans (Postgres)")
 
+                    # 5-E. production_plans.note 컬럼 추가 (수주 비고 자동 기입 및 수정용)
+                    r = await db.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='production_plans' AND column_name='note'"))
+                    if not r.scalar():
+                        await db.execute(text("ALTER TABLE production_plans ADD COLUMN note TEXT"))
+                        await db.commit()
+                        print("Startup: Added note to production_plans (Postgres)")
+
 
                     # 5. delivery_histories export columns
                     r = await db.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name='delivery_histories' AND column_name='is_export'"))
@@ -877,6 +891,7 @@ async def startup_event():
                         stock_production_id INTEGER REFERENCES stock_productions(id) ON DELETE CASCADE,
                         plan_date DATE NOT NULL,
                         status VARCHAR DEFAULT 'PLANNED',
+                        note TEXT,
                         attachment_file JSONB,
                         sheet_metadata JSONB,
                         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,

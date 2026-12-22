@@ -92,6 +92,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
     const isCompleted = plan?.status === 'COMPLETED';
     const [items, setItems] = useState([]);
     const [planDate, setPlanDate] = useState(new Date().toISOString().split('T')[0]);
+    const [planNote, setPlanNote] = useState('');
     const [loading, setLoading] = useState(false);
     const [partners, setPartners] = useState([]);
     const [staffList, setStaffList] = useState([]);
@@ -183,6 +184,11 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
             if (plan) {
                 // Edit Mode
                 setPlanDate(plan.plan_date);
+                setPlanNote(
+                    plan.note !== null && plan.note !== undefined
+                        ? plan.note
+                        : (plan.order?.note || plan.stock_production_order?.note || plan.stock_production?.note || '')
+                );
                 setItems(plan.items.map(item => ({
                     ...item,
                     cid: Math.random().toString(36).substr(2, 9),
@@ -229,6 +235,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
             } else if (order || stockProduction) {
                 // Create Mode
                 setPlanDate(new Date().toISOString().split('T')[0]);
+                setPlanNote(order?.note || stockProduction?.note || '');
                 
                 const initCreateMode = async () => {
                     const sourceItems = order ? order.items : (stockProduction ? (stockProduction.items || [{ 
@@ -296,10 +303,11 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                                     product: product, 
                                     process_name: proc.process?.name || "Unknown",
                                     sequence: proc.sequence,
-                                    course_type: proc.process?.course_type || "INTERNAL",
+                                    course_type: proc.course_type || proc.process?.course_type || "INTERNAL",
                                     partner_name: proc.partner_name || "",
                                     worker_id: null,
                                     equipment_id: null,
+                                    equipment_name: proc.equipment_name || "",
                                     estimated_time: proc.estimated_time || 0,
                                     start_date: null,
                                     end_date: null,
@@ -308,7 +316,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                                     quantity: grossQty,
                                     gross_quantity: grossQty,
                                     stock_use_quantity: 0,
-                                    note: ""
+                                    note: proc.notes || ""
                                 });
                             });
                         } else {
@@ -595,6 +603,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                 partner_name: (p.partner_name || '').trim(),
                 equipment_name: (p.equipment_name || '').trim(),
                 cost: Math.round(Number(p.cost || 0)),
+                notes: (p.notes || '').trim(),
             }));
             const newNorm = sortedNew.map(it => ({
                 process_name: (it.process_name || '').trim(),
@@ -602,15 +611,26 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                 partner_name: (it.partner_name || '').trim(),
                 equipment_name: (it.equipment_id ? (eqNameById.get(Number(it.equipment_id)) || '') : (it.equipment_name || '')).trim(),
                 cost: Math.round(Number(it.unit_cost || 0)),
+                notes: (it.note || '').trim(),
             }));
 
             const isChanged = JSON.stringify(oldNorm) !== JSON.stringify(newNorm);
             if (isChanged && newNorm.length > 0) {
+                const sameFlow = oldNorm.length === newNorm.length && oldNorm.every((p, i) => p.process_name === newNorm[i].process_name);
+                const formatStep = (step) => {
+                    if (!sameFlow) return step.process_name;
+                    const details = [];
+                    if (step.notes) details.push(`메모: ${step.notes}`);
+                    if (step.partner_name) details.push(step.partner_name);
+                    if (step.equipment_name) details.push(step.equipment_name);
+                    if (step.cost) details.push(`${step.cost.toLocaleString()}원`);
+                    return details.length > 0 ? `${step.process_name} [${details.join(' / ')}]` : step.process_name;
+                };
                 diffs.push({
                     product_id: pid,
                     product_name: prod.name || group[0]?.product_name || `제품(${pid})`,
-                    oldSummary: oldNorm.length > 0 ? oldNorm.map(p => p.process_name).join(' → ') : '(등록된 기본공정 없음)',
-                    newSummary: newNorm.map(p => p.process_name).join(' → '),
+                    oldSummary: oldNorm.length > 0 ? oldNorm.map(formatStep).join(' → ') : '(등록된 기본공정 없음)',
+                    newSummary: newNorm.map(formatStep).join(' → '),
                     processesPayload: sortedNew.map((it, idx) => ({
                         sequence: idx + 1,
                         process_name: (it.process_name || '').trim(),
@@ -618,7 +638,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                         partner_name: (it.partner_name || '').trim() || null,
                         equipment_name: (it.equipment_id ? (eqNameById.get(Number(it.equipment_id)) || '') : (it.equipment_name || '')).trim() || null,
                         estimated_time: parseFloat(it.estimated_time) || 0,
-                        notes: it.note || null,
+                        notes: (it.note || '').trim() || null,
                         cost: parseFloat(it.unit_cost) || 0,
                     })),
                 });
@@ -678,6 +698,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                 stock_production_order_id: isHeaderOrder ? stockProduction.id : undefined,
                 stock_production_id: stockProduction && !isHeaderOrder ? stockProduction.id : undefined,
                 plan_date: planDate,
+                note: planNote,
                 items: items
 
                     .filter(item => item.product_id && !isNaN(parseInt(item.product_id)))
@@ -764,14 +785,27 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
             </DialogTitle>
             <DialogContent>
                 <Box sx={{ mb: 2, mt: 1 }}>
-                    <TextField
-                        label="계획 일자"
-                        type="date"
-                        value={planDate}
-                        onChange={(e) => setPlanDate(e.target.value)}
-                        InputLabelProps={{ shrink: true }}
-                        fullWidth
-                    />
+                    <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2 }}>
+                        <TextField
+                            label="계획 일자"
+                            type="date"
+                            value={planDate}
+                            onChange={(e) => setPlanDate(e.target.value)}
+                            InputLabelProps={{ shrink: true }}
+                            sx={{ minWidth: { sm: 200 } }}
+                        />
+                        <TextField
+                            label="비고 (수주/생산 비고)"
+                            value={planNote}
+                            onChange={(e) => setPlanNote(e.target.value)}
+                            InputLabelProps={{ shrink: true }}
+                            placeholder="수주 등록 시 입력한 비고가 자동 기입되며 수정할 수 있습니다."
+                            multiline
+                            maxRows={3}
+                            fullWidth
+                            disabled={isCompleted}
+                        />
+                    </Box>
                 </Box>
 
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
@@ -1026,6 +1060,12 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                                                                     const qty = parseInt(targetItem.quantity) || 1;
                                                                     newItems[idx].unit_cost = match.cost || 0;
                                                                     newItems[idx].cost = (match.cost || 0) * qty;
+                                                                    if (!newItems[idx].note && match.notes) {
+                                                                        newItems[idx].note = match.notes;
+                                                                    }
+                                                                    if (!newItems[idx].partner_name && match.partner_name) {
+                                                                        newItems[idx].partner_name = match.partner_name;
+                                                                    }
                                                                 }
                                                                 setItems(newItems);
                                                             }

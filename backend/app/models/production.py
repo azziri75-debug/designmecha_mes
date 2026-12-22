@@ -29,6 +29,7 @@ class ProductionPlan(Base):
     
     status = Column(Enum(ProductionStatus), default=ProductionStatus.PLANNED)
     actual_completion_date = Column(Date, nullable=True) # 생산 완료일
+    note = Column(Text, nullable=True) # 생산계획 비고 (수주 비고 자동 기입 및 수정 가능)
     
     attachment_file = Column(JSON, nullable=True) # 생산관리시트 PDF 파일
     sheet_metadata = Column(JSON, nullable=True) # 폼 저장 상태

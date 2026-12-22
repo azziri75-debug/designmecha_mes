@@ -66,6 +66,7 @@ class ProductionPlanBase(BaseModel):
     plan_date: Optional[date] = None
     status: Optional[ProductionStatus] = ProductionStatus.PLANNED
     actual_completion_date: Optional[date] = None  # 생산 완료일
+    note: Optional[str] = None
     attachment_file: Optional[Union[List[Any], str]] = None
     sheet_metadata: Optional[dict] = None
 
@@ -117,6 +118,7 @@ class ProductionPlanCreate(BaseModel):
     stock_production_id: Optional[int] = None
     stock_production_order_id: Optional[int] = None
     plan_date: date
+    note: Optional[str] = None
     items: Optional[List[ProductionPlanItemCreate]] = None
 
 class ProductionPlanUpdate(BaseModel):
@@ -125,6 +127,7 @@ class ProductionPlanUpdate(BaseModel):
     stock_production_order_id: Optional[int] = None
     plan_date: Optional[date] = None
     status: Optional[ProductionStatus] = None
+    note: Optional[str] = None
     attachment_file: Optional[Union[List[Any], str]] = None
     sheet_metadata: Optional[dict] = None
     items: Optional[List[ProductionPlanItemCreate]] = None

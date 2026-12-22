@@ -1429,12 +1429,18 @@ const MobileWorkLogPage = () => {
                                                                         규격: {plan.items[0].product.specification}
                                                                     </Typography>
                                                                 )}
-                                                                {/* 비고 */}
-                                                                {(plan.order?.note || plan.stock_production?.note) && (
-                                                                    <Typography sx={{ display: 'block', fontSize: '0.75rem', lineHeight: 1.3, mb: 0.2, color: '#d97706', fontWeight: 'bold' }}>
-                                                                        비고: {plan.order?.note || plan.stock_production?.note}
-                                                                    </Typography>
-                                                                )}
+                                                                {/* 비고 (계획 비고 우선, 없으면 수주/재고 비고) */}
+                                                                {(() => {
+                                                                    const planNoteText = plan.note !== null && plan.note !== undefined
+                                                                        ? plan.note
+                                                                        : (plan.order?.note || plan.stock_production_order?.note || plan.stock_production?.note || '');
+                                                                    if (!planNoteText.trim()) return null;
+                                                                    return (
+                                                                        <Typography sx={{ display: 'block', fontSize: '0.78rem', lineHeight: 1.35, mb: 0.25, color: '#d97706', fontWeight: 'bold', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                                                            비고: {planNoteText}
+                                                                        </Typography>
+                                                                    );
+                                                                })()}
                                                                 {/* 고객사: 제품명과 동일 크기 */}
                                                                 <Box sx={{ mt: 0.3, display: 'flex', flexDirection: 'column', gap: 0.2 }}>
                                                                     <Typography color="textSecondary" sx={{ fontWeight: 'bold', fontSize: '1.15rem', lineHeight: 1.25 }}>
@@ -1581,6 +1587,19 @@ const MobileWorkLogPage = () => {
                                     </Button>
                                 </Box>
                                 {(() => {
+                                    const selectedPlanNote = selectedPlan.note !== null && selectedPlan.note !== undefined
+                                        ? selectedPlan.note
+                                        : (selectedPlan.order?.note || selectedPlan.stock_production_order?.note || selectedPlan.stock_production?.note || '');
+                                    if (!selectedPlanNote.trim()) return null;
+                                    return (
+                                        <Box sx={{ mx: 1, mb: 1.5, px: 1.25, py: 0.75, bgcolor: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 1.5 }}>
+                                            <Typography variant="caption" sx={{ color: '#b45309', fontSize: '0.78rem', fontWeight: 'bold', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                                📌 비고: {selectedPlanNote}
+                                            </Typography>
+                                        </Box>
+                                    );
+                                })()}
+                                {(() => {
                                     const grouped = (selectedPlan.items || []).reduce((acc, item, index) => {
                                         const pId = item.product_id || `unknown_${index}`;
                                         if (!acc[pId]) {
@@ -1632,8 +1651,30 @@ const MobileWorkLogPage = () => {
                                                                             <Typography variant="caption" sx={{ color: '#666', mr: 1, fontSize: '0.7rem' }}>[{item.sequence}]</Typography>
                                                                             {item.process_name}
                                                                         </>}
-                                                                        secondary={`실적: ${item.completed_quantity || 0} / ${item.quantity}`}
+                                                                        secondary={
+                                                                            <Box>
+                                                                                <Typography variant="caption" color="textSecondary" display="block">
+                                                                                    실적: {item.completed_quantity || 0} / {item.quantity}
+                                                                                </Typography>
+                                                                                {item.note && (
+                                                                                    <Typography
+                                                                                        variant="caption"
+                                                                                        display="block"
+                                                                                        sx={{
+                                                                                            mt: 0.25,
+                                                                                            color: '#1e40af',
+                                                                                            fontSize: '0.72rem',
+                                                                                            whiteSpace: 'pre-wrap',
+                                                                                            wordBreak: 'break-word',
+                                                                                        }}
+                                                                                    >
+                                                                                        📝 {item.note}
+                                                                                    </Typography>
+                                                                                )}
+                                                                            </Box>
+                                                                        }
                                                                         primaryTypographyProps={{ fontWeight: 500 }}
+                                                                        secondaryTypographyProps={{ component: 'div' }}
                                                                     />
                                                                     <Chip
                                                                         size="small"
@@ -1780,6 +1821,30 @@ const MobileWorkLogPage = () => {
                                                             잔여: {Math.max(0, (item.quantity || 0) - (item.work_log_items || []).reduce((s, wl) => s + (wl.good_quantity || 0) + (wl.bad_quantity || 0), 0))}
                                                         </Typography>
                                                     </Box>
+                                                    {item.note && (
+                                                        <Box
+                                                            sx={{
+                                                                mb: 1,
+                                                                px: 1.25,
+                                                                py: 0.75,
+                                                                bgcolor: '#eff6ff',
+                                                                border: '1px solid #bfdbfe',
+                                                                borderRadius: 1.5,
+                                                            }}
+                                                        >
+                                                            <Typography
+                                                                variant="caption"
+                                                                sx={{
+                                                                    color: '#1e3a8a',
+                                                                    fontSize: '0.75rem',
+                                                                    whiteSpace: 'pre-wrap',
+                                                                    wordBreak: 'break-word',
+                                                                }}
+                                                            >
+                                                                📝 작업내용: {item.note}
+                                                            </Typography>
+                                                        </Box>
+                                                    )}
                                                     <Stack direction="row" spacing={1}>
                                                         <TextField
                                                             label="양품"
@@ -2034,6 +2099,32 @@ const MobileWorkLogPage = () => {
                                                     🔧 {wo.process_name} (순서 {wo.sequence})
                                                 </Typography>
 
+                                                {/* 작업내용 (계획 note 또는 기본공정 비고) */}
+                                                {wo.note && (
+                                                    <Box
+                                                        sx={{
+                                                            mb: 0.8,
+                                                            px: 1.25,
+                                                            py: 0.75,
+                                                            bgcolor: '#eff6ff',
+                                                            border: '1px solid #bfdbfe',
+                                                            borderRadius: 1.5,
+                                                        }}
+                                                    >
+                                                        <Typography
+                                                            variant="caption"
+                                                            sx={{
+                                                                color: '#1e3a8a',
+                                                                fontSize: '0.75rem',
+                                                                whiteSpace: 'pre-wrap',
+                                                                wordBreak: 'break-word',
+                                                            }}
+                                                        >
+                                                            📝 작업내용: {wo.note}
+                                                        </Typography>
+                                                    </Box>
+                                                )}
+
                                                 {/* 수량 + 납기 */}
                                                 <Stack direction="row" spacing={1.5} sx={{ mb: 0.5 }}>
                                                     <Typography variant="caption" color="textSecondary">
@@ -2051,6 +2142,15 @@ const MobileWorkLogPage = () => {
                                                     <Typography variant="caption" color="textSecondary" display="block" sx={{ mb: 0.8 }}>
                                                         계획: {wo.start_date || '?'} ~ {wo.end_date || '?'}
                                                     </Typography>
+                                                )}
+
+                                                {/* 수주/계획 비고 */}
+                                                {wo.plan_note && (
+                                                    <Box sx={{ mb: 0.8, px: 1.25, py: 0.6, bgcolor: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 1.5 }}>
+                                                        <Typography variant="caption" sx={{ color: '#b45309', fontSize: '0.73rem', fontWeight: 'bold', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                                            📌 수주/계획 비고: {wo.plan_note}
+                                                        </Typography>
+                                                    </Box>
                                                 )}
 
                                                 {/* 첨부파일 */}
@@ -2261,6 +2361,21 @@ const MobileWorkLogPage = () => {
                                                                                             )}
                                                                                             {' '}• {item.good_quantity}개
                                                                                         </Typography>
+                                                                                        {!isInternal && (item.plan_item?.note || item.note) && (
+                                                                                            <Typography
+                                                                                                variant="caption"
+                                                                                                display="block"
+                                                                                                sx={{
+                                                                                                    mt: 0.2,
+                                                                                                    fontSize: '0.68rem',
+                                                                                                    color: '#1e40af',
+                                                                                                    whiteSpace: 'pre-wrap',
+                                                                                                    wordBreak: 'break-word',
+                                                                                                }}
+                                                                                            >
+                                                                                                📝 {item.plan_item?.note || item.note}
+                                                                                            </Typography>
+                                                                                        )}
                                                                                     </Box>
                                                                                     {canModify && item.id && (
                                                                                         <Stack direction="row" spacing={0.25} sx={{ ml: 0.5, flexShrink: 0 }}>
@@ -2374,6 +2489,21 @@ const MobileWorkLogPage = () => {
                                                                                             {item.plan_item?.product?.name}
                                                                                             {item.plan_item?.product?.specification && ` (${item.plan_item.product.specification})`}
                                                                                         </Typography>
+                                                                                        {(item.plan_item?.note || item.note) && (
+                                                                                            <Typography
+                                                                                                variant="caption"
+                                                                                                display="block"
+                                                                                                sx={{
+                                                                                                    mt: 0.25,
+                                                                                                    fontSize: '0.7rem',
+                                                                                                    color: '#1e40af',
+                                                                                                    whiteSpace: 'pre-wrap',
+                                                                                                    wordBreak: 'break-word',
+                                                                                                }}
+                                                                                            >
+                                                                                                📝 {item.plan_item?.note || item.note}
+                                                                                            </Typography>
+                                                                                        )}
                                                                                         <Stack direction="row" justifyContent="space-between" sx={{ mt: 0.5 }}>
                                                                                             <Typography variant="caption">
                                                                                                 수량: {item.good_quantity} (불량: {item.bad_quantity})
@@ -2941,7 +3071,7 @@ const MobileWorkLogPage = () => {
                                                                 );
                                                             })()}
                                                         </Box>
-                                                        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
+                                                        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
                                                             <TextField 
                                                                 label="제조사" fullWidth size="small" 
                                                                 value={item.manufacturer || ''} 

@@ -232,21 +232,21 @@ const MobileAttendancePage = () => {
                     {/* Attendance Summary Grid */}
                     {summaryData && (
                         <div className="grid grid-cols-2 gap-4 animate-in fade-in slide-in-from-top-4 duration-500">
-                            <div className="bg-gradient-to-br from-blue-600 to-indigo-700 p-4 rounded-3xl text-white shadow-lg shadow-blue-100">
+                            <div className="min-w-0 bg-gradient-to-br from-blue-600 to-indigo-700 p-4 rounded-3xl text-white shadow-lg shadow-blue-100">
                                 <p className="text-[10px] font-black uppercase tracking-wider opacity-70 mb-1">잔여 연차</p>
                                 <p className="text-2xl font-black">{summaryData.remaining_annual_days?.toFixed(1)} <span className="text-xs font-medium">일</span></p>
                             </div>
-                            <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
+                            <div className="min-w-0 bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
                                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">총 연차 / 사용</p>
                                 <p className="text-lg font-black text-slate-800">
                                     {summaryData.total_annual_days?.toFixed(1)} / {summaryData.total_vacation_days?.toFixed(1)}
                                 </p>
                             </div>
-                            <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
+                            <div className="min-w-0 bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
                                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">외출/조퇴</p>
                                 <p className="text-lg font-black text-slate-800">{summaryData.total_leave_outing_hours?.toFixed(1)} <span className="text-xs font-medium">시간</span></p>
                             </div>
-                            <div className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
+                            <div className="min-w-0 bg-white p-4 rounded-3xl border border-slate-100 shadow-sm">
                                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">야근/특근</p>
                                 <p className="text-lg font-black text-slate-800">{summaryData.total_overtime_hours?.toFixed(1)} <span className="text-xs font-medium">시간</span></p>
                             </div>
@@ -286,13 +286,13 @@ const MobileAttendancePage = () => {
                                         </div>
                                     </div>
                                     <div className="grid grid-cols-2 gap-4">
-                                        <div className="bg-slate-50 p-3 rounded-2xl">
+                                        <div className="min-w-0 bg-slate-50 p-3 rounded-2xl">
                                             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter mb-0.5">Clock In</p>
                                             <p className="text-lg font-black text-slate-800">
                                                 {record.clock_in_time ? new Date(record.clock_in_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--'}
                                             </p>
                                         </div>
-                                        <div className="bg-slate-50 p-3 rounded-2xl">
+                                        <div className="min-w-0 bg-slate-50 p-3 rounded-2xl">
                                             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter mb-0.5">Clock Out</p>
                                             <p className="text-lg font-black text-slate-800">
                                                 {record.clock_out_time ? new Date(record.clock_out_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--'}

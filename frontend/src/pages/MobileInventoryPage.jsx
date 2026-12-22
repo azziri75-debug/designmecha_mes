@@ -224,7 +224,7 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
             </Box>
 
             {/* 재고 수치 (가로 1줄 컴팩트) */}
-            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
                 <Box sx={{
                     bgcolor: '#0f172a',
                     borderRadius: 1.5,

@@ -324,8 +324,8 @@ const MobileLayout = () => {
         <Box sx={{ bgcolor: '#f8f9fa', color: '#111827', width: '100%', maxWidth: '100vw', overflowX: 'hidden' }}>
             {/* Unified Mobile Header - Fixed at Top */}
             <AppBar position="fixed" elevation={0} sx={{ bgcolor: '#ffffff', color: '#111827', borderBottom: '1px solid #e5e7eb', zIndex: 1100 }}>
-                <Toolbar variant="dense" sx={{ justifyContent: 'space-between', color: '#111827' }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+                <Toolbar variant="dense" sx={{ justifyContent: 'space-between', color: '#111827', px: 1.25, gap: 0.5 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, flex: 1 }}>
                         {(isSubView || location.pathname !== '/mobile/work-logs') && (
                             <IconButton edge="start" aria-label="뒤로가기" onClick={handleHeaderBack} sx={{ mr: 1, color: '#111827' }}>
                                 <ArrowBackIcon />
@@ -347,7 +347,7 @@ const MobileLayout = () => {
                             })()}
                         </Typography>
                     </Box>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
                         <IconButton
                             size="small"
                             onClick={() => (isCalendarPage ? scrollToTop() : navigateToTopTab('/mobile/calendar'))}
@@ -479,13 +479,16 @@ const MobileLayout = () => {
                             '&.Mui-selected': { color: '#2563eb' },
                         },
                         '& .MuiBottomNavigationAction-label': {
-                            fontSize: '0.64rem !important',
+                            fontSize: 'clamp(9px, 2.7vw, 10.5px) !important',
                             lineHeight: 1.2,
                             whiteSpace: 'nowrap',
+                            maxWidth: '100%',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
                             mt: '2px',
                         },
                         '& .MuiSvgIcon-root': {
-                            fontSize: '1.25rem',
+                            fontSize: 'clamp(18px, 5vw, 20px)',
                         },
                     }}
                 >
