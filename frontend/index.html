@@ -12,6 +12,20 @@
     <meta http-equiv="Expires" content="0" />
     <meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
     <title>DM MES</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('mes_theme');
+          if (t === 'light') {
+            document.documentElement.classList.remove('dark');
+            document.documentElement.classList.add('light-mode');
+          } else {
+            document.documentElement.classList.add('dark');
+            document.documentElement.classList.remove('light-mode');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

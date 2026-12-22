@@ -4,14 +4,15 @@ import { useAuth } from '../contexts/AuthContext';
 import api from '../lib/api';
 import useSSE from '../hooks/useSSE';
 import {
-    UsersIcon,
-    CalendarDaysIcon,
-    ChevronLeftIcon,
-    ChevronRightIcon,
-    ExclamationTriangleIcon,
-    ClockIcon
-} from '@heroicons/react/24/outline';
-import { RefreshCw, Download } from 'lucide-react';
+    Users as UsersIcon,
+    CalendarDays as CalendarDaysIcon,
+    ChevronLeft as ChevronLeftIcon,
+    ChevronRight as ChevronRightIcon,
+    AlertTriangle as ExclamationTriangleIcon,
+    Clock as ClockIcon,
+    RefreshCw,
+    Download
+} from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
 import ResizableTable from '../components/ResizableTable';
@@ -580,9 +581,9 @@ const AttendancePage = () => {
                         <button
                             key={staff.id}
                             onClick={() => setSelectedStaff(staff)}
-                            className={`w-full flex items-center p-3 rounded-2xl transition-all duration-200 text-left ${selectedStaff?.id === staff.id
-                                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md scale-[1.02]'
-                                : 'hover:bg-gray-800 text-gray-200 hover:text-white border border-transparent hover:border-gray-700'
+                            className={`w-full flex items-center p-3 rounded-xl transition-colors text-left ${selectedStaff?.id === staff.id
+                                ? 'bg-[var(--color-primary)] text-white'
+                                : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-transparent'
                                 }`}
                         >
                             <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-black mr-3 ${selectedStaff?.id === staff.id ? 'bg-white/20' : 'bg-gray-800 text-gray-300'}`}>
@@ -684,35 +685,30 @@ const AttendancePage = () => {
                 {/* Always Visible Summary Info at Top */}
                 {selectedStaff && summaryData && (
                     <Box sx={{ px: 8, pt: 4, pb: 0 }}>
-                        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
-                            <div className="bg-gradient-to-br from-blue-600 to-indigo-700 p-4 rounded-2xl text-white shadow-lg border border-white/10">
-                                <p className="text-[9px] font-black uppercase tracking-wider opacity-70 mb-1">총 연차</p>
-                                <p className="text-2xl font-black">{summaryData.total_annual_days?.toFixed(1) || 0} <span className="text-xs">일</span></p>
-                            </div>
-                            <div className="bg-gradient-to-br from-emerald-500 to-teal-600 p-4 rounded-2xl text-white shadow-lg border border-white/10">
-                                <p className="text-[9px] font-black uppercase tracking-wider opacity-70 mb-1">잔여 연차</p>
-                                <p className="text-2xl font-black">{summaryData.remaining_annual_days?.toFixed(1) || 0} <span className="text-xs">일</span></p>
-                            </div>
-                            <div className="bg-gradient-to-br from-indigo-500 to-indigo-600 p-4 rounded-2xl text-white shadow-lg border border-white/10">
-                                <p className="text-[9px] font-black uppercase tracking-wider opacity-70 mb-1">사용 연차</p>
-                                <p className="text-2xl font-black">{summaryData.total_vacation_days?.toFixed(1) || 0} <span className="text-xs">일</span></p>
-                            </div>
-                            <div className="bg-gradient-to-br from-rose-500 to-rose-600 p-4 rounded-2xl text-white shadow-lg border border-white/10">
-                                <p className="text-[9px] font-black uppercase tracking-wider opacity-70 mb-1">병가</p>
-                                <p className="text-2xl font-black">{summaryData.total_sick_leave_days?.toFixed(1) || 0} <span className="text-xs">일</span></p>
-                            </div>
-                            <div className="bg-gradient-to-br from-amber-500 to-amber-600 p-4 rounded-2xl text-white shadow-lg border border-white/10">
-                                <p className="text-[9px] font-black uppercase tracking-wider opacity-70 mb-1">경조휴가</p>
-                                <p className="text-2xl font-black">{summaryData.total_event_leave_days?.toFixed(1) || 0} <span className="text-xs">일</span></p>
-                            </div>
-                            <div className="bg-gradient-to-br from-blue-400 to-blue-500 p-4 rounded-2xl text-white shadow-lg border border-white/10">
-                                <p className="text-[9px] font-black uppercase tracking-wider opacity-70 mb-1">외출/조퇴</p>
-                                <p className="text-2xl font-black">{summaryData.total_leave_outing_hours?.toFixed(1) || 0} <span className="text-xs">시간</span></p>
-                            </div>
-                            <div className="bg-gradient-to-br from-slate-700 to-slate-800 p-4 rounded-2xl text-white shadow-lg border border-white/10">
-                                <p className="text-[9px] font-black uppercase tracking-wider opacity-70 mb-1">특근</p>
-                                <p className="text-2xl font-black">{summaryData.total_overtime_hours?.toFixed(1) || 0} <span className="text-xs">시간</span></p>
-                            </div>
+                        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+                            {[
+                                { label: '총 연차', value: summaryData.total_annual_days?.toFixed(1) || 0, unit: '일', dot: 'var(--color-primary-text)' },
+                                { label: '잔여 연차', value: summaryData.remaining_annual_days?.toFixed(1) || 0, unit: '일', dot: 'var(--color-success-text)' },
+                                { label: '사용 연차', value: summaryData.total_vacation_days?.toFixed(1) || 0, unit: '일', dot: 'var(--color-info-text)' },
+                                { label: '병가', value: summaryData.total_sick_leave_days?.toFixed(1) || 0, unit: '일', dot: 'var(--color-danger-text)' },
+                                { label: '경조휴가', value: summaryData.total_event_leave_days?.toFixed(1) || 0, unit: '일', dot: 'var(--color-warning-text)' },
+                                { label: '외출/조퇴', value: summaryData.total_leave_outing_hours?.toFixed(1) || 0, unit: '시간', dot: 'var(--color-accent-text)' },
+                                { label: '특근', value: summaryData.total_overtime_hours?.toFixed(1) || 0, unit: '시간', dot: 'var(--text-muted)' },
+                            ].map((stat) => (
+                                <div
+                                    key={stat.label}
+                                    className="p-4 rounded-[18px] border"
+                                    style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
+                                >
+                                    <div className="flex items-center gap-1.5 mb-1.5">
+                                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: stat.dot }} />
+                                        <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>{stat.label}</p>
+                                    </div>
+                                    <p className="text-2xl font-semibold tabular-nums tracking-[-0.32px]" style={{ color: 'var(--text-primary)' }}>
+                                        {stat.value} <span className="text-xs font-normal" style={{ color: 'var(--text-muted)' }}>{stat.unit}</span>
+                                    </p>
+                                </div>
+                            ))}
                         </div>
                     </Box>
                 )}
@@ -879,7 +875,7 @@ const AttendancePage = () => {
                                     </button>
                                     <button
                                         onClick={handleUpdateAttendance}
-                                        className="flex-[2] px-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-black rounded-2xl shadow-lg shadow-blue-200 hover:scale-105 active:scale-95 transition-all uppercase tracking-widest text-xs"
+                                        className="flex-[2] px-6 py-3.5 bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white font-semibold rounded-full active:scale-[0.97] transition-all text-xs"
                                     >
                                         Save Changes
                                     </button>

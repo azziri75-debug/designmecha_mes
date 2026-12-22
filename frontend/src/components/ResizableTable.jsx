@@ -1,4 +1,5 @@
 import React, { useRef, useCallback, useEffect } from 'react';
+import { ArrowLeftRight } from 'lucide-react';
 import { cn } from '../lib/utils';
 import {
     loadSavedListColWidths,
@@ -39,7 +40,7 @@ import {
  *   </ResizableTable>
  */
 
-const MIN_WIDTH = 50;
+const MIN_WIDTH = 68;
 
 const ResizableTable = ({
     columns,
@@ -355,7 +356,7 @@ const ResizableTable = ({
                                         }}
                                         title="전체 칸 자동맞춤 (너비 초기화)"
                                     >
-                                        ↔
+                                        <ArrowLeftRight className="w-3 h-3" />
                                     </button>
                                 )}
                                 {canResize && (

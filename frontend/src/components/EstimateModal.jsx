@@ -45,41 +45,48 @@ const EstimateModal = ({ isOpen, onClose, onSuccess, partners, estimateToEdit = 
         document.addEventListener('mouseup', onResizerMouseUp);
     };
 
-    // Select styling
+    // Select styling (Dark & Light 시맨틱 변수 연동)
     const selectStyles = {
-        control: (base) => ({
+        control: (base, state) => ({
             ...base,
-            backgroundColor: '#374151',
-            borderColor: '#4B5563',
-            color: 'white',
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: state.isFocused ? '#0071e3' : 'var(--border-default)',
+            color: 'var(--text-primary)',
+            borderRadius: '8px',
+            boxShadow: 'none',
             '&:hover': {
-                borderColor: '#6B7280'
+                borderColor: '#0071e3'
             }
         }),
         menu: (base) => ({
             ...base,
-            backgroundColor: '#1F2937',
-            border: '1px solid #374151'
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-default)',
+            borderRadius: '10px',
+            zIndex: 9999
         }),
         option: (base, state) => ({
             ...base,
-            backgroundColor: state.isFocused ? '#374151' : 'transparent',
-            color: 'white',
+            backgroundColor: state.isSelected ? 'var(--color-primary)' : state.isFocused ? 'var(--bg-hover)' : 'transparent',
+            color: state.isSelected ? '#ffffff' : 'var(--text-primary)',
             '&:active': {
-                backgroundColor: '#4B5563'
+                backgroundColor: 'var(--bg-selected)'
             }
         }),
         singleValue: (base) => ({
             ...base,
-            color: 'white'
+            color: 'var(--text-primary)'
         }),
         input: (base) => ({
             ...base,
-            color: 'white'
+            color: 'var(--text-primary)'
         }),
         placeholder: (base) => ({
             ...base,
-            color: '#9CA3AF'
+            color: 'var(--text-muted)',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
         })
     };
 

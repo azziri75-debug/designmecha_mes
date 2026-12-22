@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Outlet, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { createTheme, ThemeProvider as MuiThemeProvider } from '@mui/material/styles';
 import {
     BottomNavigation,
     BottomNavigationAction,
@@ -48,6 +49,37 @@ import {
 
 const EXIT_WINDOW_MS = 2000;
 const DOUBLE_BACK_MS = 1500;
+
+const mobileLightTheme = createTheme({
+    palette: {
+        mode: 'light',
+        primary: { main: '#0066cc' },
+        secondary: { main: '#0066cc' },
+        success: { main: '#1d8a3c' },
+        warning: { main: '#b25000' },
+        error: { main: '#d70015' },
+        background: {
+            default: '#f5f5f7',
+            paper: '#ffffff',
+        },
+        text: {
+            primary: '#1d1d1f',
+            secondary: '#7a7a7a',
+        },
+        divider: '#e0e0e0',
+    },
+    shape: { borderRadius: 10 },
+    typography: {
+        fontFamily: "'SF Pro Display', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Pretendard Variable', 'Pretendard', 'Noto Sans KR', 'Malgun Gothic', sans-serif",
+    },
+    components: {
+        MuiButton: {
+            styleOverrides: {
+                root: { textTransform: 'none', fontWeight: 600 },
+            },
+        },
+    },
+});
 
 const MobileLayout = () => {
     const { user, logout } = useAuth();
@@ -321,9 +353,10 @@ const MobileLayout = () => {
     };
 
     return (
-        <Box sx={{ bgcolor: '#f8f9fa', color: '#111827', width: '100%', maxWidth: '100vw', overflowX: 'hidden' }}>
-            {/* Unified Mobile Header - Fixed at Top */}
-            <AppBar position="fixed" elevation={0} sx={{ bgcolor: '#ffffff', color: '#111827', borderBottom: '1px solid #e5e7eb', zIndex: 1100 }}>
+        <MuiThemeProvider theme={mobileLightTheme}>
+        <Box className="mes-mobile-shell" sx={{ bgcolor: '#f5f5f7', color: '#1d1d1f', width: '100%', maxWidth: '100vw', overflowX: 'hidden' }}>
+            {/* Unified Mobile Header - Fixed at Top (Frosted Parchment) */}
+            <AppBar position="fixed" elevation={0} sx={{ bgcolor: 'rgba(245, 245, 247, 0.88)', backdropFilter: 'saturate(180%) blur(20px)', WebkitBackdropFilter: 'saturate(180%) blur(20px)', color: '#1d1d1f', borderBottom: '1px solid #e0e0e0', zIndex: 1100 }}>
                 <Toolbar variant="dense" sx={{ justifyContent: 'space-between', color: '#111827', px: 1.25, gap: 0.5 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, flex: 1 }}>
                         {(isSubView || location.pathname !== '/mobile/work-logs') && (
@@ -376,7 +409,7 @@ const MobileLayout = () => {
                                 : <NotificationsOffIcon fontSize="small" />}
                         </IconButton>
                         <Avatar 
-                            sx={{ width: 30, height: 30, bgcolor: '#3b82f6', fontSize: '0.8rem', fontWeight: 'bold' }}
+                            sx={{ width: 30, height: 30, bgcolor: '#0066cc', fontSize: '0.78rem', fontWeight: 600 }}
                             onClick={(e) => setAnchorEl(e.currentTarget)}
                         >
                             {user?.name?.charAt(0)}
@@ -411,10 +444,10 @@ const MobileLayout = () => {
                 </Toolbar>
             </AppBar>
 
-            {/* Content Area - Natural Scroll with padding for fixed header/footer */}
+            {/* Content Area - Natural Scroll with padding for fixed header/footer & FAB */}
             <Box sx={{ 
                 pt: '48px', // Dense Toolbar height
-                pb: '80px', // Bottom Nav height + extra space
+                pb: '96px', // Bottom Nav height + Chatbot FAB safe area
                 minHeight: '100vh',
                 boxSizing: 'border-box'
             }}>
@@ -454,12 +487,13 @@ const MobileLayout = () => {
                 left: 0, 
                 right: 0, 
                 flexShrink: 0, 
-                bgcolor: '#ffffff',
-                borderTop: '1px solid #e5e7eb',
-                boxShadow: '0 -2px 10px rgba(0,0,0,0.06)',
+                bgcolor: 'rgba(245, 245, 247, 0.9)',
+                backdropFilter: 'saturate(180%) blur(20px)',
+                WebkitBackdropFilter: 'saturate(180%) blur(20px)',
+                borderTop: '1px solid #e0e0e0',
                 zIndex: 1100,
                 overflow: 'hidden',
-            }} elevation={3}>
+            }} elevation={0}>
                 <BottomNavigation
                     showLabels
                     value={getActiveTab()}
@@ -468,15 +502,15 @@ const MobileLayout = () => {
                         width: '100%',
                         minWidth: 0,
                         height: 62,
-                        bgcolor: '#ffffff',
+                        bgcolor: 'transparent',
                         '& .MuiBottomNavigationAction-root': {
                             flex: 1,
                             minWidth: 0,
                             maxWidth: 'none',
                             px: 0.25,
                             py: 0.5,
-                            color: '#64748b',
-                            '&.Mui-selected': { color: '#2563eb' },
+                            color: '#7a7a7a',
+                            '&.Mui-selected': { color: '#0066cc' },
                         },
                         '& .MuiBottomNavigationAction-label': {
                             fontSize: 'clamp(9px, 2.7vw, 10.5px) !important',
@@ -549,6 +583,7 @@ const MobileLayout = () => {
                 }}
             />
         </Box>
+        </MuiThemeProvider>
     );
 };
 

@@ -77,21 +77,22 @@ const EditDrawer = ({ open, stock, onClose, onSaved }) => {
                 sx: {
                     borderRadius: '20px 20px 0 0',
                     px: 3, pb: 4, pt: 2,
-                    bgcolor: '#1e293b',
+                    bgcolor: '#ffffff',
+                    color: '#1d1d1f',
                     maxHeight: '80vh',
                 }
             }}
         >
             {/* 핸들 */}
             <Box sx={{ display: 'flex', justifyContent: 'center', mb: 1.5 }}>
-                <Box sx={{ width: 40, height: 4, bgcolor: '#475569', borderRadius: 2 }} />
+                <Box sx={{ width: 40, height: 4, bgcolor: '#d2d2d7', borderRadius: 2 }} />
             </Box>
 
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                <Typography sx={{ fontWeight: 'bold', color: 'white', fontSize: '1.1rem' }}>
+                <Typography sx={{ fontWeight: 600, color: '#1d1d1f', fontSize: '1.1rem' }}>
                     재고 수정
                 </Typography>
-                <IconButton onClick={onClose} sx={{ color: '#94a3b8' }}>
+                <IconButton onClick={onClose} sx={{ color: '#7a7a7a' }}>
                     <CloseIcon />
                 </IconButton>
             </Box>
@@ -99,20 +100,20 @@ const EditDrawer = ({ open, stock, onClose, onSaved }) => {
             {stock && (
                 <>
                     {/* 품목 정보 */}
-                    <Box sx={{ bgcolor: '#0f172a', borderRadius: 2, p: 2, mb: 3 }}>
-                        <Typography sx={{ fontWeight: 'bold', color: 'white', fontSize: '0.95rem' }}>
+                    <Box sx={{ bgcolor: '#f5f5f7', border: '1px solid #e0e0e0', borderRadius: 2, p: 2, mb: 3 }}>
+                        <Typography sx={{ fontWeight: 600, color: '#1d1d1f', fontSize: '0.95rem' }}>
                             {stock.product?.name}
                         </Typography>
-                        <Typography sx={{ color: '#64748b', fontSize: '0.78rem', mt: 0.5 }}>
+                        <Typography sx={{ color: '#7a7a7a', fontSize: '0.78rem', mt: 0.5 }}>
                             {stock.product?.code && `${stock.product.code} · `}{stock.product?.specification || '규격 없음'}
                         </Typography>
                     </Box>
 
-                    <Divider sx={{ borderColor: '#334155', mb: 3 }} />
+                    <Divider sx={{ borderColor: '#e0e0e0', mb: 3 }} />
 
                     {/* 현재고 */}
                     <Box sx={{ mb: 3 }}>
-                        <Typography sx={{ color: '#94a3b8', fontSize: '0.82rem', mb: 1, fontWeight: 500 }}>
+                        <Typography sx={{ color: '#333333', fontSize: '0.82rem', mb: 1, fontWeight: 600 }}>
                             현재고 수량 (수정 가능)
                         </Typography>
                         <TextField
@@ -122,24 +123,24 @@ const EditDrawer = ({ open, stock, onClose, onSaved }) => {
                             onChange={(e) => setCurrentQty(e.target.value)}
                             inputProps={{ min: 0 }}
                             sx={{
-                                '& .MuiInputBase-root': { bgcolor: '#0f172a', borderRadius: 2, color: 'white' },
-                                '& .MuiOutlinedInput-notchedOutline': { borderColor: '#334155' },
-                                '& input': { fontSize: '1.5rem', fontWeight: 'bold', textAlign: 'right', p: 2 },
+                                '& .MuiInputBase-root': { bgcolor: '#ffffff', borderRadius: 2, color: '#1d1d1f' },
+                                '& .MuiOutlinedInput-notchedOutline': { borderColor: '#d2d2d7' },
+                                '& input': { fontSize: '1.5rem', fontWeight: 600, textAlign: 'right', p: 2 },
                             }}
                         />
                     </Box>
 
                     {/* 생산중 재고 (읽기전용) */}
                     <Box sx={{ mb: 4 }}>
-                        <Typography sx={{ color: '#94a3b8', fontSize: '0.82rem', mb: 1, fontWeight: 500 }}>
+                        <Typography sx={{ color: '#333333', fontSize: '0.82rem', mb: 1, fontWeight: 600 }}>
                             생산중 재고 (자동 계산 — 읽기 전용)
                         </Typography>
                         <Box sx={{
-                            bgcolor: '#0f172a', borderRadius: 2, p: 2,
-                            border: '1px solid #1e3a5f',
+                            bgcolor: '#eef6ff', borderRadius: 2, p: 2,
+                            border: '1px solid #b3d4fc',
                             display: 'flex', justifyContent: 'flex-end',
                         }}>
-                            <Typography sx={{ color: '#38bdf8', fontWeight: 'bold', fontSize: '1.5rem' }}>
+                            <Typography sx={{ color: '#0066cc', fontWeight: 600, fontSize: '1.5rem' }}>
                                 {Number(inProdQty).toLocaleString()}
                             </Typography>
                         </Box>
@@ -152,8 +153,8 @@ const EditDrawer = ({ open, stock, onClose, onSaved }) => {
                         onClick={handleSave}
                         startIcon={<CheckIcon />}
                         sx={{
-                            bgcolor: '#2563eb', '&:hover': { bgcolor: '#1d4ed8' },
-                            borderRadius: 2, py: 1.5, fontSize: '1rem', fontWeight: 'bold',
+                            bgcolor: '#0066cc', '&:hover': { bgcolor: '#0071e3' },
+                            borderRadius: 999, py: 1.4, fontSize: '0.95rem', fontWeight: 600,
                         }}
                     >
                         {loading ? '저장 중...' : '수정 완료'}
@@ -179,12 +180,12 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
             data-haptic="light"
             onClick={() => onEdit(stock)}
             sx={{
-                bgcolor: '#1e293b',
-                borderRadius: 2,
+                bgcolor: '#ffffff',
+                borderRadius: 2.5,
                 px: 1.5,
                 py: 1.15,
                 mb: 1,
-                border: '1px solid #334155',
+                border: '1px solid #e0e0e0',
                 cursor: 'pointer',
                 '&:active': { opacity: 0.85 },
                 transition: 'opacity 0.1s',
@@ -197,28 +198,28 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
                         label={typeLabel}
                         size="small"
                         sx={{
-                            bgcolor: `${typeColor}22`,
-                            color: typeColor,
-                            border: `1px solid ${typeColor}55`,
-                            fontWeight: 'bold',
-                            fontSize: '0.65rem',
-                            height: 18,
+                            bgcolor: `${typeColor}16`,
+                            color: itemType === 'PRODUCED' || itemType === 'PRODUCT' ? '#0066cc' : itemType === 'PART' ? '#b25000' : '#555558',
+                            border: `1px solid ${typeColor}44`,
+                            fontWeight: 600,
+                            fontSize: '0.68rem',
+                            height: 19,
                             flexShrink: 0,
                         }}
                     />
-                    <Typography sx={{ color: 'white', fontWeight: 'bold', fontSize: '0.9rem', lineHeight: 1.25 }} noWrap>
+                    <Typography sx={{ color: '#1d1d1f', fontWeight: 600, fontSize: '0.9rem', lineHeight: 1.25 }} noWrap>
                         {stock.product?.name || '-'}
                     </Typography>
                 </Box>
-                <EditIcon sx={{ color: '#64748b', fontSize: 15, flexShrink: 0 }} />
+                <EditIcon sx={{ color: '#7a7a7a', fontSize: 15, flexShrink: 0 }} />
             </Box>
 
             {/* 규격 · 고객사 1줄 */}
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.75, px: 0.25 }}>
-                <Typography sx={{ color: '#94a3b8', fontSize: '0.73rem', flex: 1 }} noWrap>
+                <Typography sx={{ color: '#7a7a7a', fontSize: '0.73rem', flex: 1 }} noWrap>
                     {stock.product?.specification || '규격 없음'}
                 </Typography>
-                <Typography sx={{ color: '#cbd5e1', fontSize: '0.73rem', fontWeight: 500, flexShrink: 0, maxWidth: '42%' }} noWrap>
+                <Typography sx={{ color: '#333333', fontSize: '0.73rem', fontWeight: 500, flexShrink: 0, maxWidth: '42%' }} noWrap>
                     {partnerName}
                 </Typography>
             </Box>
@@ -226,7 +227,7 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
             {/* 재고 수치 (가로 1줄 컴팩트) */}
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
                 <Box sx={{
-                    bgcolor: '#0f172a',
+                    bgcolor: '#f5f5f7',
                     borderRadius: 1.5,
                     px: 1.25,
                     py: 0.6,
@@ -234,18 +235,19 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
                     alignItems: 'center',
                     justifyContent: 'space-between',
                 }}>
-                    <Typography sx={{ color: '#64748b', fontSize: '0.72rem' }}>현재고</Typography>
+                    <Typography sx={{ color: '#7a7a7a', fontSize: '0.72rem' }}>현재고</Typography>
                     <Typography sx={{
-                        color: currentQty > 0 ? '#f1f5f9' : '#64748b',
-                        fontWeight: 'bold',
+                        color: currentQty > 0 ? '#1d1d1f' : '#aeaeb2',
+                        fontWeight: 600,
                         fontSize: '0.98rem',
+                        fontVariantNumeric: 'tabular-nums',
                     }}>
                         {currentQty.toLocaleString()}
                     </Typography>
                 </Box>
                 <Box sx={{
-                    bgcolor: producingQty > 0 ? '#0c1a2e' : '#0f172a',
-                    border: producingQty > 0 ? '1px solid #1e3a5f' : '1px solid transparent',
+                    bgcolor: producingQty > 0 ? '#eef6ff' : '#f5f5f7',
+                    border: producingQty > 0 ? '1px solid #b3d4fc' : '1px solid transparent',
                     borderRadius: 1.5,
                     px: 1.25,
                     py: 0.6,
@@ -253,11 +255,12 @@ const StockCard = React.memo(({ stock, partnerName, onEdit }) => {
                     alignItems: 'center',
                     justifyContent: 'space-between',
                 }}>
-                    <Typography sx={{ color: '#64748b', fontSize: '0.72rem' }}>생산중</Typography>
+                    <Typography sx={{ color: producingQty > 0 ? '#0066cc' : '#7a7a7a', fontSize: '0.72rem' }}>생산중</Typography>
                     <Typography sx={{
-                        color: producingQty > 0 ? '#38bdf8' : '#475569',
-                        fontWeight: 'bold',
+                        color: producingQty > 0 ? '#0066cc' : '#aeaeb2',
+                        fontWeight: 600,
                         fontSize: '0.98rem',
+                        fontVariantNumeric: 'tabular-nums',
                     }}>
                         {producingQty > 0 ? `+${producingQty.toLocaleString()}` : '-'}
                     </Typography>
@@ -461,30 +464,30 @@ const MobileInventoryPage = () => {
                             </InputAdornment>
                         ) : null,
                         sx: {
-                            bgcolor: '#1e293b',
+                            bgcolor: '#ffffff',
                             borderRadius: 2,
-                            color: 'white',
-                            '& fieldset': { borderColor: '#334155' },
-                            '& input': { color: 'white', fontSize: '0.9rem' },
+                            color: '#1d1d1f',
+                            '& fieldset': { borderColor: '#e0e0e0' },
+                            '& input': { color: '#1d1d1f', fontSize: '0.9rem' },
                         }
                     }}
                 />
                 <IconButton
                     onClick={() => setFilterOpen(true)}
                     sx={{
-                        bgcolor: activeFilterCount > 0 ? '#2563eb' : '#1e293b',
+                        bgcolor: activeFilterCount > 0 ? '#0066cc' : '#ffffff',
                         border: '1px solid',
-                        borderColor: activeFilterCount > 0 ? '#2563eb' : '#334155',
+                        borderColor: activeFilterCount > 0 ? '#0066cc' : '#e0e0e0',
                         borderRadius: 2,
                         px: 1.5,
                         position: 'relative',
                     }}
                 >
-                    <FilterIcon sx={{ color: activeFilterCount > 0 ? 'white' : '#94a3b8' }} />
+                    <FilterIcon sx={{ color: activeFilterCount > 0 ? '#ffffff' : '#333333' }} />
                     {activeFilterCount > 0 && (
                         <Box sx={{
                             position: 'absolute', top: 4, right: 4,
-                            width: 8, height: 8, bgcolor: '#f43f5e', borderRadius: '50%',
+                            width: 8, height: 8, bgcolor: '#d70015', borderRadius: '50%',
                         }} />
                     )}
                 </IconButton>
@@ -493,9 +496,9 @@ const MobileInventoryPage = () => {
                         invalidateCache('inventory:');
                         fetchStocks({ force: true });
                     }}
-                    sx={{ bgcolor: '#1e293b', border: '1px solid #334155', borderRadius: 2 }}
+                    sx={{ bgcolor: '#ffffff', border: '1px solid #e0e0e0', borderRadius: 2 }}
                 >
-                    <RefreshIcon sx={{ color: '#94a3b8' }} />
+                    <RefreshIcon sx={{ color: '#333333' }} />
                 </IconButton>
             </Box>
 
@@ -507,7 +510,7 @@ const MobileInventoryPage = () => {
                             label="재고있는 품목만"
                             size="small"
                             onDelete={() => setHideEmpty(false)}
-                            sx={{ bgcolor: '#1e293b', color: '#34d399', border: '1px solid #34d39955' }}
+                            sx={{ bgcolor: '#edf9f0', color: '#1d8a3c', border: '1px solid #b6e3c2', fontWeight: 600 }}
                         />
                     )}
                     {itemType && (
@@ -515,7 +518,7 @@ const MobileInventoryPage = () => {
                             label={TYPE_MAP[itemType] || itemType}
                             size="small"
                             onDelete={() => setItemType('')}
-                            sx={{ bgcolor: '#1e293b', color: '#f59e0b', border: '1px solid #f59e0b55' }}
+                            sx={{ bgcolor: '#fff7e6', color: '#b25000', border: '1px solid #f5d093', fontWeight: 600 }}
                         />
                     )}
                     {majorGroupId && (
@@ -523,7 +526,7 @@ const MobileInventoryPage = () => {
                             label={groups.find(g => g.id.toString() === majorGroupId)?.name || '사업부'}
                             size="small"
                             onDelete={() => setMajorGroupId('')}
-                            sx={{ bgcolor: '#1e293b', color: '#a78bfa', border: '1px solid #a78bfa55' }}
+                            sx={{ bgcolor: '#f7efff', color: '#8944ab', border: '1px solid #dec2f0', fontWeight: 600 }}
                         />
                     )}
                 </Box>
@@ -531,11 +534,11 @@ const MobileInventoryPage = () => {
 
             {/* 결과 카운트 */}
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
-                <InventoryIcon sx={{ color: '#64748b', fontSize: 16 }} />
-                <Typography sx={{ color: '#64748b', fontSize: '0.8rem' }}>
+                <InventoryIcon sx={{ color: '#7a7a7a', fontSize: 16 }} />
+                <Typography sx={{ color: '#7a7a7a', fontSize: '0.8rem' }}>
                     {loading ? '로딩 중...' : `총 ${stocks.length}건`}
                 </Typography>
-                <Typography sx={{ color: '#475569', fontSize: '0.75rem', ml: 'auto' }}>
+                <Typography sx={{ color: '#7a7a7a', fontSize: '0.75rem', ml: 'auto' }}>
                     탭하여 수정
                 </Typography>
             </Box>
@@ -543,12 +546,12 @@ const MobileInventoryPage = () => {
             {/* 리스트 */}
             {loading ? (
                 <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
-                    <CircularProgress size={32} sx={{ color: '#3b82f6' }} />
+                    <CircularProgress size={32} sx={{ color: '#0066cc' }} />
                 </Box>
             ) : stocks.length === 0 ? (
                 <Box sx={{ textAlign: 'center', py: 8 }}>
-                    <InventoryIcon sx={{ fontSize: 48, color: '#334155', mb: 1 }} />
-                    <Typography sx={{ color: '#475569' }}>재고 데이터가 없습니다</Typography>
+                    <InventoryIcon sx={{ fontSize: 48, color: '#d2d2d7', mb: 1 }} />
+                    <Typography sx={{ color: '#7a7a7a' }}>재고 데이터가 없습니다</Typography>
                 </Box>
             ) : (
                 <>
@@ -568,8 +571,8 @@ const MobileInventoryPage = () => {
                             disabled={loadingMore}
                             sx={{
                                 mt: 1, mb: 2, borderRadius: 2,
-                                borderColor: '#334155', color: '#94a3b8',
-                                bgcolor: '#1e293b',
+                                borderColor: '#d2d2d7', color: '#1d1d1f',
+                                bgcolor: '#ffffff',
                             }}
                         >
                             {loadingMore ? '불러오는 중...' : '더 보기'}
@@ -587,22 +590,23 @@ const MobileInventoryPage = () => {
                     sx: {
                         borderRadius: '20px 20px 0 0',
                         px: 3, pb: 4, pt: 2,
-                        bgcolor: '#1e293b',
+                        bgcolor: '#ffffff',
+                        color: '#1d1d1f',
                     }
                 }}
             >
                 <Box sx={{ display: 'flex', justifyContent: 'center', mb: 1.5 }}>
-                    <Box sx={{ width: 40, height: 4, bgcolor: '#475569', borderRadius: 2 }} />
+                    <Box sx={{ width: 40, height: 4, bgcolor: '#d2d2d7', borderRadius: 2 }} />
                 </Box>
 
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-                    <Typography sx={{ fontWeight: 'bold', color: 'white', fontSize: '1.05rem' }}>
+                    <Typography sx={{ fontWeight: 600, color: '#1d1d1f', fontSize: '1.05rem' }}>
                         필터
                     </Typography>
                     <Button
                         size="small"
                         onClick={() => { setItemType(''); setMajorGroupId(''); setHideEmpty(true); }}
-                        sx={{ color: '#64748b', fontSize: '0.8rem' }}
+                        sx={{ color: '#7a7a7a', fontSize: '0.8rem' }}
                     >
                         초기화
                     </Button>
@@ -611,19 +615,19 @@ const MobileInventoryPage = () => {
                 {/* 재고없는 품목 숨기기 토글 */}
                 <Box sx={{
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                    bgcolor: '#0f172a', borderRadius: 2, px: 2, py: 1.5, mb: 3,
-                    border: '1px solid', borderColor: hideEmpty ? '#34d39955' : '#334155',
+                    bgcolor: '#f5f5f7', borderRadius: 2, px: 2, py: 1.5, mb: 3,
+                    border: '1px solid', borderColor: hideEmpty ? '#b6e3c2' : '#e0e0e0',
                     cursor: 'pointer',
                 }}
                     onClick={() => setHideEmpty(v => !v)}
                 >
                     <Box>
-                        <Typography sx={{ color: 'white', fontSize: '0.9rem', fontWeight: 500 }}>재고없는 품목 숨기기</Typography>
-                        <Typography sx={{ color: '#64748b', fontSize: '0.75rem', mt: 0.3 }}>현재고와 생산중이 모두 0인 품목을 숨깁니다</Typography>
+                        <Typography sx={{ color: '#1d1d1f', fontSize: '0.9rem', fontWeight: 600 }}>재고없는 품목 숨기기</Typography>
+                        <Typography sx={{ color: '#7a7a7a', fontSize: '0.75rem', mt: 0.3 }}>현재고와 생산중이 모두 0인 품목을 숨깁니다</Typography>
                     </Box>
                     <Box sx={{
                         width: 44, height: 24, borderRadius: 12,
-                        bgcolor: hideEmpty ? '#22c55e' : '#334155',
+                        bgcolor: hideEmpty ? '#1d8a3c' : '#d2d2d7',
                         position: 'relative', transition: 'background 0.2s', flexShrink: 0, ml: 2,
                     }}>
                         <Box sx={{
@@ -631,24 +635,24 @@ const MobileInventoryPage = () => {
                             left: hideEmpty ? 22 : 2,
                             width: 20, height: 20, borderRadius: '50%',
                             bgcolor: 'white', transition: 'left 0.2s',
-                            boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
+                            boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
                         }} />
                     </Box>
                 </Box>
 
                 {/* 사업부 */}
-                <Typography sx={{ color: '#94a3b8', fontSize: '0.8rem', mb: 1 }}>사업부</Typography>
+                <Typography sx={{ color: '#333333', fontSize: '0.8rem', fontWeight: 600, mb: 1 }}>사업부</Typography>
                 <FormControl fullWidth size="small" sx={{ mb: 3 }}>
                     <Select
                         value={majorGroupId}
                         onChange={e => setMajorGroupId(e.target.value)}
                         displayEmpty
                         sx={{
-                            bgcolor: '#0f172a',
-                            color: 'white',
+                            bgcolor: '#ffffff',
+                            color: '#1d1d1f',
                             borderRadius: 2,
-                            '& .MuiOutlinedInput-notchedOutline': { borderColor: '#334155' },
-                            '& .MuiSvgIcon-root': { color: '#64748b' },
+                            '& .MuiOutlinedInput-notchedOutline': { borderColor: '#d2d2d7' },
+                            '& .MuiSvgIcon-root': { color: '#7a7a7a' },
                         }}
                     >
                         <MenuItem value="">전체 사업부</MenuItem>
@@ -659,7 +663,7 @@ const MobileInventoryPage = () => {
                 </FormControl>
 
                 {/* 구분 (제품/부품) */}
-                <Typography sx={{ color: '#94a3b8', fontSize: '0.8rem', mb: 1 }}>제품 / 부품 구분</Typography>
+                <Typography sx={{ color: '#333333', fontSize: '0.8rem', fontWeight: 600, mb: 1 }}>제품 / 부품 구분</Typography>
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 4 }}>
                     {[
                         { value: '', label: '전체' },
@@ -672,12 +676,13 @@ const MobileInventoryPage = () => {
                             label={opt.label}
                             onClick={() => setItemType(opt.value)}
                             sx={{
-                                bgcolor: itemType === opt.value ? '#2563eb' : '#0f172a',
-                                color: itemType === opt.value ? 'white' : '#94a3b8',
+                                bgcolor: itemType === opt.value ? '#0066cc' : '#f5f5f7',
+                                color: itemType === opt.value ? '#ffffff' : '#333333',
                                 border: '1px solid',
-                                borderColor: itemType === opt.value ? '#2563eb' : '#334155',
+                                borderColor: itemType === opt.value ? '#0066cc' : '#e0e0e0',
+                                fontWeight: 600,
                                 cursor: 'pointer',
-                                '&:hover': { opacity: 0.85 },
+                                '&:hover': { opacity: 0.9 },
                             }}
                         />
                     ))}
@@ -688,8 +693,8 @@ const MobileInventoryPage = () => {
                     variant="contained"
                     onClick={() => setFilterOpen(false)}
                     sx={{
-                        bgcolor: '#2563eb', '&:hover': { bgcolor: '#1d4ed8' },
-                        borderRadius: 2, py: 1.5, fontWeight: 'bold',
+                        bgcolor: '#0066cc', '&:hover': { bgcolor: '#0071e3' },
+                        borderRadius: 999, py: 1.4, fontWeight: 600,
                     }}
                 >
                     적용

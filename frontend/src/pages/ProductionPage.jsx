@@ -562,25 +562,21 @@ const ProductionPage = () => {
                 <div className="flex-1 min-w-[150px] space-y-1">
                     <label className="text-xs text-gray-400">사업부</label>
                     <Select
+                        classNamePrefix="mes-select"
                         isClearable
                         placeholder="전체 사업부"
                         options={groups.filter(g => g.type === 'MAJOR').map(g => ({ value: g.id.toString(), label: g.name }))}
                         value={groups.find(g => g.id.toString() === selectedMajorGroupId) ? { value: selectedMajorGroupId, label: groups.find(g => g.id.toString() === selectedMajorGroupId).name } : null}
                         onChange={(opt) => setSelectedMajorGroupId(opt ? opt.value : '')}
-                        styles={{
-                            control: (base) => ({ ...base, backgroundColor: '#374151', borderColor: '#4b5563', color: 'white', fontSize: '0.875rem' }),
-                            input: (base) => ({ ...base, color: 'white' }),
-                            placeholder: (base) => ({ ...base, color: '#9ca3af' }),
-                            menu: (base) => ({ ...base, backgroundColor: '#1f2937', color: 'white', zIndex: 99 }),
-                            option: (base, state) => ({ ...base, backgroundColor: state.isFocused ? '#374151' : 'transparent', color: 'white' }),
-                            singleValue: (base) => ({ ...base, color: 'white' })
-                        }}
+                        menuPortalTarget={document.body}
+                        styles={{ menuPortal: (base) => ({ ...base, zIndex: 9999 }) }}
                     />
                 </div>
 
                 <div className="flex-1 min-w-[200px] space-y-1">
                     <label className="text-xs text-gray-400">거래처</label>
                     <Select
+                        classNamePrefix="mes-select"
                         isClearable
                         placeholder="전체 거래처"
                         options={[
@@ -590,14 +586,8 @@ const ProductionPage = () => {
                         ]}
                         value={filterPartner === 'all' ? { value: 'all', label: '전체 거래처' } : filterPartner === 'internal' ? { value: 'internal', label: '사내(재고)' } : partners.find(p => p.id.toString() === filterPartner) ? { value: filterPartner, label: partners.find(p => p.id.toString() === filterPartner).name } : null}
                         onChange={(opt) => setFilterPartner(opt ? opt.value : 'all')}
-                        styles={{
-                            control: (base) => ({ ...base, backgroundColor: '#374151', borderColor: '#4b5563', color: 'white', fontSize: '0.875rem' }),
-                            input: (base) => ({ ...base, color: 'white' }),
-                            placeholder: (base) => ({ ...base, color: '#9ca3af' }),
-                            menu: (base) => ({ ...base, backgroundColor: '#1f2937', color: 'white', zIndex: 99 }),
-                            option: (base, state) => ({ ...base, backgroundColor: state.isFocused ? '#374151' : 'transparent', color: 'white' }),
-                            singleValue: (base) => ({ ...base, color: 'white' })
-                        }}
+                        menuPortalTarget={document.body}
+                        styles={{ menuPortal: (base) => ({ ...base, zIndex: 9999 }) }}
                     />
                 </div>
 

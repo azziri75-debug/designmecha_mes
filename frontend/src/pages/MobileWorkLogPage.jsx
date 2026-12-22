@@ -63,6 +63,7 @@ import {
     DeleteOutline as DeleteOutlineIcon,
     Edit as EditIcon,
     BuildCircle as WorkOrderIcon,
+    Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../contexts/AuthContext';
 import { useApprovalBadge } from '../contexts/ApprovalBadgeContext';
@@ -138,6 +139,7 @@ const MobileWorkLogPage = () => {
     const [perfYear, setPerfYear] = useState(now.getFullYear());
     const [perfMonth, setPerfMonth] = useState(now.getMonth() + 1);
     const [selectedWorker, setSelectedWorker] = useState(user?.user_type === 'ADMIN' ? 'ALL' : (user?.id || ''));
+    const [perfVisibleCount, setPerfVisibleCount] = useState(20);
 
     const [comment, setComment] = useState('');
     const [editingDocId, setEditingDocId] = useState(null);
@@ -1997,10 +1999,10 @@ const MobileWorkLogPage = () => {
                                 variant="outlined"
                                 onClick={() => fetchMyWorkOrders({ force: true })}
                                 disabled={workOrderLoading}
-                                startIcon={workOrderLoading ? <CircularProgress size={12} /> : null}
+                                startIcon={workOrderLoading ? <CircularProgress size={12} /> : <RefreshIcon fontSize="small" />}
                                 sx={{ fontSize: '0.72rem', py: 0.4, px: 1.2 }}
                             >
-                                {workOrderLoading ? '로딩중' : '🔄 새로고침'}
+                                {workOrderLoading ? '로딩중' : '새로고침'}
                             </Button>
                         </Stack>
 
@@ -2202,23 +2204,23 @@ const MobileWorkLogPage = () => {
                     {/* Tab 2: Performance (내 실적) */}
                     {tab === 2 && (
                     <Box sx={{ p: 2 }}>
-                        {/* Filters & Summary */}
-                        <Paper sx={{ p: 2, mb: 2, borderRadius: 3, backgroundColor: '#1a237e', color: '#fff' }}>
+                        {/* Filters & Summary (Apple Light Surface) */}
+                        <Paper elevation={0} sx={{ p: 2, mb: 2, borderRadius: 3, bgcolor: '#ffffff', color: '#1d1d1f', border: '1px solid #e0e0e0' }}>
                             <Stack direction="row" spacing={1} sx={{ mb: 1.5 }}>
-                                <FormControl size="small" fullWidth sx={{ backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 1 }}>
+                                <FormControl size="small" fullWidth sx={{ bgcolor: '#f5f5f7', borderRadius: 1.5 }}>
                                     <Select
                                         value={perfYear}
-                                        onChange={e => setPerfYear(e.target.value)}
-                                        sx={{ color: '#fff', '& .MuiSelect-icon': { color: '#fff' } }}
+                                        onChange={e => { setPerfYear(e.target.value); setPerfVisibleCount(20); }}
+                                        sx={{ color: '#1d1d1f', '& .MuiSelect-icon': { color: '#7a7a7a' } }}
                                     >
                                         {[2024, 2025, 2026].map(y => <MenuItem key={y} value={y}>{y}년</MenuItem>)}
                                     </Select>
                                 </FormControl>
-                                <FormControl size="small" fullWidth sx={{ backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 1 }}>
+                                <FormControl size="small" fullWidth sx={{ bgcolor: '#f5f5f7', borderRadius: 1.5 }}>
                                     <Select
                                         value={perfMonth}
-                                        onChange={e => setPerfMonth(e.target.value)}
-                                        sx={{ color: '#fff', '& .MuiSelect-icon': { color: '#fff' } }}
+                                        onChange={e => { setPerfMonth(e.target.value); setPerfVisibleCount(20); }}
+                                        sx={{ color: '#1d1d1f', '& .MuiSelect-icon': { color: '#7a7a7a' } }}
                                     >
                                         {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <MenuItem key={m} value={m}>{m}월</MenuItem>)}
                                     </Select>
@@ -2226,12 +2228,12 @@ const MobileWorkLogPage = () => {
                             </Stack>
 
                             {user.user_type === 'ADMIN' && (
-                                <FormControl size="small" fullWidth sx={{ mb: 2, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 1 }}>
+                                <FormControl size="small" fullWidth sx={{ mb: 2, bgcolor: '#f5f5f7', borderRadius: 1.5 }}>
                                     <Select
                                         value={selectedWorker}
-                                        onChange={e => setSelectedWorker(e.target.value)}
+                                        onChange={e => { setSelectedWorker(e.target.value); setPerfVisibleCount(20); }}
                                         displayEmpty
-                                        sx={{ color: '#fff', '& .MuiSelect-icon': { color: '#fff' } }}
+                                        sx={{ color: '#1d1d1f', '& .MuiSelect-icon': { color: '#7a7a7a' } }}
                                     >
                                         <MenuItem value="ALL">전체 작업자</MenuItem>
                                         {staffList.map(s => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
@@ -2243,10 +2245,10 @@ const MobileWorkLogPage = () => {
                                 {user.user_type === 'ADMIN' && (
                                     <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
                                         <Box>
-                                            <Typography variant="caption" sx={{ opacity: 0.8, display: 'block' }}>
+                                            <Typography variant="caption" sx={{ color: '#7a7a7a', display: 'block', fontWeight: 600 }}>
                                                 {selectedWorker === 'ALL' ? '전체' : '선택'} 작업자 실적 합계
                                             </Typography>
-                                            <Typography variant="h4" fontWeight="bold">
+                                            <Typography variant="h4" sx={{ fontWeight: 600, color: '#0066cc', fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.02em' }}>
                                                 {totalCost.toLocaleString()}원
                                             </Typography>
                                         </Box>
@@ -2254,7 +2256,7 @@ const MobileWorkLogPage = () => {
                                             size="small"
                                             variant="contained"
                                             onClick={openInternalWorkModal}
-                                            sx={{ bgcolor: '#4caf50', '&:hover': { bgcolor: '#388e3c' }, borderRadius: 2, fontSize: '0.75rem', px: 1.5 }}
+                                            sx={{ bgcolor: '#0066cc', '&:hover': { bgcolor: '#0071e3' }, borderRadius: 999, fontSize: '0.75rem', px: 1.75, fontWeight: 600 }}
                                         >
                                             + 내부작업
                                         </Button>
@@ -2262,14 +2264,14 @@ const MobileWorkLogPage = () => {
                                 )}
                                 {user.user_type !== 'ADMIN' && (
                                     <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ py: 0.5 }}>
-                                        <Typography variant="h6" fontWeight="bold">
+                                        <Typography variant="h6" sx={{ fontWeight: 600, color: '#1d1d1f' }}>
                                             작업 실적 현황
                                         </Typography>
                                         <Button
                                             size="small"
                                             variant="contained"
                                             onClick={openInternalWorkModal}
-                                            sx={{ bgcolor: '#4caf50', '&:hover': { bgcolor: '#388e3c' }, borderRadius: 2, fontSize: '0.75rem', px: 1.5 }}
+                                            sx={{ bgcolor: '#0066cc', '&:hover': { bgcolor: '#0071e3' }, borderRadius: 999, fontSize: '0.75rem', px: 1.75, fontWeight: 600 }}
                                         >
                                             + 내부작업
                                         </Button>
@@ -2286,12 +2288,12 @@ const MobileWorkLogPage = () => {
                                         key={agg.id}
                                         disableGutters
                                         elevation={0}
+                                        TransitionProps={{ unmountOnExit: true }}
                                         sx={{
                                             '&:before': { display: 'none' },
-                                            borderRadius: 2,
+                                            borderRadius: 2.5,
                                             overflow: 'hidden',
-                                            border: '1px solid #e2e8f0',
-                                            boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
+                                            border: '1px solid #e0e0e0',
                                         }}
                                     >
                                         <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ bgcolor: '#fff', minHeight: 64 }}>
@@ -2434,7 +2436,7 @@ const MobileWorkLogPage = () => {
                                     <Box sx={{ textAlign: 'center', mt: 4 }}><CircularProgress size={24} /></Box>
                                 ) : (
                                     <Stack spacing={1.5}>
-                                        {groupedPerformance.map(group => (
+                                        {groupedPerformance.slice(0, perfVisibleCount).map(group => (
                                             <Card key={group.id} sx={{ borderRadius: 2 }}>
                                                 <ListItemButton
                                                     onClick={() => setExpandedLogId(expandedLogId === group.id ? null : group.id)}
@@ -2558,6 +2560,16 @@ const MobileWorkLogPage = () => {
                                                 </ListItemButton>
                                             </Card>
                                         ))}
+                                        {groupedPerformance.length > perfVisibleCount && (
+                                            <Button
+                                                fullWidth
+                                                variant="outlined"
+                                                onClick={() => setPerfVisibleCount(c => c + 20)}
+                                                sx={{ borderRadius: 2, borderColor: '#d2d2d7', color: '#1d1d1f', bgcolor: '#ffffff' }}
+                                            >
+                                                더 보기 (남은 {groupedPerformance.length - perfVisibleCount}건)
+                                            </Button>
+                                        )}
                                         {groupedPerformance.length === 0 && (
                                             <Typography sx={{ textAlign: 'center', mt: 4, color: 'textSecondary' }}>
                                                 해당 기간의 실적 데이터가 없습니다.
@@ -2572,8 +2584,8 @@ const MobileWorkLogPage = () => {
 
                     {/* Tab 3: Approval (전자결재) */}
                     {tab === 3 && (
-                    <Box sx={{ p: 2, bgcolor: '#f1f5f9', minHeight: 'calc(100vh - 112px)' }}>
-                        <Stack direction="row" spacing={1} sx={{ mb: 2, overflowX: 'auto', pb: 1, '&::-webkit-scrollbar': { display: 'none' } }}>
+                    <Box sx={{ p: 2, bgcolor: '#f5f5f7', minHeight: 'calc(100vh - 112px)' }}>
+                        <Stack direction="row" spacing={1} sx={{ mb: 2, pr: 2, overflowX: 'auto', flexWrap: 'nowrap', pb: 1, '&::-webkit-scrollbar': { display: 'none' } }}>
                             {[
                                 { id: 'ALL', label: '전체' },
                                 { id: 'MY_WAITING', label: '기안대기' },
@@ -2586,7 +2598,7 @@ const MobileWorkLogPage = () => {
                                     badgeContent={m.badge || 0}
                                     color="error"
                                     invisible={!m.badge || m.badge === 0}
-                                    sx={{ '& .MuiBadge-badge': { fontSize: '9px', height: 16, minWidth: 16 } }}
+                                    sx={{ flexShrink: 0, '& .MuiBadge-badge': { fontSize: '9px', height: 16, minWidth: 16 } }}
                                 >
                                     <Chip
                                         label={m.label}

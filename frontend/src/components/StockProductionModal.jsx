@@ -13,19 +13,19 @@ const emptyItem = () => ({
     note: '',
 });
 
-// ── react-select 다크 테마 스타일 (모달 내부 오버레이/포털 호환) ──
+// ── react-select 시맨틱 테마 스타일 (Dark & Light · 모달 포털 호환) ──
 const productSelectStyles = {
     control: (base, state) => ({
         ...base,
         minHeight: '38px',
-        backgroundColor: '#111827',
-        borderColor: state.isFocused ? '#3b82f6' : '#4b5563',
-        borderRadius: '0.5rem',
-        boxShadow: state.isFocused ? '0 0 0 2px rgba(59, 130, 246, 0.35)' : 'none',
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: state.isFocused ? '#0071e3' : 'var(--border-default)',
+        borderRadius: '8px',
+        boxShadow: state.isFocused ? '0 0 0 1px #0071e3' : 'none',
         fontSize: '0.875rem',
-        color: '#ffffff',
+        color: 'var(--text-primary)',
         '&:hover': {
-            borderColor: '#60a5fa',
+            borderColor: '#0071e3',
         },
     }),
     valueContainer: (base) => ({
@@ -34,34 +34,37 @@ const productSelectStyles = {
     }),
     input: (base) => ({
         ...base,
-        color: '#ffffff',
+        color: 'var(--text-primary)',
         margin: 0,
         padding: 0,
     }),
     placeholder: (base) => ({
         ...base,
-        color: '#9ca3af',
+        color: 'var(--text-muted)',
         fontSize: '0.875rem',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
     }),
     singleValue: (base) => ({
         ...base,
-        color: '#ffffff',
+        color: 'var(--text-primary)',
     }),
     clearIndicator: (base) => ({
         ...base,
-        color: '#9ca3af',
+        color: 'var(--text-muted)',
         cursor: 'pointer',
-        '&:hover': { color: '#ffffff' },
+        '&:hover': { color: 'var(--text-primary)' },
     }),
     dropdownIndicator: (base) => ({
         ...base,
-        color: '#9ca3af',
+        color: 'var(--text-muted)',
         cursor: 'pointer',
-        '&:hover': { color: '#ffffff' },
+        '&:hover': { color: 'var(--text-primary)' },
     }),
     indicatorSeparator: (base) => ({
         ...base,
-        backgroundColor: '#374151',
+        backgroundColor: 'var(--border-default)',
     }),
     menuPortal: (base) => ({
         ...base,
@@ -69,11 +72,11 @@ const productSelectStyles = {
     }),
     menu: (base) => ({
         ...base,
-        backgroundColor: '#111827',
-        border: '1px solid #374151',
-        borderRadius: '0.75rem',
+        backgroundColor: 'var(--bg-elevated)',
+        border: '1px solid var(--border-default)',
+        borderRadius: '10px',
         overflow: 'hidden',
-        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.6)',
+        boxShadow: '0 12px 32px rgba(0, 0, 0, 0.25)',
     }),
     menuList: (base) => ({
         ...base,
@@ -83,16 +86,16 @@ const productSelectStyles = {
     option: (base, state) => ({
         ...base,
         backgroundColor: state.isSelected
-            ? '#2563eb'
+            ? 'var(--color-primary)'
             : state.isFocused
-                ? 'rgba(37, 99, 235, 0.22)'
+                ? 'var(--bg-hover)'
                 : 'transparent',
-        color: '#ffffff',
-        borderRadius: '0.5rem',
+        color: state.isSelected ? '#ffffff' : 'var(--text-primary)',
+        borderRadius: '8px',
         padding: '8px 10px',
         cursor: 'pointer',
         '&:active': {
-            backgroundColor: 'rgba(37, 99, 235, 0.35)',
+            backgroundColor: 'var(--bg-selected)',
         },
     }),
     noOptionsMessage: (base) => ({

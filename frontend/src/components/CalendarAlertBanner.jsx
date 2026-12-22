@@ -138,10 +138,16 @@ const CalendarAlertBanner = ({ userId, variant = 'desktop' }) => {
     }
 
     return (
-        <div className="mb-4 rounded-xl border border-blue-500/40 bg-blue-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div
+            className="mb-4 rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            style={{ background: 'var(--color-primary-soft)', borderColor: 'var(--color-primary-border)' }}
+        >
             <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                <div className="flex items-center gap-2 text-blue-300 font-bold text-sm shrink-0">
-                    <CalendarDays className="w-4 h-4 text-blue-400 shrink-0" />
+                <div
+                    className="flex items-center gap-2 font-semibold text-sm shrink-0"
+                    style={{ color: 'var(--color-primary-text)' }}
+                >
+                    <CalendarDays className="w-4 h-4 shrink-0" />
                     <span>일정 알림:</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -150,30 +156,31 @@ const CalendarAlertBanner = ({ userId, variant = 'desktop' }) => {
                             key={item.uid}
                             type="button"
                             onClick={handleNavigate}
-                            className="inline-flex items-center gap-2 bg-gray-900/80 hover:bg-gray-800 border border-blue-500/40 rounded-lg px-2.5 py-1 text-left transition-colors"
+                            className="inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-left transition-colors"
+                            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--text-primary)' }}
                         >
                             <span
                                 className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: item.color || '#3b82f6' }}
+                                style={{ backgroundColor: item.color || '#0071e3' }}
                             />
                             <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                                    item.d_day === 0
-                                        ? 'bg-blue-600 text-white'
-                                        : 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
-                                }`}
+                                className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold shrink-0"
+                                style={item.d_day === 0
+                                    ? { background: 'var(--color-primary)', color: '#ffffff' }
+                                    : { background: 'var(--color-primary-soft)', color: 'var(--color-primary-text)', border: '1px solid var(--color-primary-border)' }
+                                }
                             >
                                 {item.d_day === 0 ? '오늘' : `D-${item.d_day}`}
                             </span>
-                            <span className="text-xs font-semibold text-white">
+                            <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                                 [{item.category_label}] {item.title}
                             </span>
-                            <span className="inline-flex items-center gap-1 text-[11px] text-gray-300">
-                                <Clock className="w-3 h-3 text-gray-400" />
+                            <span className="inline-flex items-center gap-1 text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                <Clock className="w-3 h-3" style={{ color: 'var(--text-muted)' }} />
                                 {item.occurrence_date.slice(5).replace('-', '/')} {item.time_text}
                             </span>
                             {item.location && (
-                                <span className="inline-flex items-center gap-0.5 text-[11px] text-gray-400">
+                                <span className="inline-flex items-center gap-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                                     <MapPin className="w-3 h-3" />
                                     {item.location}
                                 </span>
@@ -185,7 +192,8 @@ const CalendarAlertBanner = ({ userId, variant = 'desktop' }) => {
             <button
                 type="button"
                 onClick={handleDismissAll}
-                className="text-gray-400 hover:text-white p-1 shrink-0"
+                className="p-1 shrink-0 rounded-md transition-colors"
+                style={{ color: 'var(--text-muted)' }}
                 title="오늘 일정 알림 닫기"
             >
                 <X className="w-4 h-4" />

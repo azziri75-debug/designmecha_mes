@@ -6,15 +6,15 @@ import api from '../lib/api';
 import { getCached, setCached, invalidateCache, LIST_TTL_MS } from '../lib/mobileCache';
 import { hapticSuccess, hapticError } from '../lib/haptics';
 import {
-    ArrowLeftIcon,
-    ArrowRightOnRectangleIcon,
-    ClockIcon,
-    CheckCircleIcon,
-    ExclamationCircleIcon,
-    ListBulletIcon,
-    ArrowPathIcon,
-    HomeIcon,
-} from '@heroicons/react/24/outline';
+    ArrowLeft as ArrowLeftIcon,
+    LogOut as ArrowRightOnRectangleIcon,
+    Clock as ClockIcon,
+    CheckCircle2 as CheckCircleIcon,
+    AlertCircle as ExclamationCircleIcon,
+    List as ListBulletIcon,
+    RefreshCw as ArrowPathIcon,
+    Home as HomeIcon,
+} from 'lucide-react';
 
 import { 
     Tabs, 

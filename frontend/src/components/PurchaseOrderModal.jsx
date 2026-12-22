@@ -26,51 +26,57 @@ const filter = (options, { inputValue }) => {
 const selectStyles = {
     control: (base, state) => ({
         ...base,
-        backgroundColor: 'white',
-        borderColor: state.isFocused ? '#1976d2' : '#e0e0e0',
-        minHeight: '32px',
-        height: '32px',
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: state.isFocused ? '#0071e3' : 'var(--border-default)',
+        color: 'var(--text-primary)',
+        minHeight: '34px',
+        height: '34px',
         fontSize: '13px',
+        borderRadius: '8px',
         boxShadow: 'none',
         '&:hover': {
-            borderColor: '#1976d2'
+            borderColor: '#0071e3'
         }
     }),
     valueContainer: (base) => ({
         ...base,
         padding: '0 8px',
-        height: '32px',
+        height: '34px',
     }),
     input: (base) => ({
         ...base,
+        color: 'var(--text-primary)',
         margin: '0',
         padding: '0',
     }),
     indicatorsContainer: (base) => ({
         ...base,
-        height: '32px',
+        height: '34px',
     }),
     menu: (base) => ({
         ...base,
+        backgroundColor: 'var(--bg-elevated)',
+        border: '1px solid var(--border-default)',
+        borderRadius: '10px',
         zIndex: 9999,
         fontSize: '13px'
     }),
     option: (base, state) => ({
         ...base,
-        backgroundColor: state.isFocused ? '#f5f5f5' : 'transparent',
-        color: state.isSelected ? '#1976d2' : '#333',
-        padding: '4px 10px',
+        backgroundColor: state.isSelected ? 'var(--color-primary)' : state.isFocused ? 'var(--bg-hover)' : 'transparent',
+        color: state.isSelected ? '#ffffff' : 'var(--text-primary)',
+        padding: '5px 10px',
         '&:active': {
-            backgroundColor: '#e3f2fd'
+            backgroundColor: 'var(--bg-selected)'
         }
     }),
     singleValue: (base) => ({
         ...base,
-        color: '#333',
+        color: 'var(--text-primary)',
     }),
     placeholder: (base) => ({
         ...base,
-        color: '#aaa',
+        color: 'var(--text-muted)',
     }),
     menuPortal: (base) => ({ ...base, zIndex: 10000 })
 };

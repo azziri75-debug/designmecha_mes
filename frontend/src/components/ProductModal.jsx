@@ -201,30 +201,31 @@ const ProductModal = ({
                                         menuPortalTarget={document.body}
                                         styles={{
                                             menuPortal: base => ({ ...base, zIndex: 99999 }),
-                                            control: (base) => ({
+                                            control: (base, state) => ({
                                                 ...base,
-                                                backgroundColor: 'rgba(17, 24, 39, 0.5)',
-                                                borderColor: 'rgb(55, 65, 81)',
-                                                color: 'white',
-                                                borderRadius: '0.5rem',
+                                                backgroundColor: 'var(--bg-surface)',
+                                                borderColor: state.isFocused ? '#0071e3' : 'var(--border-default)',
+                                                color: 'var(--text-primary)',
+                                                borderRadius: '8px',
                                                 padding: '1px',
                                                 boxShadow: 'none',
-                                                '&:hover': { borderColor: 'rgb(75, 85, 99)' }
+                                                '&:hover': { borderColor: '#0071e3' }
                                             }),
                                             menu: (base) => ({
                                                 ...base,
-                                                backgroundColor: 'rgb(31, 41, 55)',
-                                                border: '1px solid rgb(55, 65, 81)',
+                                                backgroundColor: 'var(--bg-elevated)',
+                                                border: '1px solid var(--border-default)',
+                                                borderRadius: '10px',
                                                 zIndex: 10500
                                             }),
                                             option: (base, state) => ({
                                                 ...base,
-                                                backgroundColor: state.isFocused ? 'rgb(55, 65, 81)' : 'transparent',
-                                                color: 'white'
+                                                backgroundColor: state.isSelected ? 'var(--color-primary)' : state.isFocused ? 'var(--bg-hover)' : 'transparent',
+                                                color: state.isSelected ? '#ffffff' : 'var(--text-primary)'
                                             }),
-                                            singleValue: (base) => ({ ...base, color: 'white' }),
-                                            input: (base) => ({ ...base, color: 'white' }),
-                                            placeholder: (base) => ({ ...base, color: 'rgb(156, 163, 175)' })
+                                            singleValue: (base) => ({ ...base, color: 'var(--text-primary)' }),
+                                            input: (base) => ({ ...base, color: 'var(--text-primary)' }),
+                                            placeholder: (base) => ({ ...base, color: 'var(--text-muted)' })
                                         }}
                                     />
                                 </div>

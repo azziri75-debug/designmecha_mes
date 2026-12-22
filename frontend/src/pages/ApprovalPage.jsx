@@ -11,7 +11,7 @@ import {
 import api from '../lib/api';
 import { cn, getImageUrl } from '../lib/utils';
 import { Box, Typography } from '@mui/material';
-import Card from '../components/Card';
+import Card from '../components/ui/card';
 import { format } from 'date-fns';
 import { printAsImage, generateA4PDF } from '../lib/printUtils';
 import { useAuth } from '../contexts/AuthContext';

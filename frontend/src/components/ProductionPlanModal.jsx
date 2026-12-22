@@ -863,7 +863,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                                 const usedFromSp = Math.max(0, stockUseVal - usedFromCurrent);
 
                                 return (
-                                    <Box sx={{ p: 1.5, mb: 2, bgcolor: '#f1f5f9', borderRadius: 1, border: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', gap: 2.5, alignItems: 'center' }}>
+                                    <Box sx={{ p: 1.5, mb: 2, bgcolor: 'action.hover', borderRadius: 1.5, border: '1px solid', borderColor: 'divider', display: 'flex', flexWrap: 'wrap', gap: 2.5, alignItems: 'center' }}>
                                         <Box>
                                             <Typography variant="caption" color="textSecondary" display="block">수주/요청량 (Order)</Typography>
                                             <Typography variant="body1" sx={{ color: '#64748b', fontWeight: 'bold' }}>
@@ -888,7 +888,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                                                 inputProps={{ min: 0 }}
                                                 variant="outlined"
                                                 disabled={isCompleted}
-                                                sx={{ width: 95, bgcolor: isCompleted ? '#f8fafc' : 'white', '& .MuiInputBase-input': { fontWeight: 'bold' } }}
+                                                sx={{ width: 95, bgcolor: isCompleted ? 'action.hover' : 'background.paper', '& .MuiInputBase-input': { fontWeight: 'bold' } }}
                                             />
                                         </Box>
                                         <Typography variant="h6" color="textSecondary">-</Typography>
@@ -946,7 +946,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                                                 inputProps={{ min: 0, max: maxUse }}
                                                 variant="outlined"
                                                 disabled={isCompleted}
-                                                sx={{ width: 130, bgcolor: isCompleted ? '#f8fafc' : 'white' }}
+                                                sx={{ width: 130, bgcolor: isCompleted ? 'action.hover' : 'background.paper' }}
                                             />
                                         </Box>
                                         <Typography variant="h6" color="textSecondary">=</Typography>
@@ -992,7 +992,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
                                         <col style={{ width: `${colWidths.actions}px` }} />
                                     </colgroup>
                                     <TableHead>
-                                        <TableRow sx={{ backgroundColor: '#f5f5f5' }}>
+                                        <TableRow sx={{ bgcolor: 'action.hover' }}>
                                             <PlanResizableHeaderCell colKey="drag" width={colWidths.drag} minWidth={32} onResize={handleColResize} align="center" />
                                             <PlanResizableHeaderCell colKey="sequence" width={colWidths.sequence} minWidth={50} onResize={handleColResize}>순서</PlanResizableHeaderCell>
                                             <PlanResizableHeaderCell colKey="process_name" width={colWidths.process_name} minWidth={90} onResize={handleColResize}>공정명</PlanResizableHeaderCell>
@@ -1236,7 +1236,7 @@ const ProductionPlanModal = ({ isOpen, onClose, onSuccess, order, stockProductio
             </DialogContent>
             <DialogActions>
                 <Button onClick={onClose}>취소</Button>
-                <Button onClick={handleSubmit} variant="contained" disabled={loading} color="secondary">
+                <Button onClick={handleSubmit} variant="contained" disabled={loading} color="primary">
                     {loading ? "저장 중..." : (tabIndex === 0 ? "생산계획확정 (Confirm & MRP)" : "생산계획 수정 (Sync)")}
                 </Button>
             </DialogActions>

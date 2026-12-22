@@ -68,6 +68,7 @@ async def login(
             "login_id": "admin",
             "can_access_external": True,
             "can_view_others": True,
+            "theme_mode": None,
             "menu_permissions": {
                 "dashboard": {"view": True, "edit": True, "price": True},
                 "basics": {"view": True, "edit": True, "price": True},
@@ -179,6 +180,7 @@ async def login(
         "department_id": staff.department_id,
         "can_access_external": staff.can_access_external,
         "can_view_others": staff.can_view_others,
+        "theme_mode": getattr(staff, "theme_mode", None),
         "menu_permissions": staff.menu_permissions or [],
         "message": "로그인 성공"
     }
@@ -1541,6 +1543,39 @@ async def delete_accounting_records(
     return {"deleted": res.rowcount or 0}
 
 
+class ThemeModeUpdate(BaseModel):
+    theme_mode: str
+
+
+@router.get("/me/theme")
+async def get_my_theme(
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """현재 로그인 사용자의 UI 테마 설정 조회 ('dark' | 'light' | None)"""
+    return {"theme_mode": getattr(current_user, "theme_mode", None)}
+
+
+@router.put("/me/theme")
+async def update_my_theme(
+    payload: ThemeModeUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """현재 로그인 사용자의 UI 테마 설정 저장 (다음 로그인·다른 기기에서도 유지)"""
+    mode = (payload.theme_mode or "").strip().lower()
+    if mode not in ("dark", "light"):
+        raise HTTPException(status_code=400, detail="theme_mode는 'dark' 또는 'light'여야 합니다.")
+    if current_user.id == 9999:
+        return {"theme_mode": mode, "persisted": "local"}
+    result = await db.execute(select(Staff).where(Staff.id == current_user.id))
+    staff = result.scalars().first()
+    if not staff:
+        raise HTTPException(status_code=404, detail="사원 정보를 찾을 수 없습니다.")
+    staff.theme_mode = mode
+    await db.commit()
+    return {"theme_mode": mode, "persisted": "db"}
+
+
 @router.delete("/accounting-records/by-division")
 async def delete_accounting_records_by_division(
     year: int = Query(...),
@@ -1558,3 +1593,36 @@ async def delete_accounting_records_by_division(
     )
     await db.commit()
     return {"deleted": res.rowcount or 0}
+
+
+class ThemeModeUpdate(BaseModel):
+    theme_mode: str
+
+
+@router.get("/me/theme")
+async def get_my_theme(
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """현재 로그인 사용자의 UI 테마 설정 조회 ('dark' | 'light' | None)"""
+    return {"theme_mode": getattr(current_user, "theme_mode", None)}
+
+
+@router.put("/me/theme")
+async def update_my_theme(
+    payload: ThemeModeUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """현재 로그인 사용자의 UI 테마 설정 저장 (다음 로그인·다른 기기에서도 유지)"""
+    mode = (payload.theme_mode or "").strip().lower()
+    if mode not in ("dark", "light"):
+        raise HTTPException(status_code=400, detail="theme_mode는 'dark' 또는 'light'여야 합니다.")
+    if current_user.id == 9999:
+        return {"theme_mode": mode, "persisted": "local"}
+    result = await db.execute(select(Staff).where(Staff.id == current_user.id))
+    staff = result.scalars().first()
+    if not staff:
+        raise HTTPException(status_code=404, detail="사원 정보를 찾을 수 없습니다.")
+    staff.theme_mode = mode
+    await db.commit()
+    return {"theme_mode": mode, "persisted": "db"}

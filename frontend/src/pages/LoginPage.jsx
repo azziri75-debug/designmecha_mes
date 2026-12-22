@@ -26,65 +26,102 @@ const LoginPage = () => {
     };
 
     return (
-        <div className="min-h-screen bg-gray-950 flex items-center justify-center p-4 relative overflow-hidden">
-            {/* Background decorations */}
-            <div className="absolute inset-0 overflow-hidden pointer-events-none">
-                <div className="absolute -top-40 -right-40 w-96 h-96 rounded-full bg-blue-600/5 blur-3xl" />
-                <div className="absolute -bottom-40 -left-40 w-96 h-96 rounded-full bg-purple-600/5 blur-3xl" />
-                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] rounded-full bg-blue-900/3 blur-3xl" />
-            </div>
-
-            <div className="w-full max-w-md relative z-10">
+        <div
+            className="min-h-screen flex items-center justify-center p-4"
+            style={{ background: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+        >
+            <div className="w-full max-w-md">
                 {/* Logo */}
                 <div className="text-center mb-8">
-                    <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-600 to-blue-700 shadow-xl shadow-blue-500/20 mb-4">
-                        <Factory className="w-8 h-8 text-white" />
+                    <div
+                        className="inline-flex items-center justify-center w-14 h-14 rounded-2xl mb-4 text-white"
+                        style={{ background: 'var(--color-primary)' }}
+                    >
+                        <Factory className="w-7 h-7" />
                     </div>
-                    <h1 className="text-2xl font-extrabold text-white tracking-tight">DESIGNMECHA MES</h1>
-                    <p className="text-sm text-gray-500 mt-1">생산관리 시스템</p>
+                    <h1
+                        className="text-2xl font-semibold tracking-[-0.32px]"
+                        style={{ color: 'var(--text-primary)' }}
+                    >
+                        DESIGNMECHA MES
+                    </h1>
+                    <p className="text-sm mt-1" style={{ color: 'var(--text-muted)' }}>
+                        생산관리 시스템
+                    </p>
                 </div>
 
                 {/* Login Card */}
-                <div className="bg-gray-900 rounded-2xl border border-gray-800 shadow-2xl p-8">
-                    <h2 className="text-lg font-bold text-white mb-6">로그인</h2>
+                <div
+                    className="rounded-[18px] border p-8"
+                    style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
+                >
+                    <h2
+                        className="text-base font-semibold tracking-[-0.24px] mb-6"
+                        style={{ color: 'var(--text-primary)' }}
+                    >
+                        로그인
+                    </h2>
 
                     {error && (
-                        <div className="mb-4 p-3 rounded-lg bg-red-900/30 border border-red-800/50 text-red-400 text-sm">
+                        <div
+                            className="mb-4 p-3 rounded-lg border text-sm"
+                            style={{
+                                background: 'var(--color-danger-soft)',
+                                borderColor: 'var(--color-danger-border)',
+                                color: 'var(--color-danger-text)',
+                            }}
+                        >
                             {error}
                         </div>
                     )}
 
-                    <form onSubmit={handleSubmit} className="space-y-5">
-                        <div className="space-y-2">
-                            <label className="text-sm font-medium text-gray-400">사원 이름 (ID)</label>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                                사원 이름 (ID)
+                            </label>
                             <input
                                 type="text"
                                 value={username}
                                 onChange={(e) => setUsername(e.target.value)}
-                                className="w-full bg-gray-800 border border-gray-700 text-white rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all placeholder-gray-600"
+                                className="w-full h-[42px] rounded-lg px-3.5 text-sm border outline-none focus:border-[#0071e3] transition-colors"
+                                style={{
+                                    background: 'var(--bg-subtle)',
+                                    borderColor: 'var(--border-default)',
+                                    color: 'var(--text-primary)',
+                                }}
                                 placeholder="이름을 입력하세요"
                                 required
                                 autoFocus
                             />
                         </div>
 
-                        <div className="space-y-2">
-                            <label className="text-sm font-medium text-gray-400">비밀번호</label>
+                        <div className="space-y-1.5">
+                            <label className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                                비밀번호
+                            </label>
                             <div className="relative">
                                 <input
                                     type={showPassword ? 'text' : 'password'}
                                     value={password}
                                     onChange={(e) => setPassword(e.target.value)}
-                                    className="w-full bg-gray-800 border border-gray-700 text-white rounded-xl px-4 py-3 pr-12 outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all placeholder-gray-600"
+                                    className="w-full h-[42px] rounded-lg px-3.5 pr-11 text-sm border outline-none focus:border-[#0071e3] transition-colors"
+                                    style={{
+                                        background: 'var(--bg-subtle)',
+                                        borderColor: 'var(--border-default)',
+                                        color: 'var(--text-primary)',
+                                    }}
                                     placeholder="비밀번호를 입력하세요"
                                     required
                                 />
                                 <button
                                     type="button"
                                     onClick={() => setShowPassword(!showPassword)}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition-colors"
+                                    className="absolute right-3 top-1/2 -translate-y-1/2 transition-colors"
+                                    style={{ color: 'var(--text-muted)' }}
+                                    aria-label={showPassword ? '비밀번호 숨기기' : '비밀번호 보기'}
                                 >
-                                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                 </button>
                             </div>
                         </div>
@@ -92,15 +129,16 @@ const LoginPage = () => {
                         <button
                             type="submit"
                             disabled={loading}
-                            className="w-full py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 text-white font-semibold rounded-xl shadow-lg shadow-blue-500/20 transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-full h-[42px] mt-2 text-white text-sm font-semibold rounded-full transition-opacity flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-95"
+                            style={{ background: 'var(--color-primary)' }}
                         >
-                            <LogIn className="w-5 h-5" />
+                            <LogIn className="w-4 h-4" />
                             {loading ? '로그인 중...' : '로그인'}
                         </button>
                     </form>
                 </div>
 
-                <p className="text-center text-xs text-gray-600 mt-6">
+                <p className="text-center text-xs mt-6" style={{ color: 'var(--text-muted)' }}>
                     © 2026 DesignMecha MES ERP. All rights reserved.
                 </p>
             </div>

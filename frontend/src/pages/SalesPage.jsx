@@ -350,52 +350,54 @@ const SalesPage = () => {
                 <div className="flex flex-wrap gap-2">
                 <button
                     className={cn(
-                        "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap",
-                        activeTab === 'estimates' ? "text-blue-400" : "text-gray-400 hover:text-gray-300"
+                        "px-4 py-2 text-sm font-semibold transition-colors relative whitespace-nowrap flex items-center gap-1.5",
+                        activeTab === 'estimates' ? "text-[var(--color-primary-text)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     )}
                     onClick={() => handleTabChange('estimates')}
                 >
-                    견적 관리
+                    <FileText className="w-4 h-4" />
+                    <span>견적 관리</span>
                     {activeTab === 'estimates' && (
-                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400" />
+                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--color-primary-text)]" />
                     )}
                 </button>
                 <button
                     className={cn(
-                        "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap",
-                        activeTab === 'orders' ? "text-blue-400" : "text-gray-400 hover:text-gray-300"
+                        "px-4 py-2 text-sm font-semibold transition-colors relative whitespace-nowrap flex items-center gap-1.5",
+                        activeTab === 'orders' ? "text-[var(--color-primary-text)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     )}
                     onClick={() => handleTabChange('orders')}
                 >
-                    수주 관리
+                    <DollarSign className="w-4 h-4" />
+                    <span>수주 관리</span>
                     {activeTab === 'orders' && (
-                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400" />
+                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--color-primary-text)]" />
                     )}
                 </button>
                 <button
                     className={cn(
-                        "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap flex items-center gap-1.5",
-                        activeTab === 'delivery_list' ? "text-blue-400" : "text-gray-400 hover:text-gray-300"
+                        "px-4 py-2 text-sm font-semibold transition-colors relative whitespace-nowrap flex items-center gap-1.5",
+                        activeTab === 'delivery_list' ? "text-[var(--color-primary-text)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     )}
                     onClick={() => handleTabChange('delivery_list')}
                 >
                     <Truck className="w-4 h-4" />
                     <span>납품현황 리스트</span>
                     {activeTab === 'delivery_list' && (
-                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-400" />
+                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--color-primary-text)]" />
                     )}
                 </button>
                 <button
                     className={cn(
-                        "px-4 py-2 text-sm font-medium transition-colors relative whitespace-nowrap flex items-center gap-1.5",
-                        activeTab === 'undelivered' ? "text-amber-300" : "text-gray-400 hover:text-gray-300"
+                        "px-4 py-2 text-sm font-semibold transition-colors relative whitespace-nowrap flex items-center gap-1.5",
+                        activeTab === 'undelivered' ? "text-[var(--color-primary-text)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     )}
                     onClick={() => handleTabChange('undelivered')}
                 >
                     <Package className="w-4 h-4" />
                     <span>품목별 미납현황</span>
                     {activeTab === 'undelivered' && (
-                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-amber-400" />
+                        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--color-primary-text)]" />
                     )}
                 </button>
                 </div>
@@ -425,6 +427,7 @@ const SalesPage = () => {
                 <div className="flex-1 min-w-[150px] space-y-1">
                     <label className="text-xs text-gray-400">사업부</label>
                     <Select
+                        classNamePrefix="mes-select"
                         isClearable
                         placeholder="전체 사업부"
                         options={groups.filter(g => g.type === 'MAJOR').map(g => ({ value: g.id, label: g.name }))}
@@ -433,32 +436,17 @@ const SalesPage = () => {
                             if (activeTab === 'orders' && focusedOrderId) handleClearFocusOrder();
                             setSelectedMajorGroupId(opt ? opt.value : "");
                         }}
-                        styles={{
-                            control: (base) => ({
-                                ...base,
-                                backgroundColor: '#374151',
-                                borderColor: '#4b5563',
-                                color: 'white',
-                                fontSize: '0.875rem'
-                            }),
-                            input: (base) => ({ ...base, color: 'white' }),
-                            placeholder: (base) => ({ ...base, color: '#9ca3af' }),
-                            menu: (base) => ({ ...base, backgroundColor: '#1f2937', color: 'white', zIndex: 99 }),
-                            option: (base, state) => ({
-                                ...base,
-                                backgroundColor: state.isFocused ? '#374151' : 'transparent',
-                                color: 'white'
-                            }),
-                            singleValue: (base) => ({ ...base, color: 'white' })
-                        }}
+                        menuPortalTarget={document.body}
+                        styles={{ menuPortal: (base) => ({ ...base, zIndex: 9999 }) }}
                     />
                 </div>
                 <div className="flex-1 min-w-[200px] space-y-1">
                     <label className="text-xs text-gray-400">거래처 검색</label>
                     <Select
+                        classNamePrefix="mes-select"
                         isClearable
                         isSearchable
-                        placeholder="거래처 선택 또는 타이핑 검색..."
+                        placeholder="거래처 검색..."
                         noOptionsMessage={() => "거래처가 없습니다"}
                         options={partners.map(p => ({ value: p.id, label: p.name }))}
                         value={partners.find(p => p.id === selectedPartnerId) ? { value: selectedPartnerId, label: partners.find(p => p.id === selectedPartnerId).name } : null}
@@ -466,24 +454,8 @@ const SalesPage = () => {
                             if (activeTab === 'orders' && focusedOrderId) handleClearFocusOrder();
                             setSelectedPartnerId(opt ? opt.value : "");
                         }}
-                        styles={{
-                            control: (base) => ({
-                                ...base,
-                                backgroundColor: '#374151',
-                                borderColor: '#4b5563',
-                                color: 'white',
-                                fontSize: '0.875rem'
-                            }),
-                            input: (base) => ({ ...base, color: 'white' }),
-                            placeholder: (base) => ({ ...base, color: '#9ca3af' }),
-                            menu: (base) => ({ ...base, backgroundColor: '#1f2937', color: 'white', zIndex: 99 }),
-                            option: (base, state) => ({
-                                ...base,
-                                backgroundColor: state.isFocused ? '#374151' : 'transparent',
-                                color: 'white'
-                            }),
-                            singleValue: (base) => ({ ...base, color: 'white' })
-                        }}
+                        menuPortalTarget={document.body}
+                        styles={{ menuPortal: (base) => ({ ...base, zIndex: 9999 }) }}
                     />
                 </div>
                 <div className="space-y-1">

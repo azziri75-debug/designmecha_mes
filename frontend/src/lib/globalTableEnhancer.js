@@ -198,7 +198,7 @@ function enhanceTable(tableEl) {
     const resetBtn = document.createElement('button');
     resetBtn.type = 'button';
     resetBtn.className = 'mes-autofit-btn no-print';
-    resetBtn.textContent = '↔';
+    resetBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg>';
     resetBtn.title = '전체 칸 자동맞춤 (너비 초기화)';
     resetBtn.addEventListener('mousedown', (e) => e.stopPropagation());
     resetBtn.addEventListener('click', (e) => {

@@ -43,25 +43,25 @@ const STATUS_LABELS = {
     ORDERED: '발주',
 };
 
-const PIE_COLORS = ['#EF4444', '#10B981', '#3B82F6', '#F59E0B', '#8B5CF6'];
-const DIV_COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#A855F7', '#EC4899', '#06B6D4'];
+const PIE_COLORS = ['#ff453a', '#30d158', '#0071e3', '#ff9f0a', '#af52de'];
+const DIV_COLORS = ['#0071e3', '#30d158', '#ff9f0a', '#af52de', '#ff453a', '#32ade6'];
 
 const COLOR_MAP = {
-    blue: { bg: 'from-blue-600/20 to-blue-800/10', border: 'border-blue-700/50', icon: 'text-blue-400', glow: 'shadow-blue-500/10' },
-    green: { bg: 'from-emerald-600/20 to-emerald-800/10', border: 'border-emerald-700/50', icon: 'text-emerald-400', glow: 'shadow-emerald-500/10' },
-    amber: { bg: 'from-amber-600/20 to-amber-800/10', border: 'border-amber-700/50', icon: 'text-amber-400', glow: 'shadow-amber-500/10' },
-    red: { bg: 'from-red-600/20 to-red-800/10', border: 'border-red-700/50', icon: 'text-red-400', glow: 'shadow-red-500/10' },
-    purple: { bg: 'from-purple-600/20 to-purple-800/10', border: 'border-purple-700/50', icon: 'text-purple-400', glow: 'shadow-purple-500/10' },
-    cyan: { bg: 'from-cyan-600/20 to-cyan-800/10', border: 'border-cyan-700/50', icon: 'text-cyan-400', glow: 'shadow-cyan-500/10' },
-    gray: { bg: 'from-gray-700/30 to-gray-800/20', border: 'border-gray-600/50', icon: 'text-gray-400', glow: 'shadow-black/10' },
+    blue: { dot: 'var(--color-primary-text)', soft: 'var(--color-primary-soft)', icon: 'var(--color-primary-text)' },
+    green: { dot: 'var(--color-success-text)', soft: 'var(--color-success-soft)', icon: 'var(--color-success-text)' },
+    amber: { dot: 'var(--color-warning-text)', soft: 'var(--color-warning-soft)', icon: 'var(--color-warning-text)' },
+    red: { dot: 'var(--color-danger-text)', soft: 'var(--color-danger-soft)', icon: 'var(--color-danger-text)' },
+    purple: { dot: 'var(--color-accent-text)', soft: 'var(--color-accent-soft)', icon: 'var(--color-accent-text)' },
+    cyan: { dot: 'var(--color-info-text)', soft: 'var(--color-info-soft)', icon: 'var(--color-info-text)' },
+    gray: { dot: 'var(--text-muted)', soft: 'var(--bg-subtle)', icon: 'var(--text-muted)' },
 };
 
 /* ─── Sub-components ────────────────────────────────────────── */
 
 const SOURCE_BADGES = {
-    ACCOUNTING: { label: '회계자료 기준', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-    MIXED: { label: '회계+시스템', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
-    SYSTEM: { label: '시스템 기준', cls: 'bg-gray-700/60 text-gray-300 border-gray-600/50' },
+    ACCOUNTING: { label: '회계자료 기준', style: { background: 'var(--color-warning-soft)', color: 'var(--color-warning-text)', borderColor: 'var(--color-warning-border)' } },
+    MIXED: { label: '회계+시스템', style: { background: 'var(--color-info-soft)', color: 'var(--color-info-text)', borderColor: 'var(--color-info-border)' } },
+    SYSTEM: { label: '시스템 기준', style: { background: 'var(--bg-subtle)', color: 'var(--text-secondary)', borderColor: 'var(--border-default)' } },
 };
 
 const FinancialCard = ({ title, block, icon: Icon, color = 'blue', onClick }) => {
@@ -73,41 +73,41 @@ const FinancialCard = ({ title, block, icon: Icon, color = 'blue', onClick }) =>
     return (
         <div
             onClick={onClick}
-            className={`relative overflow-hidden bg-gradient-to-br ${c.bg} rounded-2xl p-5 border ${c.border} shadow-lg ${c.glow}
-                        flex flex-col justify-between transition-all duration-200 hover:border-opacity-90 ${onClick ? 'cursor-pointer' : ''}`}
+            className={`rounded-[18px] p-5 border flex flex-col justify-between transition-colors ${onClick ? 'cursor-pointer' : ''}`}
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
         >
-            <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-white/[0.03]" />
             <div>
-                <div className="flex items-start justify-between gap-2 relative z-10">
+                <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="text-xs font-semibold text-gray-400 tracking-wide">{title}</p>
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: c.dot }} />
+                            <p className="text-xs font-semibold tracking-wide" style={{ color: 'var(--text-muted)' }}>{title}</p>
                             {srcBadge && (
-                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${srcBadge.cls}`}>
+                                <span className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-semibold border" style={srcBadge.style}>
                                     {srcBadge.label}
                                 </span>
                             )}
                         </div>
-                        <p className="text-xl lg:text-2xl font-extrabold text-white tracking-tight mt-1.5 tabular-nums whitespace-nowrap">
+                        <p className="text-xl lg:text-2xl font-semibold tracking-[-0.32px] mt-2 tabular-nums whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
                             {fmtWon(total)}
                         </p>
                     </div>
-                    <div className={`p-2.5 rounded-xl bg-white/[0.06] shrink-0 ${c.icon}`}>
+                    <div className="p-2.5 rounded-xl shrink-0" style={{ background: c.soft, color: c.icon }}>
                         <Icon className="w-5 h-5" />
                     </div>
                 </div>
             </div>
 
             {byGroup.length > 0 && (
-                <div className="mt-4 pt-3 border-t border-white/10 space-y-1.5 relative z-10">
+                <div className="mt-4 pt-3 space-y-1.5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
                     {byGroup.map((g, idx) => {
                         const share = pct(g.amount, total);
                         return (
                             <div key={g.id ?? `etc-${idx}`} className="flex items-center justify-between text-xs gap-2">
-                                <span className="text-gray-300 truncate">{g.name}</span>
-                                <span className="text-gray-100 font-semibold tabular-nums shrink-0">
+                                <span className="truncate" style={{ color: 'var(--text-secondary)' }}>{g.name}</span>
+                                <span className="font-semibold tabular-nums shrink-0" style={{ color: 'var(--text-primary)' }}>
                                     {fmtWon(g.amount)}
-                                    <span className="text-gray-400 font-normal ml-1">({share}%)</span>
+                                    <span className="font-normal ml-1" style={{ color: 'var(--text-muted)' }}>({share}%)</span>
                                 </span>
                             </div>
                         );
@@ -124,25 +124,27 @@ const StatCard = ({ title, value, unit = '건', sub, icon: Icon, color = 'blue',
     return (
         <div
             onClick={onClick}
-            className={`relative overflow-hidden bg-gradient-to-br ${c.bg} rounded-2xl p-5 border ${c.border} shadow-lg ${c.glow}
-                        flex flex-col justify-between transition-all duration-200 hover:scale-[1.01] hover:shadow-xl ${onClick ? 'cursor-pointer' : ''}`}
+            className={`rounded-[18px] p-5 border flex flex-col justify-between transition-colors ${onClick ? 'cursor-pointer' : ''}`}
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
         >
-            <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-white/[0.03]" />
-            <div className="flex items-start justify-between relative z-10">
+            <div className="flex items-start justify-between">
                 <div className="space-y-1.5">
-                    <p className="text-xs font-semibold text-gray-400 tracking-wide">{title}</p>
-                    <p className="text-3xl font-extrabold text-white tracking-tight tabular-nums">
+                    <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: c.dot }} />
+                        <p className="text-xs font-semibold tracking-wide" style={{ color: 'var(--text-muted)' }}>{title}</p>
+                    </div>
+                    <p className="text-3xl font-semibold tracking-[-0.36px] tabular-nums" style={{ color: 'var(--text-primary)' }}>
                         {value}
-                        {unit && <span className="text-base font-semibold text-gray-400 ml-1">{unit}</span>}
+                        {unit && <span className="text-base font-normal ml-1" style={{ color: 'var(--text-muted)' }}>{unit}</span>}
                     </p>
-                    {sub && <p className="text-xs text-gray-400">{sub}</p>}
+                    {sub && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{sub}</p>}
                 </div>
-                <div className={`p-2.5 rounded-xl bg-white/[0.06] ${c.icon}`}>
+                <div className="p-2.5 rounded-xl shrink-0" style={{ background: c.soft, color: c.icon }}>
                     <Icon className="w-5 h-5" />
                 </div>
             </div>
             {children && (
-                <div className="mt-3 pt-3 border-t border-white/10 relative z-10">
+                <div className="mt-3 pt-3" style={{ borderTop: '1px solid var(--border-subtle)' }}>
                     {children}
                 </div>
             )}
@@ -152,8 +154,8 @@ const StatCard = ({ title, value, unit = '건', sub, icon: Icon, color = 'blue',
 
 const SectionTitle = ({ icon: Icon, title, action }) => (
     <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <h3 className="text-base font-bold text-white flex items-center gap-2">
-            <Icon className="w-5 h-5 text-blue-400 shrink-0" />
+        <h3 className="text-base font-semibold tracking-[-0.24px] flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+            <Icon className="w-5 h-5 shrink-0" style={{ color: 'var(--color-primary-text)' }} />
             {title}
         </h3>
         {action}
@@ -161,7 +163,10 @@ const SectionTitle = ({ icon: Icon, title, action }) => (
 );
 
 const ChartCard = ({ children, title, icon: Icon = Activity, action, className = '' }) => (
-    <div className={`bg-gray-800/70 backdrop-blur-sm rounded-2xl border border-gray-700/50 p-5 shadow-lg min-h-0 min-w-0 flex flex-col ${className}`}>
+    <div
+        className={`rounded-[18px] border p-5 min-h-0 min-w-0 flex flex-col ${className}`}
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
+    >
         <SectionTitle icon={Icon} title={title} action={action} />
         <div className="flex-1 min-h-0">
             {children}
@@ -372,7 +377,8 @@ const Dashboard = () => {
                 <p className="text-sm text-gray-500">{todayStr()}</p>
                 <div className="flex flex-wrap items-center gap-2.5">
                     <span
-                        className="px-2.5 py-1.5 rounded-lg bg-amber-950/40 border border-amber-700/50 text-amber-300 text-xs font-semibold tabular-nums"
+                        className="px-2.5 py-1.5 rounded-[5px] border text-xs font-semibold tabular-nums"
+                        style={{ background: 'var(--bg-subtle)', borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
                         title="수출(USD) 수주·매출 원화 환산 적용 환율"
                     >
                         1 USD = {exchangeRate.toLocaleString('ko-KR')}원

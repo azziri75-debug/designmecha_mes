@@ -882,24 +882,22 @@ const SettlementPage = () => {
                 </div>
             </div>
 
-            {/* Tabs & Total Sum */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-gray-800 gap-4">
-                <nav className="flex gap-1 flex-wrap">
+            {/* Tabs & Total Sum (단일 행 스크롤 통일) */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between border-b border-[var(--border-default)] gap-3">
+                <nav className="flex gap-1 overflow-x-auto no-scrollbar whitespace-nowrap min-w-0 flex-1">
                     {tabs.map((tab) => (
                         <button
                             key={tab.id}
                             onClick={() => setActiveTab(tab.id)}
-                            className={`px-4 py-3 text-sm font-medium whitespace-nowrap transition-all relative ${
+                            className={`px-3.5 py-2.5 text-sm whitespace-nowrap shrink-0 transition-colors relative ${
                                 activeTab === tab.id
-                                ? tab.id === 'chart' ? 'text-emerald-400' : 'text-blue-500'
-                                : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800/50'
+                                ? 'text-[var(--color-primary-text)] font-semibold'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] font-normal'
                             }`}
                         >
                             {tab.label}
                             {activeTab === tab.id && (
-                                <div className={`absolute bottom-0 left-0 right-0 h-0.5 ${
-                                    tab.id === 'chart' ? 'bg-emerald-400' : 'bg-blue-500'
-                                }`} />
+                                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--color-primary-text)]" />
                             )}
                         </button>
                     ))}

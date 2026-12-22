@@ -747,36 +747,36 @@ const ProductsPage = ({ type: initialType = 'PRODUCED' }) => {
         alert("부품이 등록되었으며 BOM 선택창에 자동 적용되었습니다.");
     };
 
-    // Custom styles for react-select
+    // Custom styles for react-select (Dark & Light 시맨틱 변수 연동)
     const selectStyles = {
         control: (base) => ({
             ...base,
-            backgroundColor: '#111827',
-            borderColor: '#4b5563',
-            color: 'white',
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-default)',
+            color: 'var(--text-primary)',
             fontSize: '12px',
-            minHeight: '32px',
-            height: '32px',
-            borderRadius: '4px',
+            minHeight: '34px',
+            height: '34px',
+            borderRadius: '8px',
             boxShadow: 'none',
             '&:hover': {
-                borderColor: '#3b82f6'
+                borderColor: '#0071e3'
             }
         }),
-        input: (base) => ({ ...base, color: 'white' }),
-        menu: (base) => ({ ...base, backgroundColor: '#111827', border: '1px solid #4b5563', zIndex: 9999 }),
+        input: (base) => ({ ...base, color: 'var(--text-primary)' }),
+        menu: (base) => ({ ...base, backgroundColor: 'var(--bg-elevated)', border: '1px solid var(--border-default)', borderRadius: '10px', zIndex: 9999 }),
         menuPortal: (base) => ({ ...base, zIndex: 9999 }),
         option: (base, { isFocused, isSelected }) => ({
             ...base,
-            backgroundColor: isSelected ? '#2563eb' : isFocused ? '#1f2937' : '#111827',
-            color: 'white',
+            backgroundColor: isSelected ? 'var(--color-primary)' : isFocused ? 'var(--bg-hover)' : 'transparent',
+            color: isSelected ? '#ffffff' : 'var(--text-primary)',
             fontSize: '12px',
             cursor: 'pointer'
         }),
-        singleValue: (base) => ({ ...base, color: 'white' }),
-        placeholder: (base) => ({ ...base, color: '#9ca3af' }),
-        noOptionsMessage: (base) => ({ ...base, color: '#9ca3af', fontSize: '11px' }),
-        loadingMessage: (base) => ({ ...base, color: '#9ca3af', fontSize: '11px' })
+        singleValue: (base) => ({ ...base, color: 'var(--text-primary)' }),
+        placeholder: (base) => ({ ...base, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }),
+        noOptionsMessage: (base) => ({ ...base, color: 'var(--text-muted)', fontSize: '11px' }),
+        loadingMessage: (base) => ({ ...base, color: 'var(--text-muted)', fontSize: '11px' })
     };
 
 
@@ -1075,7 +1075,7 @@ const ProductsPage = ({ type: initialType = 'PRODUCED' }) => {
                     {isCloneMode && (
                         <Box sx={{ p: 2, mb: 0, borderBottom: '1px solid #374151', bgcolor: '#fff3cd', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Typography sx={{ color: '#856404', fontWeight: 'bold' }}>
-                                🔄 [원본: {selectedSourceProduct?.name}] - 덮어씌울 대상 제품을 아래 리스트에서 체크해주세요.
+                                [원본: {selectedSourceProduct?.name}] - 덮어씌울 대상 제품을 아래 리스트에서 체크해주세요.
                             </Typography>
                             <Box>
                                 <Button variant="outlined" color="inherit" onClick={() => { setIsCloneMode(false); setTargetProductIds([]); }} sx={{ mr: 1, bgcolor: 'white', borderColor: '#ccc' }}>
@@ -2460,7 +2460,7 @@ const ProductsPage = ({ type: initialType = 'PRODUCED' }) => {
                             setTargetProductIds([]);
                         }}
                     >
-                        🔄 기존 제품에 덮어쓰기 (공정/BOM)
+                        기존 제품에 덮어쓰기 (공정/BOM)
                     </Button>
                 </DialogContent>
             </Dialog>

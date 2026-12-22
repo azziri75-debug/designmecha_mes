@@ -175,10 +175,10 @@ const ChatbotWidget = ({ isMobile: isMobileProp = false }) => {
                     title="MES AI 도우미"
                     style={{
                         position: 'fixed',
-                        bottom: isMobile ? '80px' : '24px',
+                        bottom: isMobile ? '76px' : '24px',
                         right: isMobile ? '16px' : '24px',
-                        width: isMobile ? '52px' : '56px',
-                        height: isMobile ? '52px' : '56px',
+                        width: isMobile ? '44px' : '52px',
+                        height: isMobile ? '44px' : '52px',
                         borderRadius: '9999px',
                         display: 'flex',
                         alignItems: 'center',
@@ -186,9 +186,9 @@ const ChatbotWidget = ({ isMobile: isMobileProp = false }) => {
                         border: 'none',
                         cursor: 'pointer',
                         zIndex: 1250,
-                        backgroundColor: '#2563eb',
+                        backgroundColor: '#0071e3',
                         color: '#ffffff',
-                        boxShadow: '0 10px 25px rgba(30, 58, 138, 0.45)',
+                        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.24)',
                         transform: 'translate3d(0, 0, 0)',
                         WebkitTransform: 'translate3d(0, 0, 0)',
                     }}

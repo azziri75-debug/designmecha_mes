@@ -123,26 +123,26 @@ const QualityPage = () => {
                 <div className="flex gap-2">
                     <button
                         className={cn(
-                            "px-4 py-2 text-sm font-medium transition-colors relative",
-                            activeTab === 'occurred' ? "text-red-400" : "text-gray-400 hover:text-gray-300"
+                            "px-4 py-2 text-sm font-semibold transition-colors relative whitespace-nowrap",
+                            activeTab === 'occurred' ? "text-[var(--color-primary-text)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                         )}
                         onClick={() => setActiveTab('occurred')}
                     >
                         불량발생현황
                         {activeTab === 'occurred' && (
-                            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-red-400" />
+                            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--color-primary-text)]" />
                         )}
                     </button>
                     <button
                         className={cn(
-                            "px-4 py-2 text-sm font-medium transition-colors relative",
-                            activeTab === 'resolved' ? "text-green-400" : "text-gray-400 hover:text-gray-300"
+                            "px-4 py-2 text-sm font-semibold transition-colors relative whitespace-nowrap",
+                            activeTab === 'resolved' ? "text-[var(--color-primary-text)]" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                         )}
                         onClick={() => setActiveTab('resolved')}
                     >
                         처리된 불량내역
                         {activeTab === 'resolved' && (
-                            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-green-400" />
+                            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[var(--color-primary-text)]" />
                         )}
                     </button>
                 </div>

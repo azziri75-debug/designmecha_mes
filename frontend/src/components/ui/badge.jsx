@@ -3,17 +3,21 @@ import { cn } from "../../lib/utils"
 
 function Badge({ className, variant = "default", ...props }) {
   const variants = {
-    default: "border-transparent bg-blue-600 text-white hover:bg-blue-600/80",
-    secondary: "border-transparent bg-gray-800 text-gray-100 hover:bg-gray-800/80",
-    destructive: "border-transparent bg-red-600 text-white hover:bg-red-600/80",
-    outline: "text-gray-400 border-gray-700",
+    default: "border-[var(--color-primary-border)] bg-[var(--color-primary-soft)] text-[var(--color-primary-text)]",
+    solid: "border-transparent bg-[var(--color-primary)] text-white",
+    secondary: "border-[var(--border-default)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]",
+    success: "border-[var(--color-success-border)] bg-[var(--color-success-soft)] text-[var(--color-success-text)]",
+    warning: "border-[var(--color-warning-border)] bg-[var(--color-warning-soft)] text-[var(--color-warning-text)]",
+    destructive: "border-[var(--color-danger-border)] bg-[var(--color-danger-soft)] text-[var(--color-danger-text)]",
+    accent: "border-[var(--color-accent-border)] bg-[var(--color-accent-soft)] text-[var(--color-accent-text)]",
+    outline: "text-[var(--text-muted)] border-[var(--border-default)] bg-transparent",
   }
 
   return (
     <div
       className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
-        variants[variant],
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap transition-colors",
+        variants[variant] || variants.default,
         className
       )}
       {...props}

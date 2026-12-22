@@ -110,28 +110,33 @@ const TodayDutyBanner = ({ userId, variant = 'desktop' }) => {
     }
 
     return (
-        <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div
+            className="mb-4 rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            style={{ background: 'var(--color-warning-soft)', borderColor: 'var(--color-warning-border)' }}
+        >
             <div className="flex flex-wrap items-center gap-2.5">
-                <div className="flex items-center gap-2 text-amber-300 font-bold text-sm">
-                    <Bell className="w-4 h-4 text-amber-400 shrink-0" />
+                <div className="flex items-center gap-2 font-semibold text-sm" style={{ color: 'var(--color-warning-text)' }}>
+                    <Bell className="w-4 h-4 shrink-0" />
                     <span>오늘의 공용관리 당번:</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {duties.map((d) => (
                         <div
                             key={d.id}
-                            className="inline-flex items-center gap-2 bg-gray-900/80 border border-amber-500/40 rounded-lg px-2.5 py-1"
+                            className="inline-flex items-center gap-2 border rounded-lg px-2.5 py-1"
+                            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
                         >
                             <span
                                 className="w-2.5 h-2.5 rounded-full"
                                 style={{ backgroundColor: d.color || '#10b981' }}
                             />
-                            <span className="text-xs font-semibold text-white">{d.duty_name}</span>
+                            <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>{d.duty_name}</span>
                             <button
                                 type="button"
                                 disabled={updatingId === d.id}
                                 onClick={() => handleComplete(d)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold disabled:opacity-50"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] text-white text-[11px] font-semibold disabled:opacity-50"
+                                style={{ background: 'var(--color-success)' }}
                             >
                                 <CheckCircle2 className="w-3 h-3" />
                                 {updatingId === d.id ? '처리중' : '완료'}
@@ -143,7 +148,8 @@ const TodayDutyBanner = ({ userId, variant = 'desktop' }) => {
             <button
                 type="button"
                 onClick={handleDismiss}
-                className="text-gray-400 hover:text-white p-1"
+                className="p-1 rounded-md"
+                style={{ color: 'var(--text-muted)' }}
                 title="오늘 알림 배너 닫기"
             >
                 <X className="w-4 h-4" />

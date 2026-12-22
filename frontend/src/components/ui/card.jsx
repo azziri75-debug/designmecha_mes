@@ -7,37 +7,39 @@ export function cn(...inputs) {
 }
 
 export const Card = ({ children, className }) => (
-    <div className={cn("bg-gray-800 rounded-xl border border-gray-700 shadow-sm", className)}>
+    <div className={cn("bg-[var(--bg-surface)] rounded-xl border border-[var(--border-default)] overflow-hidden", className)}>
         {children}
     </div>
 );
 
 export const CardHeader = ({ children, className }) => (
-    <div className={cn("p-6 pb-4 border-b border-gray-700", className)}>
+    <div className={cn("p-5 pb-3.5 border-b border-[var(--border-subtle)]", className)}>
         {children}
     </div>
 );
 
 export const CardTitle = ({ children, className }) => (
-    <h3 className={cn("text-lg font-semibold text-white", className)}>
+    <h3 className={cn("text-base font-semibold tracking-[-0.22px] text-[var(--text-primary)]", className)}>
         {children}
     </h3>
 );
 
 export const CardDescription = ({ children, className }) => (
-    <p className={cn("text-sm text-gray-500", className)}>
+    <p className={cn("text-sm text-[var(--text-muted)]", className)}>
         {children}
     </p>
 );
 
 export const CardContent = ({ children, className }) => (
-    <div className={cn("p-6", className)}>
+    <div className={cn("p-5", className)}>
         {children}
     </div>
 );
 
 export const CardFooter = ({ children, className }) => (
-    <div className={cn("p-6 pt-0 border-t border-gray-700 flex items-center", className)}>
+    <div className={cn("p-5 pt-3 border-t border-[var(--border-subtle)] flex items-center", className)}>
         {children}
     </div>
 );
+
+export default Card;

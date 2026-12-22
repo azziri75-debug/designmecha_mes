@@ -229,13 +229,14 @@ const MobileTeamCalendar = () => {
   const selectedEvents = selectedDate ? (eventMap[selectedDate] || []) : [];
 
   return (
-    <div style={{ background: '#f8fafc', minHeight: '100vh', width: '100%', maxWidth: '100%', boxSizing: 'border-box', overflowX: 'hidden', fontFamily: 'inherit', paddingBottom: 24 }}>
-      {/* ── 헤더: 월 네비게이션 + 레이어 필터 ─────────────────── */}
+    <div style={{ background: '#f5f5f7', minHeight: '100vh', width: '100%', maxWidth: '100%', boxSizing: 'border-box', overflowX: 'hidden', fontFamily: 'inherit', paddingBottom: 24 }}>
+      {/* ── 헤더: 월 네비게이션 + 레이어 필터 (Apple Light 통일) ─── */}
       <div
         style={{
-          background: 'linear-gradient(135deg, #1e293b 0%, #334155 100%)',
-          color: '#fff',
-          padding: '14px 16px 14px',
+          background: '#ffffff',
+          color: '#1d1d1f',
+          padding: '14px 16px 12px',
+          borderBottom: '1px solid #e0e0e0',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
@@ -243,10 +244,10 @@ const MobileTeamCalendar = () => {
             type="button"
             onClick={prevMonth}
             style={{
-              background: 'rgba(255,255,255,0.12)',
-              border: 'none',
+              background: '#f5f5f7',
+              border: '1px solid #e0e0e0',
               borderRadius: 10,
-              color: '#fff',
+              color: '#1d1d1f',
               width: 36,
               height: 36,
               fontSize: 18,
@@ -262,27 +263,27 @@ const MobileTeamCalendar = () => {
 
           <div style={{ textAlign: 'center', minWidth: 0, flex: 1, padding: '0 6px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <span style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.5px' }}>
+              <span style={{ fontSize: 19, fontWeight: 600, letterSpacing: '-0.3px', color: '#1d1d1f' }}>
                 {year}년 {month}월
               </span>
               <button
                 type="button"
                 onClick={goToday}
                 style={{
-                  background: 'rgba(59,130,246,0.28)',
-                  border: '1px solid rgba(147,197,253,0.45)',
-                  borderRadius: 8,
-                  color: '#dbeafe',
-                  fontSize: 10,
-                  fontWeight: 700,
-                  padding: '2px 7px',
+                  background: 'rgba(0,102,204,0.08)',
+                  border: '1px solid rgba(0,102,204,0.28)',
+                  borderRadius: 999,
+                  color: '#0066cc',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  padding: '2px 9px',
                   cursor: 'pointer',
                 }}
               >
                 오늘
               </button>
             </div>
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', marginTop: 2 }}>
+            <div style={{ fontSize: 11, color: '#7a7a7a', marginTop: 2 }}>
               공유 일정 · 근태 · 당번 · 납품 · 입고 · 생산 (조회 전용)
             </div>
           </div>
@@ -291,10 +292,10 @@ const MobileTeamCalendar = () => {
             type="button"
             onClick={nextMonth}
             style={{
-              background: 'rgba(255,255,255,0.12)',
-              border: 'none',
+              background: '#f5f5f7',
+              border: '1px solid #e0e0e0',
               borderRadius: 10,
-              color: '#fff',
+              color: '#1d1d1f',
               width: 36,
               height: 36,
               fontSize: 18,
@@ -325,11 +326,11 @@ const MobileTeamCalendar = () => {
                   padding: '4px 9px',
                   borderRadius: 999,
                   fontSize: 11,
-                  fontWeight: 700,
+                  fontWeight: 600,
                   cursor: 'pointer',
-                  border: on ? `1px solid ${layer.color}` : '1px solid rgba(255,255,255,0.16)',
-                  background: on ? `${layer.color}33` : 'rgba(15,23,42,0.45)',
-                  color: on ? '#fff' : 'rgba(255,255,255,0.45)',
+                  border: on ? `1px solid ${layer.color}66` : '1px solid #e0e0e0',
+                  background: on ? `${layer.color}14` : '#f5f5f7',
+                  color: on ? '#1d1d1f' : '#7a7a7a',
                   transition: 'all 0.15s',
                 }}
               >
@@ -338,12 +339,12 @@ const MobileTeamCalendar = () => {
                     width: 7,
                     height: 7,
                     borderRadius: '50%',
-                    background: on ? layer.color : '#64748b',
+                    background: on ? layer.color : '#aeaeb2',
                     flexShrink: 0,
                   }}
                 />
                 <span>{layer.label}</span>
-                <span style={{ fontSize: 10, opacity: 0.8 }}>{layerCounts[layer.key] ?? 0}</span>
+                <span style={{ fontSize: 10, color: on ? '#333333' : '#7a7a7a' }}>{layerCounts[layer.key] ?? 0}</span>
               </button>
             );
           })}
@@ -400,17 +401,17 @@ const MobileTeamCalendar = () => {
                     padding: '4px 2px',
                     cursor: 'pointer',
                     background: isSelected
-                      ? '#1e293b'
+                      ? 'rgba(0,102,204,0.10)'
                       : isToday
-                        ? '#eff6ff'
+                        ? '#eef6ff'
                         : holidayName
-                          ? '#fef2f2'
+                          ? '#fff0f0'
                           : '#fff',
                     border: isSelected
-                      ? '2px solid #3b82f6'
+                      ? '2px solid #0066cc'
                       : isToday
-                        ? '2px solid #93c5fd'
-                        : '1px solid #e2e8f0',
+                        ? '1.5px solid #93c5fd'
+                        : '1px solid #e0e0e0',
                     transition: 'all 0.15s',
                   }}
                 >
@@ -418,16 +419,16 @@ const MobileTeamCalendar = () => {
                     style={{
                       textAlign: 'center',
                       fontSize: 12,
-                      fontWeight: isToday ? 800 : 600,
+                      fontWeight: isToday || isSelected ? 600 : 400,
                       color: isSelected
-                        ? '#fff'
+                        ? '#0066cc'
                         : isToday
-                          ? '#1d4ed8'
+                          ? '#0066cc'
                           : holidayName || dayOfWeek === 0
-                            ? '#ef4444'
+                            ? '#d70015'
                             : dayOfWeek === 6
-                              ? '#3b82f6'
-                              : '#1e293b',
+                              ? '#0066cc'
+                              : '#1d1d1f',
                       marginBottom: 1,
                     }}
                   >
@@ -437,8 +438,8 @@ const MobileTeamCalendar = () => {
                     <div
                       style={{
                         fontSize: 8,
-                        color: isSelected ? '#fca5a5' : '#dc2626',
-                        fontWeight: 700,
+                        color: '#d70015',
+                        fontWeight: 600,
                         textAlign: 'center',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
@@ -529,11 +530,12 @@ const MobileTeamCalendar = () => {
         >
           <div
             style={{
-              background: '#1e293b',
-              color: '#fff',
+              background: '#ffffff',
+              color: '#1d1d1f',
+              borderBottom: '1px solid #e0e0e0',
               padding: '11px 14px',
               fontSize: 13,
-              fontWeight: 700,
+              fontWeight: 600,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
@@ -545,17 +547,19 @@ const MobileTeamCalendar = () => {
                 return `${d.getMonth() + 1}월 ${d.getDate()}일 (${DAYS[d.getDay()]})`;
               })()}
               {holidaysMap[selectedDate] && (
-                <span style={{ marginLeft: 8, fontSize: 11, color: '#fca5a5' }}>
+                <span style={{ marginLeft: 8, fontSize: 11, color: '#d70015' }}>
                   ({holidaysMap[selectedDate]})
                 </span>
               )}
             </span>
             <span
               style={{
-                background: 'rgba(255,255,255,0.15)',
+                background: 'rgba(0,102,204,0.08)',
+                color: '#0066cc',
                 borderRadius: 20,
                 padding: '2px 10px',
                 fontSize: 11,
+                fontWeight: 600,
               }}
             >
               {selectedEvents.length}건

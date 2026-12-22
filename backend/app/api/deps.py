@@ -33,7 +33,8 @@ STAFF_COLUMNS = [
     ("login_id", "VARCHAR"),
     ("department", "VARCHAR"),
     ("email", "VARCHAR"),
-    ("join_date", "DATE")
+    ("join_date", "DATE"),
+    ("theme_mode", "VARCHAR(20)")
 ]
 
 SALES_ITEM_COLUMNS = [

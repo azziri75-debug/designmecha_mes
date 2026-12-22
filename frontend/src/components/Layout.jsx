@@ -226,27 +226,26 @@ const Layout = () => {
                         </div>
                     </div>
                     
-                    {/* 다크/라이트 모드 토글 */}
+                    {/* 다크/라이트 모드 토글 (사용자별 DB + 로컬 자동 저장) */}
                     <button
+                        type="button"
                         onClick={toggleTheme}
                         className={cn(
-                            "flex items-center gap-2 px-3 py-2 w-full text-sm rounded-md transition-all duration-200 font-semibold",
-                            isDark
-                                ? "text-indigo-300 hover:text-indigo-200 hover:bg-indigo-500/10"
-                                : "text-amber-600 hover:text-amber-700 hover:bg-amber-100/50"
+                            "flex items-center gap-2 px-3 py-2 w-full text-sm rounded-lg transition-colors font-semibold border",
+                            "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                         )}
-                        title={isDark ? '라이트 모드로 전환' : '다크 모드로 전환'}
+                        title={isDark ? '현재 다크 모드 (클릭 시 라이트 모드로 전환 및 저장)' : '현재 라이트 모드 (클릭 시 다크 모드로 전환 및 저장)'}
                     >
-                        {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                        <span>{isDark ? '라이트 모드' : '다크 모드'}</span>
+                        {isDark ? <Moon className="w-4 h-4 text-[var(--color-primary-text)]" /> : <Sun className="w-4 h-4 text-[var(--color-warning-text)]" />}
+                        <span>{isDark ? '다크 모드 ON' : '라이트 모드 ON'}</span>
                         {/* 토글 슬라이더 시각화 */}
                         <div className={cn(
-                            "ml-auto w-10 h-5 rounded-full relative transition-colors duration-300",
-                            isDark ? "bg-indigo-600" : "bg-amber-400"
+                            "ml-auto w-9 h-5 rounded-full relative transition-colors duration-200",
+                            isDark ? "bg-[#0071e3]" : "bg-[#d2d2d7]"
                         )}>
                             <div className={cn(
-                                "absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all duration-300",
-                                isDark ? "left-5" : "left-0.5"
+                                "absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all duration-200",
+                                isDark ? "left-4" : "left-0.5"
                             )} />
                         </div>
                     </button>
@@ -287,9 +286,9 @@ const Layout = () => {
 
             {/* Main Content */}
             <main ref={mainRef} className="flex-1 flex flex-col min-w-0 overflow-hidden bg-gray-900">
-                <header className="h-16 border-b border-gray-800 flex items-center justify-between px-6 bg-gray-900/50 backdrop-blur-md sticky top-0 z-10">
+                <header className="h-16 border-b border-[var(--border-subtle)] flex items-center justify-between px-6 bg-[var(--bg-chrome)] backdrop-blur-[20px] backdrop-saturate-[180%] sticky top-0 z-20">
                     <div className="flex items-center gap-4">
-                        <h1 className="text-lg font-semibold text-white">
+                        <h1 className="text-lg font-semibold tracking-[-0.28px] text-[var(--text-primary)]">
                             {visibleNavItems.find(item => location.pathname === item.to || (item.to !== '/' && location.pathname.startsWith(item.to + '/')))?.label || 'MES System'}
                         </h1>
                     </div>
@@ -298,12 +297,11 @@ const Layout = () => {
                             type="button"
                             onClick={handleDesktopPushClick}
                             disabled={push.subscribing}
-                            className={cn(
-                                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors",
-                                push.isSubscribed
-                                    ? "bg-emerald-950/50 border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/50"
-                                    : "bg-amber-950/50 border-amber-600/60 text-amber-300 hover:bg-amber-900/50"
-                            )}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors"
+                            style={push.isSubscribed
+                                ? { background: 'var(--color-success-soft)', borderColor: 'var(--color-success-border)', color: 'var(--color-success-text)' }
+                                : { background: 'var(--color-warning-soft)', borderColor: 'var(--color-warning-border)', color: 'var(--color-warning-text)' }
+                            }
                             title={push.isSubscribed ? '알림 활성 상태 (클릭하여 테스트/해제)' : '클릭하여 알림 활성화'}
                         >
                             {push.isSubscribed ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
@@ -332,7 +330,7 @@ const Layout = () => {
                     </div>
                 </header>
 
-                <div className="flex-1 overflow-auto p-6 scrollbar-thin scrollbar-thumb-gray-700 scrollbar-track-transparent">
+                <div className="flex-1 overflow-auto p-6 pb-24 scrollbar-thin scrollbar-thumb-gray-700 scrollbar-track-transparent">
                     <div className="w-full mx-auto space-y-6">
                         <TodayDutyBanner userId={user?.id} variant="desktop" />
                         <CalendarAlertBanner userId={user?.id} variant="desktop" />

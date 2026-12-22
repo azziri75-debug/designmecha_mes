@@ -7,7 +7,7 @@ import { cn, getImageUrl, safeParseJSON } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 
 import FileViewerModal from '../components/FileViewerModal';
-import Card from '../components/Card';
+import Card from '../components/ui/card';
 import ResizableTh from '../components/ResizableTh';
 import DepartmentTab from '../components/DepartmentTab';
 import CommonDutyTab from '../components/CommonDutyTab';
