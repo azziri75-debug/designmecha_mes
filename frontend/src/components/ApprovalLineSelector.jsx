@@ -15,13 +15,29 @@ import {
   Typography,
   Box,
   Divider,
+  FormControlLabel,
+  Checkbox,
 } from '@mui/material';
-import { Search, UserPlus, UserMinus } from 'lucide-react';
+import { Search, UserPlus, UserMinus, RotateCcw } from 'lucide-react';
 import api from '../lib/api';
 
-const ApprovalLineSelector = ({ open, onClose, onSelect, currentLines = [] }) => {
+const ApprovalLineSelector = ({
+  open,
+  onClose,
+  onSelect,
+  currentLines = [],
+  title = '결재선 지정',
+  confirmLabel = '확정',
+  requireAtLeastOne = false,
+  onLoadDefault = null,
+  showPreserveOption = false,
+  preserveApproved = true,
+  onTogglePreserveApproved = null,
+  saving = false,
+}) => {
   const [staffList, setStaffList] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [loadingDefault, setLoadingDefault] = useState(false);
   const [selectedLines, setSelectedLines] = useState({
     부장: null,
     공장장: null,
@@ -29,20 +45,26 @@ const ApprovalLineSelector = ({ open, onClose, onSelect, currentLines = [] }) =>
     대표이사: null,
   });
 
+  const applyLinesToSlots = (lines) => {
+    const initial = { 부장: null, 공장장: null, 이사: null, 대표이사: null };
+    (lines || []).forEach(line => {
+      const role = line?.role || line?.approver?.role || '';
+      const staffObj = line?.approver
+        ? { ...line.approver, staff_id: line.approver_id || line.approver.id, id: line.approver_id || line.approver.id }
+        : line;
+      if (!staffObj || !(staffObj.staff_id || staffObj.id)) return;
+      if (role.includes('대표')) initial.대표이사 = staffObj;
+      else if (role.includes('이사') && !role.includes('대표')) initial.이사 = staffObj;
+      else if (role.includes('공장장')) initial.공장장 = staffObj;
+      else if (role.includes('부장')) initial.부장 = staffObj;
+    });
+    setSelectedLines(initial);
+  };
+
   useEffect(() => {
+    if (!open) return;
     fetchStaff();
-    // Initialize with current lines if they exist
-    if ((currentLines || []).length > 0) {
-      const initial = { 부장: null, 공장장: null, 이사: null, 대표이사: null };
-      currentLines.forEach(line => {
-          const role = line.role || '';
-          if (role.includes('대표')) initial.대표이사 = line;
-          else if (role.includes('이사') && !role.includes('대표')) initial.이사 = line;
-          else if (role.includes('공장장')) initial.공장장 = line;
-          else if (role.includes('부장')) initial.부장 = line;
-      });
-      setSelectedLines(initial);
-    }
+    applyLinesToSlots(currentLines);
   }, [open, currentLines]);
 
   const fetchStaff = async () => {
@@ -88,17 +110,42 @@ const ApprovalLineSelector = ({ open, onClose, onSelect, currentLines = [] }) =>
     }));
   };
 
-  const handleConfirm = () => {
-    // Convert to the backend-friendly format: [{approver_id, sequence, role}]
+  const handleLoadDefaultClick = async () => {
+    if (!onLoadDefault) return;
+    setLoadingDefault(true);
+    try {
+      const lines = await onLoadDefault();
+      if (!lines || lines.length === 0) {
+        alert('설정된 기안자 부서/공통 기본 결재선이 없습니다. 왼쪽 목록에서 직접 지정해 주세요.');
+        return;
+      }
+      applyLinesToSlots(lines);
+    } catch (err) {
+      console.error('Failed to load default lines:', err);
+      alert('기본 결재선을 불러오지 못했습니다.');
+    } finally {
+      setLoadingDefault(false);
+    }
+  };
+
+  const handleConfirm = async () => {
+    // Convert to the backend-friendly format: [{staff_id, id, sequence, role}]
     // 결재 순서: 공장장(2) → 부장(3) → 이사(4) → 대표이사(5)
     const lines = [];
-    if (selectedLines.공장장)  lines.push({ ...selectedLines.공장장,  sequence: 2, role: '공장장'  });
-    if (selectedLines.부장)    lines.push({ ...selectedLines.부장,    sequence: 3, role: '부장'    });
-    if (selectedLines.이사)    lines.push({ ...selectedLines.이사,    sequence: 4, role: '이사'    });
-    if (selectedLines.대표이사) lines.push({ ...selectedLines.대표이사, sequence: 5, role: '대표이사' });
-    
-    onSelect(lines);
-    onClose();
+    if (selectedLines.공장장)  lines.push({ ...selectedLines.공장장,  staff_id: selectedLines.공장장.staff_id || selectedLines.공장장.id,  sequence: 2, role: '공장장'  });
+    if (selectedLines.부장)    lines.push({ ...selectedLines.부장,    staff_id: selectedLines.부장.staff_id || selectedLines.부장.id,    sequence: 3, role: '부장'    });
+    if (selectedLines.이사)    lines.push({ ...selectedLines.이사,    staff_id: selectedLines.이사.staff_id || selectedLines.이사.id,    sequence: 4, role: '이사'    });
+    if (selectedLines.대표이사) lines.push({ ...selectedLines.대표이사, staff_id: selectedLines.대표이사.staff_id || selectedLines.대표이사.id, sequence: 5, role: '대표이사' });
+
+    if (requireAtLeastOne && lines.length === 0) {
+      alert('결재자를 최소 1명 이상 지정해 주세요.');
+      return;
+    }
+
+    const result = await onSelect(lines);
+    if (result !== false) {
+      onClose();
+    }
   };
 
   // ── 슬롯 렌더 헬퍼 ──────────────────────────────────────────
@@ -117,8 +164,8 @@ const ApprovalLineSelector = ({ open, onClose, onSelect, currentLines = [] }) =>
   );
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle sx={{ fontWeight: 'bold' }}>결재선 지정</DialogTitle>
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth sx={{ zIndex: 1400 }}>
+      <DialogTitle sx={{ fontWeight: 'bold' }}>{title}</DialogTitle>
       <DialogContent dividers>
         <Box sx={{ display: 'flex', gap: 2, height: '450px' }}>
           {/* Left: Staff List */}
@@ -184,19 +231,54 @@ const ApprovalLineSelector = ({ open, onClose, onSelect, currentLines = [] }) =>
           </Box>
 
           {/* Right: Selected Slots */}
-          <Box sx={{ width: '260px', p: 2, bgcolor: 'action.hover', borderRadius: 1, border: 1, borderColor: 'divider', overflowY: 'auto' }}>
-            <Typography variant="subtitle2" gutterBottom sx={{ fontWeight: 'bold', color: 'text.secondary' }}>지정된 결재선</Typography>
+          <Box sx={{ width: '260px', p: 2, bgcolor: 'action.hover', borderRadius: 1, border: 1, borderColor: 'divider', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 'bold', color: 'text.secondary' }}>지정된 결재선</Typography>
+            </Box>
+            {onLoadDefault && (
+              <Button
+                size="small"
+                variant="outlined"
+                fullWidth
+                startIcon={<RotateCcw size={14} />}
+                onClick={handleLoadDefaultClick}
+                disabled={loadingDefault || saving}
+                sx={{ mb: 1.5, fontSize: '12px' }}
+              >
+                {loadingDefault ? '불러오는 중...' : '기본 결재선 불러오기'}
+              </Button>
+            )}
             <Divider sx={{ mb: 2 }} />
             <SlotBox slot="공장장"  label="공장장"  step={2} />
             <SlotBox slot="부장"    label="부장"    step={3} />
             <SlotBox slot="이사"    label="이사"    step={4} />
             <SlotBox slot="대표이사" label="대표이사" step={5} />
+            {showPreserveOption && (
+              <Box sx={{ mt: 'auto', pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={Boolean(preserveApproved)}
+                      onChange={(e) => onTogglePreserveApproved && onTogglePreserveApproved(e.target.checked)}
+                    />
+                  }
+                  label={
+                    <Typography variant="caption" sx={{ color: 'text.primary', fontWeight: 600 }}>
+                      기존 승인 완료 기록 유지
+                    </Typography>
+                  }
+                />
+              </Box>
+            )}
           </Box>
         </Box>
       </DialogContent>
       <DialogActions sx={{ p: 2 }}>
-        <Button onClick={onClose} color="inherit">취소</Button>
-        <Button onClick={handleConfirm} variant="contained">확정</Button>
+        <Button onClick={onClose} color="inherit" disabled={saving}>취소</Button>
+        <Button onClick={handleConfirm} variant="contained" disabled={saving}>
+          {saving ? '적용 중...' : confirmLabel}
+        </Button>
       </DialogActions>
     </Dialog>
   );

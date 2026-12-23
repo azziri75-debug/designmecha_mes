@@ -6,7 +6,7 @@ import {
     Plus, Search, Filter, Pencil, Trash, X, Check,
     Calendar, User, Layers, Info, Settings, ClipboardList,
     ChevronRight, ArrowRight, Download, Upload, Printer,
-    Paperclip, File, ExternalLink, FileDown, MessageSquare
+    Paperclip, File, ExternalLink, FileDown, MessageSquare, UserCheck
 } from 'lucide-react';
 import api from '../lib/api';
 import { cn, getImageUrl } from '../lib/utils';
@@ -26,6 +26,7 @@ import OvertimeWorkForm from '../components/OvertimeWorkForm';
 import PurchaseOrderForm from '../components/PurchaseOrderForm';
 import ImportPurchaseOrderForm from '../components/ImportPurchaseOrderForm';
 import BusinessTripExpenseForm from '../components/BusinessTripExpenseForm';
+import ApprovalLineSelector from '../components/ApprovalLineSelector';
 import ResizableTable from '../components/ResizableTable';
 import LoadMoreFooter from '../components/LoadMoreFooter';
 
@@ -99,6 +100,54 @@ const ApprovalPage = () => {
     const [showDocDetail, setShowDocDetail] = useState(false);
     const [selectedDoc, setSelectedDoc] = useState(null);
     const [approvalComment, setApprovalComment] = useState('');
+    const [showAdminLineModal, setShowAdminLineModal] = useState(false);
+    const [preserveApproved, setPreserveApproved] = useState(true);
+    const [savingAdminLines, setSavingAdminLines] = useState(false);
+
+    const isAdminUser = currentUser?.user_type === 'ADMIN' || currentUser?.is_sysadmin;
+
+    const handleLoadDefaultForDoc = async () => {
+        if (!selectedDoc) return [];
+        const res = await api.get('/approval/lines', {
+            params: {
+                doc_type: selectedDoc.doc_type,
+                author_id: selectedDoc.author_id,
+            }
+        });
+        return (res.data || []).map(l => ({
+            ...(l.approver || {}),
+            id: l.approver_id || l.approver?.id,
+            staff_id: l.approver_id || l.approver?.id,
+            role: l.approver?.role,
+            sequence: l.sequence,
+        }));
+    };
+
+    const handleAdminResetSteps = async (lines) => {
+        if (!selectedDoc) return false;
+        setSavingAdminLines(true);
+        try {
+            const res = await api.put(`/approval/documents/${selectedDoc.id}/admin-steps`, {
+                approvers: lines.map(l => ({
+                    staff_id: l.staff_id || l.id,
+                    sequence: l.sequence,
+                })),
+                use_default: false,
+                preserve_approved: preserveApproved,
+            });
+            setSelectedDoc(res.data);
+            await fetchDocuments({ append: false });
+            if (refreshBadge) refreshBadge();
+            alert('결재선이 복구/재지정되었습니다.');
+            return true;
+        } catch (err) {
+            console.error('Failed to reset approval steps:', err);
+            alert('결재선 복구 실패: ' + (err.response?.data?.detail || err.message));
+            return false;
+        } finally {
+            setSavingAdminLines(false);
+        }
+    };
 
     // 인라인 제목 편집 (관리자 전용)
     const [editingTitleId, setEditingTitleId] = useState(null);
@@ -669,11 +718,41 @@ const ApprovalPage = () => {
                                 <FileText className="w-5 h-5 text-blue-500" /> 문서 상세 보기
                             </h3>
                             <div className="flex items-center gap-3">
+                                {isAdminUser && (
+                                    <button
+                                        onClick={() => { setPreserveApproved(true); setShowAdminLineModal(true); }}
+                                        className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 border transition-colors ${
+                                            (selectedDoc.steps || []).length === 0
+                                                ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300'
+                                                : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-300'
+                                        }`}
+                                    >
+                                        <UserCheck className="w-4 h-4" />
+                                        {(selectedDoc.steps || []).length === 0 ? '결재선 복구 (누락)' : '결재선 복구/재지정'}
+                                    </button>
+                                )}
                                 <button onClick={handlePrintApproval} className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2"><Printer className="w-4 h-4" /> 인쇄</button>
                                 <button onClick={handleDownloadPDFApproval} className="bg-white hover:bg-gray-50 text-blue-600 border border-blue-200 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2"><FileDown className="w-4 h-4" /> PDF 저장</button>
                                 <button onClick={closeDocDetail} className="text-gray-400 hover:text-gray-600"><X className="w-6 h-6" /></button>
                             </div>
                         </div>
+
+                        {(selectedDoc.steps || []).length === 0 && (
+                            <div className="px-5 py-3 bg-red-50 border-b border-red-200 flex items-center justify-between gap-3 print-hide">
+                                <div className="flex items-center gap-2 text-red-700 text-sm font-bold">
+                                    <AlertCircle className="w-4 h-4 shrink-0" />
+                                    결재선이 누락된 문서입니다. {isAdminUser ? '우측 버튼으로 결재선을 복구해 주세요.' : '관리자에게 결재선 복구를 요청해 주세요.'}
+                                </div>
+                                {isAdminUser && (
+                                    <button
+                                        onClick={() => { setPreserveApproved(true); setShowAdminLineModal(true); }}
+                                        className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold shrink-0"
+                                    >
+                                        결재선 복구/재지정
+                                    </button>
+                                )}
+                            </div>
+                        )}
 
                         <div className="p-0 overflow-y-auto flex-1 bg-[#eee] flex flex-col print:p-0">
                             <div className="py-8 flex flex-col items-center">
@@ -775,6 +854,28 @@ const ApprovalPage = () => {
                     </div>
                 </div>,
                 document.body
+            )}
+            {showAdminLineModal && selectedDoc && (
+                <ApprovalLineSelector
+                    open={showAdminLineModal}
+                    onClose={() => setShowAdminLineModal(false)}
+                    onSelect={handleAdminResetSteps}
+                    currentLines={(selectedDoc.steps || []).map(s => ({
+                        ...(s.approver || {}),
+                        id: s.approver_id || s.approver?.id,
+                        staff_id: s.approver_id || s.approver?.id,
+                        role: s.approver?.role,
+                        sequence: s.sequence,
+                    }))}
+                    title="[관리자] 결재선 복구 / 재지정"
+                    confirmLabel="복구/적용"
+                    requireAtLeastOne={true}
+                    onLoadDefault={handleLoadDefaultForDoc}
+                    showPreserveOption={true}
+                    preserveApproved={preserveApproved}
+                    onTogglePreserveApproved={setPreserveApproved}
+                    saving={savingAdminLines}
+                />
             )}
         </>
     );

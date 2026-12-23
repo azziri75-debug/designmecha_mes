@@ -55,6 +55,9 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
     
     const [customApprovers, setCustomApprovers] = useState([]);
     const [showApproverSelector, setShowApproverSelector] = useState(false);
+    const [showAdminLineModal, setShowAdminLineModal] = useState(false);
+    const [preserveApproved, setPreserveApproved] = useState(true);
+    const [savingAdminLines, setSavingAdminLines] = useState(false);
     const [linesLoading, setLinesLoading] = useState(false);
     const [linesError, setLinesError] = useState(null);
 
@@ -391,7 +394,58 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
         }
     };
 
-    const isAdmin = currentUser?.user_type === 'ADMIN';
+    const isAdmin = currentUser?.user_type === 'ADMIN' || currentUser?.is_sysadmin;
+
+    const handleLoadDefaultForDoc = async () => {
+        if (!documentData) return [];
+        const res = await api.get('/approval/lines', {
+            params: {
+                doc_type: documentData.doc_type,
+                author_id: documentData.author_id,
+            }
+        });
+        return (res.data || []).map(l => ({
+            ...(l.approver || {}),
+            id: l.approver_id || l.approver?.id,
+            staff_id: l.approver_id || l.approver?.id,
+            role: l.approver?.role,
+            sequence: l.sequence,
+        }));
+    };
+
+    const handleAdminResetSteps = async (lines) => {
+        if (!documentData?.id) return false;
+        setSavingAdminLines(true);
+        try {
+            const res = await api.put(`/approval/documents/${documentData.id}/admin-steps`, {
+                approvers: lines.map(l => ({
+                    staff_id: l.staff_id || l.id,
+                    sequence: l.sequence,
+                })),
+                use_default: false,
+                preserve_approved: preserveApproved,
+            });
+            setDocumentData(res.data);
+            const sortedSteps = [...(res.data?.steps || [])].sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+            setCustomApprovers(sortedSteps.filter(s => s.approver_id || s.approver?.id).map(s => ({
+                ...(s.approver || {}),
+                id: s.approver_id || s.approver?.id,
+                staff_id: s.approver_id || s.approver?.id,
+                name: s.approver?.name,
+                role: s.approver?.role,
+                sequence: s.sequence,
+            })));
+            setLinesError(null);
+            alert('결재선이 복구/재지정되었습니다.');
+            return true;
+        } catch (err) {
+            console.error('Failed to reset approval steps:', err);
+            alert('결재선 복구 실패: ' + (err.response?.data?.detail || err.message));
+            return false;
+        } finally {
+            setSavingAdminLines(false);
+        }
+    };
     // 기본 readonly: COMPLETED 또는 작성자가 아닌 경우
     const baseReadOnly = (documentData && !['PENDING', 'REJECTED', 'IN_PROGRESS'].includes(documentData.status))
         || (documentData && parseInt(documentData.author_id) !== parseInt(currentUser?.id));
@@ -485,14 +539,27 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                                         )}
                                     </>
                                 )}
-                                {/* 관리자 삭제 버튼 (모든 상태에서 표시) */}
+                                {/* 관리자 결재선 복구/재지정 및 삭제 버튼 */}
                                 {!adminEditMode && (
-                                    <button
-                                        onClick={handleAdminDelete}
-                                        className="bg-red-500/10 hover:bg-red-500/20 text-red-600 border border-red-400/40 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
-                                    >
-                                        문서 삭제 (관리자)
-                                    </button>
+                                    <>
+                                        <button
+                                            onClick={() => { setPreserveApproved(true); setShowAdminLineModal(true); }}
+                                            className={`px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0 border ${
+                                                (documentData?.steps || []).length === 0
+                                                    ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300'
+                                                    : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-300'
+                                            }`}
+                                        >
+                                            <UserCheck className="w-4 h-4" />
+                                            {(documentData?.steps || []).length === 0 ? '결재선 복구 (누락)' : '결재선 복구/재지정'}
+                                        </button>
+                                        <button
+                                            onClick={handleAdminDelete}
+                                            className="bg-red-500/10 hover:bg-red-500/20 text-red-600 border border-red-400/40 px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0"
+                                        >
+                                            문서 삭제 (관리자)
+                                        </button>
+                                    </>
                                 )}
                             </>
                         )}
@@ -731,6 +798,28 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                 }}
                 currentLines={customApprovers}
             />
+            {showAdminLineModal && documentData?.id && (
+                <ApprovalLineSelector
+                    open={showAdminLineModal}
+                    onClose={() => setShowAdminLineModal(false)}
+                    onSelect={handleAdminResetSteps}
+                    currentLines={(documentData.steps || []).map(s => ({
+                        ...(s.approver || {}),
+                        id: s.approver_id || s.approver?.id,
+                        staff_id: s.approver_id || s.approver?.id,
+                        role: s.approver?.role,
+                        sequence: s.sequence,
+                    }))}
+                    title="[관리자] 결재선 복구 / 재지정"
+                    confirmLabel="복구/적용"
+                    requireAtLeastOne={true}
+                    onLoadDefault={handleLoadDefaultForDoc}
+                    showPreserveOption={true}
+                    preserveApproved={preserveApproved}
+                    onTogglePreserveApproved={setPreserveApproved}
+                    saving={savingAdminLines}
+                />
+            )}
             {/* Processing Section (Only for Approvers if it's their turn) */}
             {canApprove(documentData) && (
                 <Box 

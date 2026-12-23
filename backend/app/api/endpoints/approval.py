@@ -31,7 +31,8 @@ from app.schemas.approval import (
     ApprovalDocumentCreate, ApprovalDocumentResponse,
     ApprovalLineCreate, ApprovalLineResponse,
     ApprovalAction, ApprovalStats,
-    ApprovalAttachmentCreate, ApprovalAttachmentBase
+    ApprovalAttachmentCreate, ApprovalAttachmentBase,
+    AdminResetStepsRequest,
 )
 from app.api.endpoints.hr import get_or_create_annual_leave, _business_days_between, sync_annual_leave_usage
 
@@ -382,16 +383,24 @@ async def _resolve_default_approval_lines(
 async def get_approval_lines(
     doc_type: str = Query(...),
     department_id: Optional[int] = Query(None),
+    author_id: Optional[int] = Query(None),
     strict: bool = Query(False),
     scope: Optional[str] = Query(None),
     db: AsyncSession = Depends(deps.get_db),
     current_user: Staff = Depends(deps.get_current_user),
 ):
     """문서 종류별 결재선 조회 (부서 전용 우선 -> 공통 폴백, strict/scope로 관리자 편집 분리)"""
+    target_staff = current_user
+    if author_id is not None and (current_user.user_type == "ADMIN" or getattr(current_user, "is_sysadmin", False)):
+        res = await db.execute(select(Staff).where(Staff.id == author_id))
+        fetched = res.scalars().first()
+        if fetched:
+            target_staff = fetched
+
     return await _resolve_default_approval_lines(
         db,
         doc_type=doc_type,
-        staff=current_user,
+        staff=target_staff,
         department_id=department_id,
         strict=strict,
         scope=scope,
@@ -932,6 +941,187 @@ async def cancel_document(
     doc.status = ApprovalStatus.CANCELLED
     await db.commit()
     return {"message": "결재 문서가 취소되었습니다.", "doc_id": doc_id}
+
+@router.put("/documents/{doc_id}/admin-steps", response_model=ApprovalDocumentResponse)
+async def admin_reset_document_steps(
+    doc_id: int,
+    payload: AdminResetStepsRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
+):
+    """관리자 전용: 결재선 누락/오류 문서의 결재선 복구 및 재지정"""
+    if current_user.user_type != "ADMIN" and not getattr(current_user, "is_sysadmin", False):
+        raise HTTPException(status_code=403, detail="관리자만 결재선을 복구/재지정할 수 있습니다.")
+
+    try:
+        result = await db.execute(
+            select(ApprovalDocument)
+            .options(
+                selectinload(ApprovalDocument.author),
+                selectinload(ApprovalDocument.steps).selectinload(ApprovalStep.approver),
+                selectinload(ApprovalDocument.attachments),
+            )
+            .where(ApprovalDocument.id == doc_id, ApprovalDocument.deleted_at.is_(None))
+        )
+        doc = result.scalars().first()
+        if not doc:
+            raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
+
+        was_completed = (doc.status == ApprovalStatus.COMPLETED)
+
+        lines_to_process = []
+        if payload.use_default:
+            lines = await _resolve_default_approval_lines(db, doc_type=doc.doc_type, staff=doc.author)
+            for line in lines:
+                if line.approver:
+                    lines_to_process.append({
+                        "approver_id": line.approver_id,
+                        "sequence": line.sequence,
+                        "role": line.approver.role,
+                    })
+        elif payload.approvers:
+            seen_ids = set()
+            for ca in sorted(payload.approvers, key=lambda x: x.sequence):
+                if ca.staff_id in seen_ids:
+                    continue
+                s_res = await db.execute(select(Staff).where(Staff.id == ca.staff_id))
+                target_s = s_res.scalars().first()
+                if target_s:
+                    seen_ids.add(ca.staff_id)
+                    lines_to_process.append({
+                        "approver_id": ca.staff_id,
+                        "sequence": ca.sequence,
+                        "role": target_s.role,
+                    })
+
+        if not lines_to_process:
+            raise HTTPException(
+                status_code=400,
+                detail="결재선을 1명 이상 지정하거나 기안자 부서/공통 기본 결재선을 먼저 설정해 주세요."
+            )
+
+        approved_map = {
+            s.approver_id: s
+            for s in (doc.steps or [])
+            if s.status == "APPROVED"
+        }
+
+        await db.execute(delete(ApprovalStep).where(ApprovalStep.document_id == doc_id))
+
+        author_rank = get_staff_rank(doc.author.role if doc.author else "")
+        created_steps = []
+        for lp in sorted(lines_to_process, key=lambda x: x["sequence"]):
+            if payload.preserve_approved and lp["approver_id"] in approved_map:
+                prev = approved_map[lp["approver_id"]]
+                step = ApprovalStep(
+                    document_id=doc.id,
+                    approver_id=lp["approver_id"],
+                    sequence=lp["sequence"],
+                    status="APPROVED",
+                    processed_at=prev.processed_at or now_kst(),
+                    comment=prev.comment,
+                )
+            else:
+                approver_rank = get_staff_rank(lp.get("role", ""))
+                is_auto = (lp["approver_id"] == doc.author_id) or (author_rank >= approver_rank)
+                step = ApprovalStep(
+                    document_id=doc.id,
+                    approver_id=lp["approver_id"],
+                    sequence=lp["sequence"],
+                    status="APPROVED" if is_auto else "PENDING",
+                    processed_at=now_kst() if is_auto else None,
+                    comment=(
+                        "기안자 자동 승인"
+                        if lp["approver_id"] == doc.author_id
+                        else ("기안자 직급에 따른 자동 승인" if is_auto else None)
+                    ),
+                )
+            db.add(step)
+            created_steps.append(step)
+
+        pending_steps = [s for s in created_steps if s.status == "PENDING"]
+        approved_steps = [s for s in created_steps if s.status == "APPROVED"]
+
+        if not pending_steps:
+            doc.status = ApprovalStatus.COMPLETED
+            doc.current_sequence = max(s.sequence for s in created_steps) + 1
+            if not was_completed:
+                await notify_accounting_managers(db, doc, background_tasks)
+                if doc.doc_type in ["VACATION", "EARLY_LEAVE", "OVERTIME", "LEAVE_REQUEST"]:
+                    await create_attendance_record(db, doc)
+                elif doc.doc_type in ["SUPPLIES", "CONSUMABLES_PURCHASE"]:
+                    await process_consumables(db, doc)
+                if doc.doc_type == "PURCHASE_ORDER" or doc.reference_id:
+                    await sync_reference_status(db, doc)
+        else:
+            doc.current_sequence = min(s.sequence for s in pending_steps)
+            doc.status = ApprovalStatus.IN_PROGRESS if approved_steps else ApprovalStatus.PENDING
+            doc.rejection_reason = None
+
+        await db.commit()
+
+        if doc.status in [ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS]:
+            next_step_res = await db.execute(
+                select(ApprovalStep)
+                .options(selectinload(ApprovalStep.approver))
+                .where(
+                    ApprovalStep.document_id == doc.id,
+                    ApprovalStep.status == "PENDING",
+                )
+                .order_by(ApprovalStep.sequence.asc())
+            )
+            next_step = next_step_res.scalars().first()
+            if next_step and getattr(next_step, "approver", None):
+                approver_email = next_step.approver.email
+                author_name = doc.author.name if doc.author else ""
+                if approver_email:
+                    background_tasks.add_task(
+                        send_approval_email,
+                        to_email=approver_email,
+                        doc_title=doc.title,
+                        drafter_name=author_name,
+                        reference_id=str(doc.id),
+                    )
+                from app.utils.push import send_push_notification
+                background_tasks.add_task(
+                    send_push_notification,
+                    user_id=next_step.approver_id,
+                    title="[결재 요청] 결재선이 복구된 문서가 도착했습니다",
+                    body=f"{author_name}님의 '{doc.title}' 건 결재를 진행해 주세요.",
+                    url="/approval",
+                    ttl=43200,
+                    topic=f"approval-{doc.id}",
+                    tag=f"approval-{doc.id}",
+                )
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception as e:
+        logger.error(f"[APPROVAL_ERROR] Failed to reset steps for doc {doc_id}: {traceback.format_exc()}")
+        await db.rollback()
+        raise HTTPException(status_code=400, detail=f"결재선 복구 중 오류 발생: {str(e)}")
+
+    refreshed_res = await db.execute(
+        select(ApprovalDocument)
+        .options(
+            selectinload(ApprovalDocument.author),
+            selectinload(ApprovalDocument.steps).selectinload(ApprovalStep.approver),
+            selectinload(ApprovalDocument.attachments),
+        )
+        .where(ApprovalDocument.id == doc_id)
+    )
+    updated_doc = refreshed_res.scalars().first()
+
+    if sse_broadcaster:
+        import json
+        await sse_broadcaster.broadcast(
+            "approval_updated",
+            json.dumps({"type": "steps_reset", "doc_id": doc.id, "status": str(doc.status)}),
+        )
+
+    return updated_doc
+
 
 @router.patch("/documents/{doc_id}/title")
 async def update_document_title(

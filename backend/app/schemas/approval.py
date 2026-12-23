@@ -60,6 +60,11 @@ class CustomApprover(BaseModel):
     staff_id: int
     sequence: int
 
+class AdminResetStepsRequest(BaseModel):
+    approvers: Optional[List[CustomApprover]] = None
+    use_default: bool = False
+    preserve_approved: bool = True
+
 class ApprovalDocumentCreate(ApprovalDocumentBase):
     # Optionally specify initial approval line if not using template
     custom_approvers: Optional[List[CustomApprover]] = None
