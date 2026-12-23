@@ -105,7 +105,7 @@ const ApprovalLineSelector = ({ open, onClose, onSelect, currentLines = [] }) =>
   const SlotBox = ({ slot, label, step }) => (
     <Box sx={{ mb: 2 }}>
       <Typography variant="caption" color="textSecondary">{label} ({step}단계)</Typography>
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', p: 1, border: '1px dashed #ccc', borderRadius: 1, minHeight: '40px', mt: 0.5 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', p: 1, border: '1px dashed', borderColor: 'divider', borderRadius: 1, minHeight: '40px', mt: 0.5 }}>
         {selectedLines[slot] ? (
           <>
             <Typography variant="body2">{selectedLines[slot].name}</Typography>
@@ -138,7 +138,7 @@ const ApprovalLineSelector = ({ open, onClose, onSelect, currentLines = [] }) =>
                 ),
               }}
             />
-            <List sx={{ flex: 1, overflowY: 'auto', border: '1px solid #eee' }}>
+            <List sx={{ flex: 1, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
               {filteredStaff.map(staff => {
                 const r = staff.role || '';
                 const isBujang    = r.includes('부장') && !r.includes('이사') && !r.includes('대표') && !r.includes('공장장');
@@ -184,8 +184,8 @@ const ApprovalLineSelector = ({ open, onClose, onSelect, currentLines = [] }) =>
           </Box>
 
           {/* Right: Selected Slots */}
-          <Box sx={{ width: '260px', p: 2, bgcolor: '#f9f9f9', borderRadius: 1, border: '1px solid #ddd', overflowY: 'auto' }}>
-            <Typography variant="subtitle2" gutterBottom sx={{ fontWeight: 'bold', color: '#666' }}>지정된 결재선</Typography>
+          <Box sx={{ width: '260px', p: 2, bgcolor: 'action.hover', borderRadius: 1, border: 1, borderColor: 'divider', overflowY: 'auto' }}>
+            <Typography variant="subtitle2" gutterBottom sx={{ fontWeight: 'bold', color: 'text.secondary' }}>지정된 결재선</Typography>
             <Divider sx={{ mb: 2 }} />
             <SlotBox slot="공장장"  label="공장장"  step={2} />
             <SlotBox slot="부장"    label="부장"    step={3} />

@@ -55,6 +55,8 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
     
     const [customApprovers, setCustomApprovers] = useState([]);
     const [showApproverSelector, setShowApproverSelector] = useState(false);
+    const [linesLoading, setLinesLoading] = useState(false);
+    const [linesError, setLinesError] = useState(null);
 
     const [attachments, setAttachments] = useState([]);
     const [isSaving, setIsSaving] = useState(false);
@@ -109,31 +111,46 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
         }
     }, [documentData, navigate.state]);
 
-    // [Issue 2 Fix] Fetch default approval lines when docType changes
+    // [Issue 2 Fix] Fetch default approval lines when docType changes (new document only)
     useEffect(() => {
-        if (!initialData && docType) {
+        if (!initialData && !docIdFromUrl && !documentData?.id && docType) {
             fetchDefaultLines(docType);
         }
-    }, [docType, initialData, currentUser]);
+    }, [docType, initialData, docIdFromUrl, documentData?.id, currentUser]);
 
-    const fetchDefaultLines = async (type) => {
-        try {
-            const deptId = currentUser?.department_id;
-            const url = deptId ? `/approval/lines?doc_type=${type}&department_id=${deptId}` : `/approval/lines?doc_type=${type}`;
-            const res = await api.get(url);
-            if (res.data && res.data.length > 0) {
-                const lines = res.data.map(line => ({
-                    ...line.approver,
-                    staff_id: line.approver_id,
-                    sequence: line.sequence
-                }));
-                setCustomApprovers(lines);
-            } else {
+    const fetchDefaultLines = async (type, retryCount = 2) => {
+        setLinesLoading(true);
+        setLinesError(null);
+        const deptId = currentUser?.department_id;
+        const url = deptId ? `/approval/lines?doc_type=${type}&department_id=${deptId}` : `/approval/lines?doc_type=${type}`;
+        for (let attempt = 0; attempt <= retryCount; attempt++) {
+            try {
+                const res = await api.get(url);
+                if (res.data && res.data.length > 0) {
+                    const lines = res.data.map(line => ({
+                        ...line.approver,
+                        id: line.approver_id || line.approver?.id,
+                        staff_id: line.approver_id || line.approver?.id,
+                        sequence: line.sequence
+                    }));
+                    setCustomApprovers(lines);
+                    setLinesLoading(false);
+                    return lines;
+                }
                 setCustomApprovers([]);
+                setLinesLoading(false);
+                return [];
+            } catch (err) {
+                console.error(`Failed to fetch default lines (attempt ${attempt + 1})`, err);
+                if (attempt < retryCount) {
+                    await new Promise(resolve => setTimeout(resolve, 800));
+                }
             }
-        } catch (err) {
-            console.error("Failed to fetch default lines", err);
         }
+        setCustomApprovers([]);
+        setLinesError('결재선 정보를 불러오지 못했습니다. 서버 연결 상태를 확인한 뒤 다시 불러오거나 결재자를 직접 지정해 주세요.');
+        setLinesLoading(false);
+        return [];
     };
 
     const fetchDocument = async (id) => {
@@ -141,7 +158,23 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
         try {
             const res = await api.get(`/approval/documents/${id}`);
             setDocumentData(res.data);
-            // If it has steps, extract custom if they were saved (optional if needed)
+            if (res.data?.steps && res.data.steps.length > 0) {
+                const sortedSteps = [...res.data.steps].sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+                const extracted = sortedSteps
+                    .filter(s => s.approver_id || s.approver?.id)
+                    .map(s => ({
+                        ...(s.approver || {}),
+                        id: s.approver_id || s.approver?.id,
+                        staff_id: s.approver_id || s.approver?.id,
+                        name: s.approver?.name,
+                        role: s.approver?.role,
+                        sequence: s.sequence
+                    }));
+                setCustomApprovers(extracted);
+                setLinesError(null);
+            } else if (['PENDING', 'REJECTED', 'IN_PROGRESS'].includes(res.data?.status)) {
+                fetchDefaultLines(res.data.doc_type);
+            }
         } catch (err) {
             console.error(err);
             alert('문서를 불러오는데 실패했습니다.');
@@ -267,6 +300,16 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
             }
         }
 
+        let effectiveApprovers = customApprovers || [];
+        if (effectiveApprovers.length === 0) {
+            effectiveApprovers = await fetchDefaultLines(docType, 1);
+            if (effectiveApprovers.length === 0) {
+                alert('결재선이 지정되지 않아 기안할 수 없습니다. [결재자 지정]에서 결재자를 선택하거나 관리자에게 결재선 설정을 요청해 주세요.');
+                setShowApproverSelector(true);
+                return;
+            }
+        }
+
         setIsSaving(true);
         try {
             const payload = {
@@ -277,7 +320,7 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                 // [FIX] Ensure attachment_file is a valid list of dicts for Pydantic
                 attachment_file: attachments?.map(a => ({ filename: a.name || a.filename, url: a.url })) || [],
                 attachments_to_add: attachments?.map(a => ({ filename: a.name || a.filename, url: a.url })) || [],
-                custom_approvers: (customApprovers || []).length > 0 ? customApprovers.map(a => ({ 
+                custom_approvers: effectiveApprovers.length > 0 ? effectiveApprovers.map(a => ({ 
                     staff_id: a.staff_id || a.user_id || a.id || a.value,
                     sequence: a.sequence 
                 })) : null,
@@ -355,10 +398,19 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
     // ADMIN이 수정 모드를 활성화하면 편집 가능
     const isReadOnly = isAdmin && adminEditMode ? false : baseReadOnly;
 
-    const virtualDocData = documentData || {
-        author: currentUser,
-        steps: (customApprovers || []).length > 0 ? customApprovers.map(a => ({ approver: a, sequence: a.sequence, status: 'PENDING' })) : []
-    };
+    const virtualDocData = documentData
+        ? (
+            !isReadOnly && (customApprovers || []).length > 0
+                ? {
+                    ...documentData,
+                    steps: customApprovers.map(a => ({ approver: a, approver_id: a.staff_id || a.id, sequence: a.sequence, status: 'PENDING' }))
+                }
+                : documentData
+        )
+        : {
+            author: currentUser,
+            steps: (customApprovers || []).length > 0 ? customApprovers.map(a => ({ approver: a, sequence: a.sequence, status: 'PENDING' })) : []
+        };
 
     const renderFormBody = () => {
         const commonProps = {
@@ -496,6 +548,33 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                             <Tab key={type.value} label={type.label} value={type.value} />
                         ))}
                     </Tabs>
+                )}
+                {!isReadOnly && !adminEditMode && !linesLoading && (linesError || (customApprovers || []).length === 0) && (
+                    <Box className="no-print" sx={{ px: 2.5, py: 1.5, bgcolor: '#fef2f2', borderTop: '1px solid #fecaca', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1.5 }}>
+                        <Typography sx={{ color: '#b91c1c', fontSize: '0.85rem', fontWeight: 600 }}>
+                            {linesError || '설정된 기본 결재선이 없습니다. 결재자를 직접 지정해야 기안할 수 있습니다.'}
+                        </Typography>
+                        <Box sx={{ display: 'flex', gap: 1 }}>
+                            <Button
+                                size="small"
+                                variant="outlined"
+                                color="error"
+                                onClick={() => fetchDefaultLines(docType)}
+                                sx={{ fontWeight: 'bold', bgcolor: '#fff' }}
+                            >
+                                다시 불러오기
+                            </Button>
+                            <Button
+                                size="small"
+                                variant="contained"
+                                color="error"
+                                onClick={() => setShowApproverSelector(true)}
+                                sx={{ fontWeight: 'bold' }}
+                            >
+                                결재자 지정
+                            </Button>
+                        </Box>
+                    </Box>
                 )}
             </Paper>
 
@@ -646,7 +725,10 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
             <ApprovalLineSelector 
                 open={showApproverSelector} 
                 onClose={() => setShowApproverSelector(false)}
-                onSelect={setCustomApprovers}
+                onSelect={(lines) => {
+                    setCustomApprovers(lines);
+                    if (lines && lines.length > 0) setLinesError(null);
+                }}
                 currentLines={customApprovers}
             />
             {/* Processing Section (Only for Approvers if it's their turn) */}

@@ -169,6 +169,41 @@ const MobileWorkLogPage = () => {
     const [docFormData, setDocFormData] = useState({});
     const [selectedDoc, setSelectedDoc] = useState(null);
     const [loadingDocDetail, setLoadingDocDetail] = useState(false);
+    const [mobileApprovalLines, setMobileApprovalLines] = useState([]);
+    const [mobileLinesLoading, setMobileLinesLoading] = useState(false);
+    const [mobileLinesError, setMobileLinesError] = useState(null);
+
+    const fetchMobileApprovalLines = useCallback(async (type, retries = 1) => {
+        if (!type) return [];
+        setMobileLinesLoading(true);
+        setMobileLinesError(null);
+        const deptId = user?.department_id;
+        const url = deptId ? `/approval/lines?doc_type=${type}&department_id=${deptId}` : `/approval/lines?doc_type=${type}`;
+        for (let attempt = 0; attempt <= retries; attempt++) {
+            try {
+                const res = await api.get(url);
+                const lines = Array.isArray(res.data) ? res.data : [];
+                setMobileApprovalLines(lines);
+                setMobileLinesLoading(false);
+                return lines;
+            } catch (err) {
+                console.error(`Failed to fetch mobile approval lines (attempt ${attempt + 1})`, err);
+                if (attempt < retries) {
+                    await new Promise(resolve => setTimeout(resolve, 600));
+                }
+            }
+        }
+        setMobileApprovalLines([]);
+        setMobileLinesError('결재선 정보를 불러오지 못했습니다. 잠시 후 다시 조회해 주세요.');
+        setMobileLinesLoading(false);
+        return [];
+    }, [user?.department_id]);
+
+    useEffect(() => {
+        if (showCreateModal && !editingDocId && selectedDocType) {
+            fetchMobileApprovalLines(selectedDocType);
+        }
+    }, [showCreateModal, editingDocId, selectedDocType, fetchMobileApprovalLines]);
 
     // 회사 근무 시간 (기안 모달 오픈 시 지연 로드 + 캐시)
     const [workStartTime, setWorkStartTime] = useState(() => {
@@ -693,7 +728,18 @@ const MobileWorkLogPage = () => {
             setMyPerformance(cached.data);
             if (cached.fresh && !force) return;
         } else {
-            setLoading(true);
+            let verifiedLines = mobileApprovalLines;
+        if (!editingDocId) {
+            if (!verifiedLines || verifiedLines.length === 0) {
+                verifiedLines = await fetchMobileApprovalLines(selectedDocType, 1);
+            }
+            if (!verifiedLines || verifiedLines.length === 0) {
+                alert('결재선이 설정되지 않아 기안할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 결재선 설정을 요청해 주세요.');
+                return;
+            }
+        }
+
+        setLoading(true);
         }
 
         try {
@@ -886,6 +932,17 @@ const MobileWorkLogPage = () => {
             return;
         }
 
+        let verifiedLines = mobileApprovalLines;
+        if (!editingDocId) {
+            if (!verifiedLines || verifiedLines.length === 0) {
+                verifiedLines = await fetchMobileApprovalLines(selectedDocType, 1);
+            }
+            if (!verifiedLines || verifiedLines.length === 0) {
+                alert('결재선이 설정되지 않아 기안할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 결재선 설정을 요청해 주세요.');
+                return;
+            }
+        }
+
         setLoading(true);
         try {
             // 공정별 사진 업로드
@@ -1008,6 +1065,17 @@ const MobileWorkLogPage = () => {
             }
         }
 
+        let verifiedLines = mobileApprovalLines;
+        if (!editingDocId) {
+            if (!verifiedLines || verifiedLines.length === 0) {
+                verifiedLines = await fetchMobileApprovalLines(selectedDocType, 1);
+            }
+            if (!verifiedLines || verifiedLines.length === 0) {
+                alert('결재선이 설정되지 않아 기안할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 결재선 설정을 요청해 주세요.');
+                return;
+            }
+        }
+
         setLoading(true);
         try {
             // [NEW] Calculate leave_days/hours for attendance docs before submission
@@ -1097,7 +1165,13 @@ const MobileWorkLogPage = () => {
                 // [FIX] Ensure content is a valid dictionary (Object) for Pydantic
                 content: typeof finalDocFormData === 'string' ? safeParseJSON(finalDocFormData, {}) : (finalDocFormData || {}),
                 // [FIX] Ensure attachment_file is a valid list of dicts for Pydantic
-                attachment_file: [] 
+                attachment_file: [],
+                ...(!editingDocId && verifiedLines?.length > 0 ? {
+                    custom_approvers: verifiedLines.map(l => ({
+                        staff_id: l.approver_id || l.approver?.id,
+                        sequence: l.sequence
+                    }))
+                } : {})
             };
             if (editingDocId) {
                 await api.put(`/approval/documents/${editingDocId}`, payload);
@@ -1146,6 +1220,17 @@ const MobileWorkLogPage = () => {
 
     const handleDeleteApproval = async (docId) => {
         if (!window.confirm("정말 삭제하시겠습니까?")) return;
+        let verifiedLines = mobileApprovalLines;
+        if (!editingDocId) {
+            if (!verifiedLines || verifiedLines.length === 0) {
+                verifiedLines = await fetchMobileApprovalLines(selectedDocType, 1);
+            }
+            if (!verifiedLines || verifiedLines.length === 0) {
+                alert('결재선이 설정되지 않아 기안할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 결재선 설정을 요청해 주세요.');
+                return;
+            }
+        }
+
         setLoading(true);
         try {
             await api.delete(`/approval/documents/${docId}`);
@@ -1166,6 +1251,17 @@ const MobileWorkLogPage = () => {
         if (status === 'REJECTED' && !comment) {
             alert("반려 사유를 입력해주세요.");
             return;
+        }
+
+        let verifiedLines = mobileApprovalLines;
+        if (!editingDocId) {
+            if (!verifiedLines || verifiedLines.length === 0) {
+                verifiedLines = await fetchMobileApprovalLines(selectedDocType, 1);
+            }
+            if (!verifiedLines || verifiedLines.length === 0) {
+                alert('결재선이 설정되지 않아 기안할 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 결재선 설정을 요청해 주세요.');
+                return;
+            }
         }
 
         setLoading(true);
@@ -2770,6 +2866,42 @@ const MobileWorkLogPage = () => {
                                     />
                                 ))}
                             </Stack>
+                        </Paper>
+                    )}
+
+                    {!editingDocId && (
+                        <Paper
+                            sx={{
+                                p: 1.5,
+                                mb: 2,
+                                borderRadius: 2,
+                                border: '1px solid',
+                                borderColor: (!mobileLinesLoading && (mobileLinesError || mobileApprovalLines.length === 0)) ? 'error.light' : 'divider',
+                                bgcolor: (!mobileLinesLoading && (mobileLinesError || mobileApprovalLines.length === 0)) ? '#fef2f2' : 'background.paper',
+                            }}
+                        >
+                            {mobileLinesLoading ? (
+                                <Typography variant="caption" color="text.secondary">결재선 확인 중...</Typography>
+                            ) : mobileApprovalLines.length > 0 ? (
+                                <Typography variant="caption" sx={{ color: 'text.primary', fontWeight: 600 }}>
+                                    결재선: {mobileApprovalLines.map(l => `${l.approver?.role || ''} ${l.approver?.name || ''}`.trim()).join(' → ')}
+                                </Typography>
+                            ) : (
+                                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                                    <Typography variant="caption" sx={{ color: '#b91c1c', fontWeight: 600 }}>
+                                        {mobileLinesError || '설정된 결재선이 없어 기안할 수 없습니다. 관리자에게 문의하세요.'}
+                                    </Typography>
+                                    <Button
+                                        size="small"
+                                        variant="outlined"
+                                        color="error"
+                                        onClick={() => fetchMobileApprovalLines(selectedDocType, 1)}
+                                        sx={{ flexShrink: 0, fontSize: '0.7rem', py: 0.25, px: 1 }}
+                                    >
+                                        다시 조회
+                                    </Button>
+                                </Box>
+                            )}
                         </Paper>
                     )}
 

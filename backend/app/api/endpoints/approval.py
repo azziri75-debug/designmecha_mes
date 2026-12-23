@@ -21,7 +21,7 @@ except ImportError:
 from app.api import deps
 from app.core.timezone import now_kst
 from app.models.approval import ApprovalDocument, ApprovalLine, ApprovalStep, ApprovalStatus, ApprovalAttachment
-from app.models.basics import Staff, EmployeeTimeRecord, Company
+from app.models.basics import Staff, EmployeeTimeRecord, Company, Department
 from app.models.purchasing import (
     ConsumablePurchaseWait, PurchaseOrder, PurchaseOrderItem, PurchaseStatus, 
     MaterialRequirement, OutsourcingOrder, OutsourcingStatus
@@ -300,27 +300,102 @@ async def get_approval_stats(
         "my_rejected_count": my_rejected.scalar() or 0,
     }
 
+def _normalize_doc_type(doc_type: str) -> str:
+    clean = (doc_type or "").strip().upper()
+    if clean == "SUPPLIES":
+        return "CONSUMABLES_PURCHASE"
+    if clean == "VACATION":
+        return "LEAVE_REQUEST"
+    return clean
+
+
+async def _resolve_default_approval_lines(
+    db: AsyncSession,
+    doc_type: str,
+    staff: Optional[Staff] = None,
+    department_id: Optional[int] = None,
+    strict: bool = False,
+    scope: Optional[str] = None,
+) -> List[ApprovalLine]:
+    """부서 전용 결재선 우선 조회 -> 공통(department_id IS NULL) 결재선 폴백."""
+    doc_type_clean = _normalize_doc_type(doc_type)
+
+    async def _query_lines(dtype: str, dept_id: Optional[int]) -> List[ApprovalLine]:
+        stmt = (
+            select(ApprovalLine)
+            .options(selectinload(ApprovalLine.approver))
+            .where(func.upper(ApprovalLine.doc_type) == dtype)
+        )
+        if dept_id is not None:
+            stmt = stmt.where(ApprovalLine.department_id == dept_id)
+        else:
+            stmt = stmt.where(ApprovalLine.department_id.is_(None))
+        res = await db.execute(stmt.order_by(ApprovalLine.sequence))
+        return list(res.scalars().all())
+
+    if scope == "global":
+        return await _query_lines(doc_type_clean, None)
+
+    eff_dept_id = department_id
+    if eff_dept_id is None and staff is not None:
+        eff_dept_id = staff.department_id
+        if eff_dept_id is None and getattr(staff, "department", None):
+            dept_name = staff.department.strip()
+            if dept_name:
+                dept_res = await db.execute(
+                    select(Department.id).where(
+                        func.lower(func.trim(Department.name)) == dept_name.lower()
+                    )
+                )
+                eff_dept_id = dept_res.scalar()
+
+    if strict:
+        if eff_dept_id is None:
+            return []
+        return await _query_lines(doc_type_clean, eff_dept_id)
+
+    # 1순위: 부서 전용 결재선
+    if eff_dept_id is not None:
+        dept_lines = await _query_lines(doc_type_clean, eff_dept_id)
+        if dept_lines:
+            return dept_lines
+
+    # IMPORT_PURCHASE_ORDER 전용 추가 폴백
+    if doc_type_clean == "IMPORT_PURCHASE_ORDER":
+        if eff_dept_id is not None:
+            dept_po = await _query_lines("PURCHASE_ORDER", eff_dept_id)
+            if dept_po:
+                return dept_po
+        global_imp = await _query_lines("IMPORT_PURCHASE_ORDER", None)
+        if global_imp:
+            return global_imp
+        global_po = await _query_lines("PURCHASE_ORDER", None)
+        if global_po:
+            return global_po
+        return []
+
+    # 2순위: 공통(department_id IS NULL) 결재선 폴백
+    return await _query_lines(doc_type_clean, None)
+
+
 @router.get("/lines", response_model=List[ApprovalLineResponse])
 async def get_approval_lines(
     doc_type: str = Query(...),
     department_id: Optional[int] = Query(None),
-    db: AsyncSession = Depends(deps.get_db)
+    strict: bool = Query(False),
+    scope: Optional[str] = Query(None),
+    db: AsyncSession = Depends(deps.get_db),
+    current_user: Staff = Depends(deps.get_current_user),
 ):
-    """문서 종류별 결재선 조회 (부서 전용만 사용 — 공통 결재선 폴백 없음)"""
-    doc_type_clean = doc_type.strip().upper()
-
-    if department_id is not None:
-        res = await db.execute(
-            select(ApprovalLine)
-            .options(selectinload(ApprovalLine.approver))
-            .where(func.upper(ApprovalLine.doc_type) == doc_type_clean)
-            .where(ApprovalLine.department_id == department_id)
-            .order_by(ApprovalLine.sequence)
-        )
-        return res.scalars().all()
-
-    # department_id 미전달 → 빈 목록 반환 (공통 결재선 사용 안 함)
-    return []
+    """문서 종류별 결재선 조회 (부서 전용 우선 -> 공통 폴백, strict/scope로 관리자 편집 분리)"""
+    return await _resolve_default_approval_lines(
+        db,
+        doc_type=doc_type,
+        staff=current_user,
+        department_id=department_id,
+        strict=strict,
+        scope=scope,
+    )
 
 
 @router.post("/lines", response_model=List[ApprovalLineResponse])
@@ -682,80 +757,21 @@ async def create_document(
                 if target_s:
                     lines_to_process.append({"approver_id": ca.staff_id, "sequence": ca.sequence, "role": target_s.role})
         else:
-            # Get default approval lines from template (Case-insensitive & Trimmed)
-            doc_type_clean = doc_in.doc_type.strip().upper()
-            print(f"[DEBUG] Fetching approval lines for: '{doc_type_clean}' (Original: '{doc_in.doc_type}')")
-
-            # 부서 전용 결재선만 사용 (공통 결재선 폴백 없음)
-            author_dept_id = current_user.department_id
-            lines = []
-
-            if author_dept_id:
-                dept_lines_res = await db.execute(
-                    select(ApprovalLine)
-                    .options(selectinload(ApprovalLine.approver))
-                    .where(
-                        func.upper(ApprovalLine.doc_type) == doc_type_clean,
-                        ApprovalLine.department_id == author_dept_id
-                    )
-                    .order_by(ApprovalLine.sequence)
-                )
-                lines = list(dept_lines_res.scalars().all())
-                if lines:
-                    print(f"[DEBUG] Using dept-specific lines for dept_id={author_dept_id}: {len(lines)} lines")
-                else:
-                    print(f"[WARNING] No dept-specific lines for dept_id={author_dept_id}, doc_type={doc_type_clean}")
-            else:
-                print(f"[WARNING] User {current_user.id} has no department_id, no approval lines loaded")
-
-
-            if not lines:
-                if doc_type_clean == "IMPORT_PURCHASE_ORDER":
-                    # [FIX] 폴백 우선순위:
-                    # 1순위: 기안자 부서의 PURCHASE_ORDER 결재선
-                    # 2순위: 공통(department_id IS NULL) PURCHASE_ORDER 결재선
-                    if author_dept_id:
-                        dept_po_res = await db.execute(
-                            select(ApprovalLine)
-                            .options(selectinload(ApprovalLine.approver))
-                            .where(
-                                func.upper(ApprovalLine.doc_type) == "PURCHASE_ORDER",
-                                ApprovalLine.department_id == author_dept_id
-                            )
-                            .order_by(ApprovalLine.sequence)
-                        )
-                        lines = list(dept_po_res.scalars().all())
-                        if lines:
-                            print(f"[DEBUG] IMPORT_PURCHASE_ORDER: using same-dept PURCHASE_ORDER lines for dept_id={author_dept_id} ({len(lines)} lines)")
-
-                    if not lines:
-                        global_po_res = await db.execute(
-                            select(ApprovalLine)
-                            .options(selectinload(ApprovalLine.approver))
-                            .where(
-                                func.upper(ApprovalLine.doc_type) == "PURCHASE_ORDER",
-                                ApprovalLine.department_id.is_(None)
-                            )
-                            .order_by(ApprovalLine.sequence)
-                        )
-                        lines = list(global_po_res.scalars().all())
-                        if lines:
-                            print(f"[DEBUG] IMPORT_PURCHASE_ORDER: falling back to global PURCHASE_ORDER lines ({len(lines)} lines)")
-                        else:
-                            print(f"[WARNING] IMPORT_PURCHASE_ORDER: no PURCHASE_ORDER lines found for dept_id={author_dept_id} or global")
-                else:
-                    print(f"[WARNING] No default approval lines found for {doc_type_clean}")
+            lines = await _resolve_default_approval_lines(
+                db, doc_type=doc_in.doc_type, staff=current_user
+            )
             for line in lines:
                 if line.approver:
                     lines_to_process.append({"approver_id": line.approver_id, "sequence": line.sequence, "role": line.approver.role})
                 else:
-                    print(f"[WARNING] ApprovalLine ID {line.id} has no approver_id")
+                    logger.warning(f"[APPROVAL] ApprovalLine ID {line.id} has no approver")
 
-        # Validate approval lines for non-draft documents
+        # Validate approval lines: block 0-approver submission
         if not lines_to_process:
-            # Check if this document type is one that *must* have a predefined line
-            if doc_in.doc_type not in ["INTERNAL_DRAFT", "EXPENSE_REPORT", "CONSUMABLES_PURCHASE", "EARLY_LEAVE", "LEAVE_REQUEST", "PURCHASE_ORDER", "OVERTIME", "IMPORT_PURCHASE_ORDER"]:
-                pass 
+            raise HTTPException(
+                status_code=400,
+                detail="결재선이 설정되지 않아 기안할 수 없습니다. 결재자를 직접 지정하거나 관리자에게 부서/공통 결재선 설정을 요청해 주세요."
+            )
         
         author_rank = get_staff_rank(current_user.role)
         # [FIX] 하드코딩된 1 대신 결재선의 최소 순번부터 시작하도록 수정
@@ -1815,12 +1831,15 @@ async def update_document(
         should_reset_status = (current_user.user_type != "ADMIN") or is_rejected
     
         if should_reset_status:
-            doc.status = ApprovalStatus.PENDING
-            doc.rejection_reason = None
-            
-            # Delete existing steps before regenerating (Avoid duplicates on partial update)
-            await db.execute(delete(ApprovalStep).where(ApprovalStep.document_id == doc_id))
-            
+            # 기존 결재 단계를 먼저 조회 (재생성 전 검증 및 보존용)
+            existing_steps_res = await db.execute(
+                select(ApprovalStep)
+                .options(selectinload(ApprovalStep.approver))
+                .where(ApprovalStep.document_id == doc_id)
+                .order_by(ApprovalStep.sequence)
+            )
+            existing_steps = list(existing_steps_res.scalars().all())
+
             lines_to_process = []
             if doc_in.custom_approvers:
                 for ca in doc_in.custom_approvers:
@@ -1829,66 +1848,41 @@ async def update_document(
                     if target_s:
                         lines_to_process.append({"approver_id": ca.staff_id, "sequence": ca.sequence, "role": target_s.role})
             else:
-                doc_type_clean = doc.doc_type.strip().upper()
+                author_staff = current_user
+                if doc.author_id and doc.author_id != current_user.id:
+                    author_res = await db.execute(select(Staff).where(Staff.id == doc.author_id))
+                    fetched_author = author_res.scalars().first()
+                    if fetched_author:
+                        author_staff = fetched_author
 
-                # [FIX] 부서별 결재선 필터링 - create_document와 동일한 로직 적용
-                # 기존 코드는 부서 필터 없이 전체 결재선을 불러와 중복 생성 버그 발생
-                author_dept_id = current_user.department_id
-                lines = []
-
-                if author_dept_id:
-                    dept_lines_res = await db.execute(
-                        select(ApprovalLine)
-                        .options(selectinload(ApprovalLine.approver))
-                        .where(
-                            func.upper(ApprovalLine.doc_type) == doc_type_clean,
-                            ApprovalLine.department_id == author_dept_id
-                        )
-                        .order_by(ApprovalLine.sequence)
-                    )
-                    lines = list(dept_lines_res.scalars().all())
-                    if lines:
-                        print(f"[DEBUG] update_document: Using dept-specific lines for dept_id={author_dept_id}: {len(lines)} lines")
-                    else:
-                        print(f"[WARNING] update_document: No dept-specific lines for dept_id={author_dept_id}, doc_type={doc_type_clean}")
-                else:
-                    print(f"[WARNING] update_document: User {current_user.id} has no department_id, no approval lines loaded")
-
-                # IMPORT_PURCHASE_ORDER 폴백: 1순위=동일부서 PURCHASE_ORDER, 2순위=공통(NULL)
-                if not lines and doc_type_clean == "IMPORT_PURCHASE_ORDER":
-                    if author_dept_id:
-                        dept_po_res = await db.execute(
-                            select(ApprovalLine)
-                            .options(selectinload(ApprovalLine.approver))
-                            .where(
-                                func.upper(ApprovalLine.doc_type) == "PURCHASE_ORDER",
-                                ApprovalLine.department_id == author_dept_id
-                            )
-                            .order_by(ApprovalLine.sequence)
-                        )
-                        lines = list(dept_po_res.scalars().all())
-                        if lines:
-                            print(f"[DEBUG] update_document IMPORT_PURCHASE_ORDER: using same-dept PURCHASE_ORDER lines for dept_id={author_dept_id} ({len(lines)} lines)")
-
-                    if not lines:
-                        global_po_res = await db.execute(
-                            select(ApprovalLine)
-                            .options(selectinload(ApprovalLine.approver))
-                            .where(
-                                func.upper(ApprovalLine.doc_type) == "PURCHASE_ORDER",
-                                ApprovalLine.department_id.is_(None)
-                            )
-                            .order_by(ApprovalLine.sequence)
-                        )
-                        lines = list(global_po_res.scalars().all())
-                        if lines:
-                            print(f"[DEBUG] update_document IMPORT_PURCHASE_ORDER: falling back to global PURCHASE_ORDER lines ({len(lines)} lines)")
-
+                lines = await _resolve_default_approval_lines(
+                    db, doc_type=doc.doc_type, staff=author_staff
+                )
                 for line in lines:
                     if line.approver:
                         lines_to_process.append({"approver_id": line.approver_id, "sequence": line.sequence, "role": line.approver.role})
                     else:
-                        print(f"[WARNING] update_document: ApprovalLine ID {line.id} has no approver")
+                        logger.warning(f"[APPROVAL] update_document: ApprovalLine ID {line.id} has no approver")
+
+            # 템플릿/커스텀 결재선이 비어 있으면 기존 유효 결재선 유지
+            if not lines_to_process and existing_steps:
+                lines_to_process = [
+                    {"approver_id": s.approver_id, "sequence": s.sequence, "role": s.approver.role}
+                    for s in existing_steps
+                    if s.approver
+                ]
+
+            if not lines_to_process:
+                raise HTTPException(
+                    status_code=400,
+                    detail="결재선이 설정되지 않아 문서를 제출할 수 없습니다. 결재자를 직접 지정하거나 관리자에게 결재선 설정을 요청해 주세요."
+                )
+
+            doc.status = ApprovalStatus.PENDING
+            doc.rejection_reason = None
+
+            # Delete existing steps only after verifying replacement lines are non-empty
+            await db.execute(delete(ApprovalStep).where(ApprovalStep.document_id == doc_id))
             
             author_rank = get_staff_rank(current_user.role)
             # [FIX] 하드코딩된 1 대신 결재선의 최소 순번부터 시작하도록 수정 (순번 어긋남 방지)

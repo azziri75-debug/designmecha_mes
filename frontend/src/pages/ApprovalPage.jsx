@@ -222,7 +222,7 @@ const ApprovalPage = () => {
             const types = Object.keys(DOC_TYPES);
             const entries = await Promise.all(
                 types.map(type =>
-                    api.get(`/approval/lines?doc_type=${type}`).then(res => [type, res.data])
+                    api.get(`/approval/lines?doc_type=${type}&scope=global`).then(res => [type, res.data])
                 )
             );
             setApprovalLines(Object.fromEntries(entries));

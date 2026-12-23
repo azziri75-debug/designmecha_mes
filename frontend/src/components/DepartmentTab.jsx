@@ -388,7 +388,7 @@ export default function DepartmentTab() {
     const result = {};
     await Promise.all(DOC_TYPES.map(async (dt) => {
       try {
-        const res = await api.get(`/approval/lines?doc_type=${dt.value}&department_id=${deptId}`);
+        const res = await api.get(`/approval/lines?doc_type=${dt.value}&department_id=${deptId}&strict=true`);
         result[dt.value] = res.data;
       } catch { result[dt.value] = []; }
     }));

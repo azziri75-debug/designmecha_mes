@@ -40,8 +40,8 @@ const NewPartnerForm = ({ defaultName, onSuccess, onCancel }) => {
     };
 
     return (
-        <Box sx={{ p: 2, bgcolor: '#fff8e1', border: '1px solid #ffe0b2', borderRadius: 1 }}>
-            <Typography variant="body2" color="#e65100" fontWeight="bold" sx={{ mb: 2 }}>
+        <Box sx={{ p: 2, bgcolor: 'action.hover', border: 1, borderColor: 'warning.main', borderRadius: 1 }}>
+            <Typography variant="body2" color="warning.main" fontWeight="bold" sx={{ mb: 2 }}>
                 신규 거래처(공급사) 등록
             </Typography>
             <Grid container spacing={2}>
@@ -318,15 +318,15 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
 
     return (
         <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-            <DialogTitle sx={{ fontWeight: 'bold', color: '#1976d2', borderBottom: '1px solid #eee' }}>
+            <DialogTitle sx={{ fontWeight: 'bold', color: 'primary.main', borderBottom: 1, borderColor: 'divider' }}>
                 소모품 발주 매칭 및 생성
             </DialogTitle>
-            <DialogContent sx={{ backgroundColor: '#f9fafb', py: 2 }}>
+            <DialogContent sx={{ bgcolor: 'background.default', py: 2 }}>
 
                 {/* 원본 신청 정보 */}
                 <Box sx={{ mb: 2 }}>
                     <Typography variant="subtitle2" color="primary" gutterBottom>원본 신청기안 정보</Typography>
-                    <Paper sx={{ p: 2, bgcolor: '#fff', border: '1px solid #e0e0e0' }} elevation={0}>
+                    <Paper sx={{ p: 2, bgcolor: 'background.paper', border: 1, borderColor: 'divider' }} elevation={0}>
                         <Grid container spacing={2}>
                             <Grid item xs={4}>
                                 <Typography variant="caption" color="textSecondary">요청 품목명</Typography>
@@ -339,7 +339,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                                 <Typography variant="body2">
                                     {waitItem.requested_spec || '-'}
                                     {waitItem.requested_manufacturer && (
-                                        <span style={{ color: '#666', marginLeft: 6 }}>({waitItem.requested_manufacturer})</span>
+                                        <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>({waitItem.requested_manufacturer})</span>
                                     )}
                                 </Typography>
                             </Grid>
@@ -357,7 +357,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                             </Grid>
                         </Grid>
                         {(waitItem.remarks) && (
-                            <Typography variant="body2" sx={{ mt: 1, color: '#666', fontSize: '0.8rem' }}>
+                            <Typography variant="body2" sx={{ mt: 1, color: 'text.secondary', fontSize: '0.8rem' }}>
                                 📝 비고: {waitItem.remarks}
                             </Typography>
                         )}
@@ -365,7 +365,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                 </Box>
 
                 {/* 거래처(공급사) 선택 */}
-                <Paper sx={{ p: 2, mb: 2, bgcolor: '#fff', border: '1px solid #e0e0e0' }} elevation={0}>
+                <Paper sx={{ p: 2, mb: 2, bgcolor: 'background.paper', border: 1, borderColor: 'divider' }} elevation={0}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
                         <Typography variant="subtitle2" color="primary">
                             <Store size={14} style={{ marginRight: 4, verticalAlign: 'middle' }} />
@@ -410,7 +410,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                             placeholder="거래처명 검색..."
                             value={partnerSearchQuery}
                             onChange={(e) => setPartnerSearchQuery(e.target.value)}
-                            sx={{ flex: 1, bgcolor: '#fff' }}
+                            sx={{ flex: 1, bgcolor: 'background.paper' }}
                             InputProps={{
                                 startAdornment: <InputAdornment position="start"><Search size={14} /></InputAdornment>
                             }}
@@ -433,14 +433,15 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                         }}
                         style={{
                             width: '100%', padding: '8px 12px', borderRadius: '4px',
-                            border: selectedPartnerId ? '2px solid #1976d2' : '1px solid #ccc',
+                            border: selectedPartnerId ? '2px solid var(--color-primary)' : '1px solid var(--border-default)',
                             fontSize: '14px', boxSizing: 'border-box',
-                            backgroundColor: selectedPartnerId ? '#e3f2fd' : '#fff'
+                            backgroundColor: selectedPartnerId ? 'var(--color-primary-soft)' : 'var(--bg-surface)',
+                            color: 'var(--text-primary)'
                         }}
                     >
-                        <option value="">공급사를 선택하세요</option>
+                        <option value="" style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}>공급사를 선택하세요</option>
                         {filteredPartners.map((p) => (
-                            <option key={p.id} value={p.id}>
+                            <option key={p.id} value={p.id} style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}>
                                 {p.name} {p.manager_name ? `(${p.manager_name})` : ''}
                             </option>
                         ))}
@@ -448,7 +449,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                 </Paper>
 
                 {/* 발주 품목 선택/등록 */}
-                <Paper sx={{ p: 2, mb: 2, bgcolor: '#fff', border: '1px solid #e0e0e0' }} elevation={0}>
+                <Paper sx={{ p: 2, mb: 2, bgcolor: 'background.paper', border: 1, borderColor: 'divider' }} elevation={0}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
                         <Typography variant="subtitle2" color="primary">
                             <Package size={14} style={{ marginRight: 4, verticalAlign: 'middle' }} />
@@ -470,7 +471,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                     </RadioGroup>
 
                     {mode === 'EXISTING' && (
-                        <Box sx={{ p: 2, bgcolor: '#f5f5f5', borderRadius: 1 }}>
+                        <Box sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1 }}>
                             <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
                                 <TextField
                                     fullWidth
@@ -479,7 +480,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                                     size="small"
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
-                                    sx={{ bgcolor: '#fff' }}
+                                    sx={{ bgcolor: 'background.paper' }}
                                     InputProps={{
                                         startAdornment: <InputAdornment position="start"><Search size={14} /></InputAdornment>
                                     }}
@@ -503,7 +504,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                                 <CircularProgress size={24} sx={{ display: 'block', m: 'auto' }} />
                             ) : (
                                 <List
-                                    sx={{ bgcolor: 'background.paper', border: '1px solid #ccc', borderRadius: 1, maxHeight: 200, overflow: 'auto' }}
+                                    sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1, maxHeight: 200, overflow: 'auto' }}
                                     disablePadding
                                 >
                                     {matchedProducts.length > 0 ? matchedProducts.map((p) => (
@@ -512,7 +513,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                                             button
                                             selected={selectedProductId === p.id}
                                             onClick={() => { setSelectedProductId(p.id); setAutoMatchedProduct(p); }}
-                                            sx={{ '&.Mui-selected': { bgcolor: '#e3f2fd' }, borderBottom: '1px solid #f0f0f0' }}
+                                            sx={{ '&.Mui-selected': { bgcolor: 'action.selected' }, borderBottom: 1, borderColor: 'divider' }}
                                         >
                                             <ListItemText
                                                 primary={
@@ -539,8 +540,8 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                     )}
 
                     {mode === 'NEW' && (
-                        <Box sx={{ p: 2, bgcolor: '#fff8e1', borderRadius: 1, border: '1px solid #ffe0b2' }}>
-                            <Typography variant="body2" color="#e65100" sx={{ mb: 2 }}>
+                        <Box sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1, border: 1, borderColor: 'warning.main' }}>
+                            <Typography variant="body2" color="warning.main" sx={{ mb: 2 }}>
                                 <b>안내:</b> 품목 마스터 없이 신청서 텍스트 그대로 발주서를 생성합니다. 가급적 마스터 등록을 권장합니다.
                             </Typography>
                             <Grid container spacing={2}>
@@ -562,7 +563,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                 </Paper>
 
                 {/* 발주 단가 및 비고 */}
-                <Paper sx={{ p: 2, bgcolor: '#fff', border: '1px solid #e0e0e0' }} elevation={0}>
+                <Paper sx={{ p: 2, bgcolor: 'background.paper', border: 1, borderColor: 'divider' }} elevation={0}>
                     <Typography variant="subtitle2" color="primary" sx={{ mb: 2 }}>발주 조건</Typography>
                     <Grid container spacing={2}>
                         <Grid item xs={6}>
@@ -654,9 +655,9 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                                         onClick={() => handleSelectHistoryPrice(h.unit_price)}
                                         sx={{ cursor: 'pointer' }}
                                     >
-                                        <TableCell sx={{ fontSize: '0.8rem', color: '#555' }}>{h.order_date || '-'}</TableCell>
-                                        <TableCell sx={{ fontSize: '0.8rem', color: '#555' }}>{h.partner_name || '-'}</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 'bold', color: '#1976d2' }}>
+                                        <TableCell sx={{ fontSize: '0.8rem', color: 'text.secondary' }}>{h.order_date || '-'}</TableCell>
+                                        <TableCell sx={{ fontSize: '0.8rem', color: 'text.secondary' }}>{h.partner_name || '-'}</TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 'bold', color: 'primary.main' }}>
                                             ₩{Number(h.unit_price || 0).toLocaleString()}
                                         </TableCell>
                                     </TableRow>
@@ -667,7 +668,7 @@ const ConsumableOrderModal = ({ open, onClose, onSuccess, waitItem }) => {
                 </Box>
             </Popover>
 
-            <DialogActions sx={{ p: 2, bgcolor: '#f5f5f5', borderTop: '1px solid #ddd' }}>
+            <DialogActions sx={{ p: 2, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
                 <Button onClick={onClose} disabled={loading} color="inherit">취소</Button>
                 <Button
                     onClick={handleSubmit}

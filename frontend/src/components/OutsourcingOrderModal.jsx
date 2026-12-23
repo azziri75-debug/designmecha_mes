@@ -691,7 +691,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
     return (
         <Dialog open={isOpen} onClose={onClose} maxWidth="lg" fullWidth>
             <DialogTitle>{order ? "외주 발주 수정" : "외주 발주 등록"}</DialogTitle>
-            <DialogContent sx={{ p: 2, bgcolor: '#f8f9fa' }}>
+            <DialogContent sx={{ p: 2, bgcolor: 'background.default' }}>
                 <Paper variant="outlined" sx={{ p: 2, mb: 2, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'center' }}>
                     <Autocomplete
                         options={partners}
@@ -702,7 +702,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                         renderInput={(params) => <TextField {...params} label="외주처 검색/선택" size="small" sx={{ minWidth: 250 }} required />}
                         sx={{ flexGrow: 1 }}
                     />
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, border: '1px solid #ddd', borderRadius: 1, px: 1.5, py: 0.5, height: 38, bgcolor: (formData.status === 'QUOTATION' || formData.status === 'QUOTATION_COMPLETE') ? '#f3e5f5' : 'transparent' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, border: 1, borderColor: 'divider', borderRadius: 1, px: 1.5, py: 0.5, height: 38, bgcolor: (formData.status === 'QUOTATION' || formData.status === 'QUOTATION_COMPLETE') ? 'action.selected' : 'transparent' }}>
                         <FormControlLabel
                             control={
                                 <Checkbox
@@ -719,7 +719,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                     disabled={!!order && (order.status === 'QUOTATION_COMPLETE' || order.status === 'COMPLETED')}
                                 />
                             }
-                            label={<Typography variant="body2" sx={{ fontWeight: 'bold', color: '#7b1fa2' }}>견적의뢰 전용</Typography>}
+                            label={<Typography variant="body2" sx={{ fontWeight: 'bold', color: 'primary.main' }}>견적의뢰 전용</Typography>}
                             sx={{ margin: 0 }}
                         />
                     </Box>
@@ -803,7 +803,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                             <col style={{ width: ooColW.amount + 'px' }} />
                             <col style={{ width: '60px' }} />
                         </colgroup>
-                        <TableHead sx={{ bgcolor: '#f4f4f5' }}>
+                        <TableHead sx={{ bgcolor: 'action.hover' }}>
                             <TableRow>
                                 <TableCell sx={{ fontWeight: 'bold', width: 50, textAlign: 'center' }}>No</TableCell>
                                 <TableCell sx={{ fontWeight: 'bold', position: 'relative', userSelect: 'none' }}>
@@ -836,7 +836,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                     <React.Fragment key={index}>
                                         {/* Row 1: Primary Fields */}
                                         <TableRow sx={{ '& > td': { borderBottom: 'none' } }}>
-                                            <TableCell rowSpan={2} sx={{ textAlign: 'center', borderRight: '1px solid #eee' }}>{index + 1}</TableCell>
+                                            <TableCell rowSpan={2} sx={{ textAlign: 'center', borderRight: 1, borderColor: 'divider' }}>{index + 1}</TableCell>
                                             <TableCell>
                                                 <Autocomplete
                                                     size="small"
@@ -955,7 +955,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                                     ).toLocaleString()}
                                                 </Typography>
                                             </TableCell>
-                                            <TableCell rowSpan={2} align="center" sx={{ borderLeft: '1px solid #eee' }}>
+                                            <TableCell rowSpan={2} align="center" sx={{ borderLeft: 1, borderColor: 'divider' }}>
                                                 <IconButton 
                                                     size="small" 
                                                     color="error" 
@@ -968,7 +968,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                         </TableRow>
 
                                         {/* Row 2: 중량 기준 상세 or 비고 */}
-                                        <TableRow sx={{ bgcolor: '#fafafa' }}>
+                                        <TableRow sx={{ bgcolor: 'action.hover' }}>
                                             <TableCell colSpan={5} sx={{ pt: 1, pb: 1 }}>
                                                 {item.pricing_type === 'WEIGHT' ? (
                                                     <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -999,7 +999,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                                                 value={item.total_weight || ''}
                                                                 onChange={e => handleItemChange(index, 'total_weight', e.target.value)}
                                                                 placeholder="총 중량"
-                                                                inputProps={{ style: { textAlign: 'right', color: '#1976d2', fontWeight: 'bold' } }}
+                                                                inputProps={{ style: { textAlign: 'right', color: 'var(--color-primary-text)', fontWeight: 'bold' } }}
                                                             />
                                                         </Box>
                                                         <Box sx={{ minWidth: 130 }}>
@@ -1014,7 +1014,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                                         </Box>
                                                         <Box sx={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', pb: 0.5 }}>
                                                             <Typography variant="caption" color="text.secondary">개당 단가 (자동)</Typography>
-                                                            <Typography variant="body2" sx={{ color: 'success.main', fontWeight: 'bold', textAlign: 'right', border: '1px solid #e0e0e0', px: 1, py: 0.8, borderRadius: 1, minWidth: 100 }}>
+                                                            <Typography variant="body2" sx={{ color: 'success.main', fontWeight: 'bold', textAlign: 'right', border: 1, borderColor: 'divider', px: 1, py: 0.8, borderRadius: 1, minWidth: 100 }}>
                                                                 ₩{(parseFloat(item.unit_price) || 0).toLocaleString()}
                                                             </Typography>
                                                         </Box>
@@ -1024,7 +1024,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                                                 size="small" placeholder="비고"
                                                                 value={item.note || ''}
                                                                 onChange={e => handleItemChange(index, 'note', e.target.value)}
-                                                                sx={{ bgcolor: 'white', minWidth: 160 }}
+                                                                sx={{ bgcolor: 'background.paper', minWidth: 160 }}
                                                                 InputProps={{
                                                                     endAdornment: (
                                                                         <Tooltip title="동일 품목·공정 기존 비고">
@@ -1044,7 +1044,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                                                         fullWidth
                                                         value={item.note || ''}
                                                         onChange={(e) => handleItemChange(index, 'note', e.target.value)}
-                                                        sx={{ bgcolor: 'white' }}
+                                                        sx={{ bgcolor: 'background.paper' }}
                                                         InputProps={{
                                                             endAdornment: (
                                                                 <Tooltip title="동일 품목·공정의 기존 비고 불러오기">
@@ -1073,7 +1073,7 @@ const OutsourcingOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems
                     <Button variant="outlined" startIcon={<AddIcon />} onClick={handleAddItem} size="small">항목 추가</Button>
                 )}
             </DialogContent>
-            <DialogActions sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', zIndex: 100, borderTop: '2px solid #ddd', p: 2, boxShadow: '0 -4px 10px rgba(0,0,0,0.1)' }}>
+            <DialogActions sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', zIndex: 100, borderTop: 1, borderColor: 'divider', p: 2, boxShadow: '0 -4px 10px rgba(0,0,0,0.1)' }}>
                 <Button onClick={onClose}>취소</Button>
                 {canApprove(approvalDoc) && (
                     <>

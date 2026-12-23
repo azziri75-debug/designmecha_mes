@@ -826,8 +826,8 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
     return (
         <Dialog open={isOpen} onClose={onClose} maxWidth="lg" fullWidth>
             <DialogTitle>{order ? "발주서 수정" : "발주서 등록"}</DialogTitle>
-            <DialogContent sx={{ p: 0, bgcolor: '#f8f9fa', overflow: 'auto' }}>
-                <Box ref={printRef} sx={{ width: '100%', maxWidth: '100%', p: 2.5, bgcolor: 'white', display: 'flex', flexDirection: 'column' }}>
+            <DialogContent sx={{ p: 0, bgcolor: 'background.default', overflow: 'auto' }}>
+                <Box ref={printRef} sx={{ width: '100%', maxWidth: '100%', p: 2.5, bgcolor: 'background.paper', color: 'text.primary', display: 'flex', flexDirection: 'column' }}>
                     {/* Header Section: Partner & Order Info */}
                 <Paper variant="outlined" sx={{ p: 2, mb: 2, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'center' }}>
                     <Autocomplete
@@ -906,7 +906,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
 
                     {/* 해외발주 토글 */}
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto', flexShrink: 0 }}>
-                        <Typography variant="body2" sx={{ fontWeight: 'bold', color: isImport ? '#1565c0' : '#888' }}>
+                        <Typography variant="body2" sx={{ fontWeight: 'bold', color: isImport ? 'primary.main' : 'text.secondary' }}>
                             🌐 해외발주
                         </Typography>
                         <Switch
@@ -928,8 +928,8 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
 
                 {/* 해외발주 Vendor TEL/FAX */}
                 {isImport && (
-                    <Paper variant="outlined" sx={{ p: 1.5, mb: 2, bgcolor: '#e3f2fd', display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <Typography variant="caption" sx={{ fontWeight: 'bold', color: '#1565c0' }}>🌐 Vendor Contact (Import PO)</Typography>
+                    <Paper variant="outlined" sx={{ p: 1.5, mb: 2, bgcolor: 'action.hover', borderColor: 'primary.main', display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <Typography variant="caption" sx={{ fontWeight: 'bold', color: 'primary.main' }}>🌐 Vendor Contact (Import PO)</Typography>
                         <TextField
                             label="Vendor TEL"
                             value={vendorTel}
@@ -946,7 +946,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                             placeholder="+86-379-XXXX-XXXX"
                             sx={{ minWidth: 200 }}
                         />
-                        <Typography variant="caption" sx={{ color: '#1565c0' }}>💵 금액 단위: USD ($) 자동 적용</Typography>
+                        <Typography variant="caption" sx={{ color: 'primary.main' }}>💵 금액 단위: USD ($) 자동 적용</Typography>
                     </Paper>
                 )}
 
@@ -972,7 +972,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                             <col style={{ width: colW.amount + 'px' }} />
                             <col style={{ width: '60px' }} />
                         </colgroup>
-                        <TableHead sx={{ bgcolor: '#f4f4f5' }}>
+                        <TableHead sx={{ bgcolor: 'action.hover' }}>
                             <TableRow>
                                 <TableCell sx={{ fontWeight: 'bold', width: 50, textAlign: 'center' }}>No</TableCell>
                                 <TableCell sx={{ fontWeight: 'bold', position: 'relative', userSelect: 'none' }}>
@@ -1045,7 +1045,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                                     <React.Fragment key={index}>
                                         {/* Row 1: Primary Fields */}
                                         <TableRow sx={{ '& > td': { borderBottom: 'none' } }}>
-                                            <TableCell rowSpan={2} sx={{ textAlign: 'center', borderRight: '1px solid #eee', bgcolor: '#fafafa' }}>{index + 1}</TableCell>
+                                            <TableCell rowSpan={2} sx={{ textAlign: 'center', borderRight: 1, borderColor: 'divider', bgcolor: 'action.hover' }}>{index + 1}</TableCell>
                                             <TableCell>
                                                 <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
                                                     <Box sx={{ flexGrow: 1 }}>
@@ -1098,7 +1098,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                                                         onChange={(e) => handleItemChange(index, 'specification', e.target.value)}
                                                         placeholder="규격"
                                                         readOnly={!!selectedOption?.product}
-                                                        sx={{ bgcolor: selectedOption?.product ? '#f9f9f9' : 'white' }}
+                                                        sx={{ bgcolor: selectedOption?.product ? 'action.hover' : 'background.paper' }}
                                                     />
                                                 </TableCell>
                                             ) : (purchaseTypeState === 'PART' || purchaseTypeState === 'RAW_MATERIAL') ? (
@@ -1110,7 +1110,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                                                             value={item.material || ''}
                                                             onChange={(e) => handleItemChange(index, 'material', e.target.value)}
                                                             placeholder="재질"
-                                                            sx={{ bgcolor: 'white' }}
+                                                            sx={{ bgcolor: 'background.paper' }}
                                                         />
                                                     </TableCell>
                                                     <TableCell sx={{ width: 120 }}>
@@ -1120,7 +1120,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                                                             value={item.order_size || ''}
                                                             onChange={(e) => handleItemChange(index, 'order_size', e.target.value)}
                                                             placeholder="주문사이즈"
-                                                            sx={{ bgcolor: 'white' }}
+                                                            sx={{ bgcolor: 'background.paper' }}
                                                         />
                                                     </TableCell>
                                                 </>
@@ -1158,11 +1158,11 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                                                 </Box>
                                             </TableCell>
                                             <TableCell sx={{ width: 130, textAlign: 'right' }}>
-                                                <Typography variant="body2" sx={{ fontWeight: 'bold', color: isImport ? '#1565c0' : 'inherit' }}>
+                                                <Typography variant="body2" sx={{ fontWeight: 'bold', color: isImport ? 'primary.main' : 'inherit' }}>
                                                     {isImport ? '$' : '\u20a9'}{((parseFloat(item.quantity) || 0) * (parseFloat(item.unit_price) || 0)).toLocaleString(isImport ? 'en-US' : 'ko-KR', { minimumFractionDigits: isImport ? 2 : 0, maximumFractionDigits: isImport ? 2 : 0 })}
                                                 </Typography>
                                             </TableCell>
-                                            <TableCell rowSpan={2} align="center" sx={{ borderLeft: '1px solid #eee' }}>
+                                            <TableCell rowSpan={2} align="center" sx={{ borderLeft: 1, borderColor: 'divider' }}>
                                                 <IconButton 
                                                     size="small" 
                                                     color="error" 
@@ -1175,7 +1175,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                                         </TableRow>
 
                                         {/* Row 2: Secondary Fields (Hidden for Consumables except for Note) */}
-                                            <TableRow sx={{ bgcolor: '#fafafa' }}>
+                                            <TableRow sx={{ bgcolor: 'action.hover' }}>
                                                 <TableCell 
                                                     colSpan={
                                                         purchaseTypeState === 'CONSUMABLE' ? 5 : 
@@ -1190,7 +1190,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                                                         fullWidth
                                                         value={item.note || ''}
                                                         onChange={(e) => handleItemChange(index, 'note', e.target.value)}
-                                                        sx={{ bgcolor: 'white' }}
+                                                        sx={{ bgcolor: 'background.paper' }}
                                                         InputProps={{
                                                             endAdornment: (
                                                                 <Tooltip title="동일 품목·공정의 기존 비고 불러오기">
@@ -1237,7 +1237,7 @@ const PurchaseOrderModal = ({ isOpen, onClose, onSuccess, order, initialItems, p
                 </Box>
             </Box>
         </DialogContent>
-            <DialogActions sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', zIndex: 100, borderTop: '2px solid #ddd', p: 2, boxShadow: '0 -4px 10px rgba(0,0,0,0.1)' }}>
+            <DialogActions sx={{ position: 'sticky', bottom: 0, bgcolor: 'background.paper', zIndex: 100, borderTop: 1, borderColor: 'divider', p: 2, boxShadow: '0 -4px 10px rgba(0,0,0,0.1)' }}>
                 <Button onClick={onClose}>취소</Button>
                 {/* 👇 소모품(CONSUMABLE)이 아닐 때만 인쇄 버튼 노출 👇 */}
                 {purchaseTypeState !== 'CONSUMABLE' && (
