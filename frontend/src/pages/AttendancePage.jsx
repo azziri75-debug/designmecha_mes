@@ -773,27 +773,36 @@ const AttendancePage = () => {
                                         summaryData.documents.map((doc) => (
                                             <tr key={doc.id} className="hover:bg-gray-800/40 transition-colors border-b border-gray-800 text-gray-300">
                                                 <td className="px-8 py-4">
-                                                    <span className={`px-2 py-1 rounded-md text-[9px] font-black uppercase ${doc.doc_type === 'VACATION' || doc.doc_type === 'LEAVE_REQUEST' ? 'bg-indigo-100 text-indigo-600' : doc.doc_type === 'EARLY_LEAVE' ? 'bg-blue-100 text-blue-600' : 'bg-slate-100 text-slate-600'}`}>
+                                                    <span
+                                                        className="px-2 py-1 rounded-md text-[9px] font-black uppercase border"
+                                                        style={
+                                                            doc.doc_type === 'VACATION' || doc.doc_type === 'LEAVE_REQUEST'
+                                                                ? { backgroundColor: 'var(--color-accent-soft)', color: 'var(--color-accent-text)', borderColor: 'var(--color-accent-border)' }
+                                                                : doc.doc_type === 'EARLY_LEAVE'
+                                                                    ? { backgroundColor: 'var(--color-primary-soft)', color: 'var(--color-primary-text)', borderColor: 'var(--color-primary-border)' }
+                                                                    : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)', borderColor: 'var(--border-default)' }
+                                                        }
+                                                    >
                                                         {doc.doc_type === 'VACATION' || doc.doc_type === 'LEAVE_REQUEST' ? '휴가원' : doc.doc_type === 'EARLY_LEAVE' ? '외출/조퇴' : doc.doc_type === 'OVERTIME' ? '야근/특근' : doc.doc_type}
                                                     </span>
                                                 </td>
                                                 <td className="px-8 py-4 text-sm font-bold text-gray-100">{doc.title}</td>
                                                 <td className="px-8 py-4 text-xs font-bold text-slate-400 tabular-nums">{doc.date}</td>
-                                                <td className="px-8 py-4 text-sm font-black text-slate-900 text-center">
+                                                <td className="px-8 py-4 text-sm font-black text-[var(--text-primary)] text-center tabular-nums">
                                                     {(doc.doc_type === 'VACATION' || doc.doc_type === 'LEAVE_REQUEST') && (doc.vacation_type === '연차' || doc.vacation_type === '반차' || !doc.vacation_type)
-                                                        ? `${doc.applied_value.toFixed(1)}일` : '-'}
+                                                        ? `${doc.applied_value.toFixed(1)}일` : <span className="text-[var(--text-muted)]">-</span>}
                                                 </td>
-                                                <td className="px-8 py-4 text-sm font-black text-rose-600 text-center">
+                                                <td className="px-8 py-4 text-sm font-black text-[var(--color-danger-text)] text-center tabular-nums">
                                                     {(doc.doc_type === 'VACATION' || doc.doc_type === 'LEAVE_REQUEST') && doc.vacation_type === '병가'
-                                                        ? `${doc.applied_value.toFixed(1)}일` : '-'}
+                                                        ? `${doc.applied_value.toFixed(1)}일` : <span className="text-[var(--text-muted)]">-</span>}
                                                 </td>
-                                                <td className="px-8 py-4 text-sm font-black text-amber-600 text-center">
+                                                <td className="px-8 py-4 text-sm font-black text-[var(--color-warning-text)] text-center tabular-nums">
                                                     {(doc.doc_type === 'VACATION' || doc.doc_type === 'LEAVE_REQUEST') && doc.vacation_type === '경조휴가'
-                                                        ? `${doc.applied_value.toFixed(1)}일` : '-'}
+                                                        ? `${doc.applied_value.toFixed(1)}일` : <span className="text-[var(--text-muted)]">-</span>}
                                                 </td>
-                                                <td className="px-8 py-4 text-sm font-black text-slate-900 text-right">
+                                                <td className="px-8 py-4 text-sm font-black text-[var(--text-primary)] text-right tabular-nums">
                                                     {doc.doc_type === 'EARLY_LEAVE' || doc.doc_type === 'OVERTIME'
-                                                        ? `${doc.applied_value.toFixed(1)}시간` : '-'}
+                                                        ? `${doc.applied_value.toFixed(1)}시간` : <span className="text-[var(--text-muted)]">-</span>}
                                                 </td>
                                             </tr>
                                         ))
@@ -803,7 +812,14 @@ const AttendancePage = () => {
                         </div>
                     )}
                     {error && (
-                        <div className="mt-4 p-4 bg-red-50 border border-red-100 rounded-2xl text-red-700 text-sm font-bold flex items-center justify-center shadow-sm">
+                        <div
+                            className="mt-4 p-4 border rounded-2xl text-sm font-bold flex items-center justify-center shadow-sm"
+                            style={{
+                                backgroundColor: 'var(--color-danger-soft)',
+                                borderColor: 'var(--color-danger-border)',
+                                color: 'var(--color-danger-text)',
+                            }}
+                        >
                             <ExclamationTriangleIcon className="w-5 h-5 mr-2" />
                             {error}
                         </div>
@@ -814,50 +830,50 @@ const AttendancePage = () => {
             {/* Attendance Edit Modal (Admin only) */}
             {
                 showEditModal && (
-                    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-                        <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-                            <div className="bg-slate-50 px-8 py-6 border-b border-slate-100 flex justify-between items-center">
-                                <h3 className="text-xl font-black text-slate-800">근태 기록 수정</h3>
-                                <button onClick={() => setShowEditModal(false)} className="text-slate-400 hover:text-slate-600">
+                    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+                        <div className="bg-[var(--bg-surface)] rounded-[2rem] shadow-2xl w-full max-w-md overflow-hidden border border-[var(--border-default)]">
+                            <div className="bg-[var(--bg-subtle)] px-8 py-6 border-b border-[var(--border-default)] flex justify-between items-center">
+                                <h3 className="text-xl font-black text-[var(--text-primary)]">근태 기록 수정</h3>
+                                <button onClick={() => setShowEditModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)]">
                                     <ChevronRightIcon className="w-6 h-6 rotate-90" />
                                 </button>
                             </div>
                             <div className="p-8 space-y-6">
                                 <div className="space-y-4">
                                     <div>
-                                        <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-1">사원명</label>
-                                        <input type="text" disabled value={selectedStaff?.name || ''} className="w-full bg-slate-50 border-none rounded-2xl px-4 py-3 text-sm font-bold text-slate-400" />
+                                        <label className="block text-[10px] font-black text-[var(--text-muted)] uppercase tracking-widest mb-1.5 ml-1">사원명</label>
+                                        <input type="text" disabled value={selectedStaff?.name || ''} className="w-full bg-[var(--bg-subtle)] border border-[var(--border-default)] rounded-2xl px-4 py-3 text-sm font-bold text-[var(--text-muted)]" />
                                     </div>
                                     <div>
-                                        <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-1">날짜</label>
-                                        <input type="text" disabled value={editingRecord?.record_date || ''} className="w-full bg-slate-50 border-none rounded-2xl px-4 py-3 text-sm font-bold text-slate-400" />
+                                        <label className="block text-[10px] font-black text-[var(--text-muted)] uppercase tracking-widest mb-1.5 ml-1">날짜</label>
+                                        <input type="text" disabled value={editingRecord?.record_date || ''} className="w-full bg-[var(--bg-subtle)] border border-[var(--border-default)] rounded-2xl px-4 py-3 text-sm font-bold text-[var(--text-muted)]" />
                                     </div>
                                     <div className="grid grid-cols-2 gap-4">
                                         <div>
-                                            <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-1">출근 시간</label>
+                                            <label className="block text-[10px] font-black text-[var(--text-muted)] uppercase tracking-widest mb-1.5 ml-1">출근 시간</label>
                                             <input
                                                 type="datetime-local"
                                                 value={editFormData.clock_in_time}
                                                 onChange={e => setEditFormData({ ...editFormData, clock_in_time: e.target.value })}
-                                                className="w-full bg-slate-50 border-2 border-transparent focus:border-blue-500 rounded-2xl px-4 py-3 text-sm font-bold text-slate-700 outline-none transition-all"
+                                                className="w-full bg-[var(--bg-subtle)] border-2 border-transparent focus:border-[var(--color-primary)] rounded-2xl px-4 py-3 text-sm font-bold text-[var(--text-primary)] outline-none transition-all"
                                             />
                                         </div>
                                         <div>
-                                            <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-1">퇴근 시간</label>
+                                            <label className="block text-[10px] font-black text-[var(--text-muted)] uppercase tracking-widest mb-1.5 ml-1">퇴근 시간</label>
                                             <input
                                                 type="datetime-local"
                                                 value={editFormData.clock_out_time}
                                                 onChange={e => setEditFormData({ ...editFormData, clock_out_time: e.target.value })}
-                                                className="w-full bg-slate-50 border-2 border-transparent focus:border-blue-500 rounded-2xl px-4 py-3 text-sm font-bold text-slate-700 outline-none transition-all"
+                                                className="w-full bg-[var(--bg-subtle)] border-2 border-transparent focus:border-[var(--color-primary)] rounded-2xl px-4 py-3 text-sm font-bold text-[var(--text-primary)] outline-none transition-all"
                                             />
                                         </div>
                                     </div>
                                     <div>
-                                        <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-1">근태 상태</label>
+                                        <label className="block text-[10px] font-black text-[var(--text-muted)] uppercase tracking-widest mb-1.5 ml-1">근태 상태</label>
                                         <select
                                             value={editFormData.attendance_status}
                                             onChange={e => setEditFormData({ ...editFormData, attendance_status: e.target.value })}
-                                            className="w-full bg-slate-50 border-2 border-transparent focus:border-blue-500 rounded-2xl px-4 py-3 text-sm font-bold text-slate-700 outline-none transition-all"
+                                            className="w-full bg-[var(--bg-subtle)] border-2 border-transparent focus:border-[var(--color-primary)] rounded-2xl px-4 py-3 text-sm font-bold text-[var(--text-primary)] outline-none transition-all"
                                         >
                                             <option value="NORMAL">정상</option>
                                             <option value="LATE">지각</option>
@@ -869,7 +885,7 @@ const AttendancePage = () => {
                                 <div className="flex space-x-3 pt-4">
                                     <button
                                         onClick={() => setShowEditModal(false)}
-                                        className="flex-1 px-6 py-4 bg-slate-100 text-slate-400 font-black rounded-2xl hover:bg-slate-200 transition-all uppercase tracking-widest text-xs"
+                                        className="flex-1 px-6 py-4 bg-[var(--bg-subtle)] text-[var(--text-muted)] font-black rounded-2xl hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-all uppercase tracking-widest text-xs"
                                     >
                                         Cancel
                                     </button>
