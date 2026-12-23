@@ -84,6 +84,7 @@ class ApprovalDocumentResponse(ApprovalDocumentBase):
     steps: List[ApprovalStepResponse] = []
     attachments: List[ApprovalAttachmentResponse] = []
     attachment_count: Optional[int] = None
+    line_issue: Optional[str] = None
     
     class Config:
         from_attributes = True

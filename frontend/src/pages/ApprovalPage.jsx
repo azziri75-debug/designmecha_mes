@@ -35,7 +35,7 @@ const APPROVAL_COLS = [
     { key: 'author',  label: '기안자',   width: 130 },
     { key: 'type',    label: '종류',    width: 130 },
     { key: 'title',   label: '제목',    width: 300 },
-    { key: 'status',  label: '상태',    width: 110 },
+    { key: 'status',  label: '상태',    width: 170 },
     { key: 'actions', label: '관리',   width: 100, noResize: true },
 ];
 
@@ -84,6 +84,7 @@ const ApprovalPage = () => {
     const [filterStartDate, setFilterStartDate] = useState('');
     const [filterEndDate, setFilterEndDate] = useState('');
     const [filterAuthorId, setFilterAuthorId] = useState('');
+    const [onlyLineIssues, setOnlyLineIssues] = useState(false);
 
     const showAuthorFilter = !['MY_DRAFTS', 'WAITING_FOR_ME', 'MY_APPROVALS', 'MY_WAITING', 'MY_COMPLETED', 'MY_REJECTED'].includes(viewMode);
 
@@ -241,6 +242,7 @@ const ApprovalPage = () => {
             if (filterStartDate) params.start_date = filterStartDate;
             if (filterEndDate) params.end_date = filterEndDate;
             if (showAuthorFilter && filterAuthorId) params.author_id = filterAuthorId;
+            if (onlyLineIssues) params.only_line_issues = true;
 
             const docRes = await api.get('/approval/documents', {
                 params,
@@ -263,7 +265,7 @@ const ApprovalPage = () => {
             if (append) setLoadingMoreDocs(false);
             else setLoading(false);
         }
-    }, [viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId, showAuthorFilter, documents.length]);
+    }, [viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId, showAuthorFilter, onlyLineIssues, documents.length]);
 
     const fetchApprovalLines = useCallback(async () => {
         setLoading(true);
@@ -296,7 +298,7 @@ const ApprovalPage = () => {
             fetchApprovalLines();
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab, viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId]);
+    }, [activeTab, viewMode, filterDocType, filterStartDate, filterEndDate, filterAuthorId, onlyLineIssues]);
 
     // SSE: 결재 이벤트 수신 시 문서 목록 즉시 갱신
     useSSE((eventName) => {
@@ -546,12 +548,22 @@ const ApprovalPage = () => {
                                     </select>
                                 </div>
                             )}
-                            {(filterDocType || (showAuthorFilter && filterAuthorId)) && (
+                            <label className="flex items-center gap-2 px-3 py-2 rounded border border-gray-600 bg-gray-700/60 text-xs font-semibold text-gray-200 cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={onlyLineIssues}
+                                    onChange={(e) => setOnlyLineIssues(e.target.checked)}
+                                    className="accent-red-500 w-3.5 h-3.5"
+                                />
+                                결재선 이상만
+                            </label>
+                            {(filterDocType || (showAuthorFilter && filterAuthorId) || onlyLineIssues) && (
                                 <button
                                     type="button"
                                     onClick={() => {
                                         setFilterDocType('');
                                         setFilterAuthorId('');
+                                        setOnlyLineIssues(false);
                                     }}
                                     className="px-3 py-2 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded text-xs font-medium border border-gray-600 transition-colors"
                                 >
@@ -573,7 +585,15 @@ const ApprovalPage = () => {
                                     ) : documents.length === 0 ? (
                                         <tr><td colSpan={APPROVAL_COLS.length} className="px-6 py-12 text-center text-gray-500">표시할 문서가 없습니다.</td></tr>
                                     ) : documents.map((doc) => (
-                                        <tr key={doc.id} className="hover:bg-gray-800/40 transition-colors group cursor-pointer divide-x divide-gray-700/30 border-b border-gray-700 text-gray-300" onClick={() => (doc.doc_type === 'INTERNAL_DRAFT' ? navigate(`/approval/draft?id=${doc.id}`) : openDocDetail(doc))}>
+                                        <tr
+                                            key={doc.id}
+                                            style={doc.line_issue ? { borderLeft: '3px solid var(--color-danger)' } : undefined}
+                                            className={cn(
+                                                "hover:bg-gray-800/40 transition-colors group cursor-pointer divide-x divide-gray-700/30 border-b border-gray-700 text-gray-300",
+                                                doc.line_issue && "bg-red-950/15"
+                                            )}
+                                            onClick={() => (doc.doc_type === 'INTERNAL_DRAFT' ? navigate(`/approval/draft?id=${doc.id}`) : openDocDetail(doc))}
+                                        >
                                             <td className="px-6 py-4 text-sm text-gray-400 whitespace-nowrap">{format(new Date(doc.created_at), 'yyyy-MM-dd')}</td>
                                             <td className="px-6 py-4 text-sm font-medium text-white whitespace-nowrap">{doc.author?.name} ({doc.author?.role})</td>
                                             <td className="px-6 py-4 whitespace-nowrap">
@@ -617,9 +637,25 @@ const ApprovalPage = () => {
                                                 )}
                                             </td>
                                             <td className="px-6 py-4 text-sm whitespace-nowrap">
-                                                <span className={cn("px-2 py-1 rounded-full text-[10px] font-bold whitespace-nowrap inline-block", STATUS_MAP[doc.status]?.bg, STATUS_MAP[doc.status]?.text)}>
-                                                    {STATUS_MAP[doc.status]?.label}
-                                                </span>
+                                                <div className="flex flex-col items-start gap-1">
+                                                    <span className={cn("px-2 py-1 rounded-full text-[10px] font-bold whitespace-nowrap inline-block", STATUS_MAP[doc.status]?.bg, STATUS_MAP[doc.status]?.text)}>
+                                                        {STATUS_MAP[doc.status]?.label}
+                                                    </span>
+                                                    {doc.line_issue && (
+                                                        <span
+                                                            title={`결재선 이상: ${doc.line_issue} — 클릭하여 상세에서 복구할 수 있습니다.`}
+                                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap border"
+                                                            style={{
+                                                                backgroundColor: 'var(--color-danger-soft)',
+                                                                color: 'var(--color-danger-text)',
+                                                                borderColor: 'var(--color-danger-border)',
+                                                            }}
+                                                        >
+                                                            <AlertCircle className="w-3 h-3 shrink-0" />
+                                                            {doc.line_issue}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </td>
                                             <td className="px-6 py-4 text-right flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
                                                 {isEditable(doc) && (
@@ -722,13 +758,14 @@ const ApprovalPage = () => {
                                     <button
                                         onClick={() => { setPreserveApproved(true); setShowAdminLineModal(true); }}
                                         className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 border transition-colors ${
-                                            (selectedDoc.steps || []).length === 0
+                                            (Boolean(selectedDoc.line_issue) || (selectedDoc.steps || []).length === 0)
                                                 ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300'
                                                 : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-300'
                                         }`}
+                                        title={selectedDoc.line_issue || undefined}
                                     >
                                         <UserCheck className="w-4 h-4" />
-                                        {(selectedDoc.steps || []).length === 0 ? '결재선 복구 (누락)' : '결재선 복구/재지정'}
+                                        {(Boolean(selectedDoc.line_issue) || (selectedDoc.steps || []).length === 0) ? '결재선 복구 (이상)' : '결재선 복구/재지정'}
                                     </button>
                                 )}
                                 <button onClick={handlePrintApproval} className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2"><Printer className="w-4 h-4" /> 인쇄</button>
@@ -737,11 +774,11 @@ const ApprovalPage = () => {
                             </div>
                         </div>
 
-                        {(selectedDoc.steps || []).length === 0 && (
+                        {(Boolean(selectedDoc.line_issue) || (selectedDoc.steps || []).length === 0) && (
                             <div className="px-5 py-3 bg-red-50 border-b border-red-200 flex items-center justify-between gap-3 print-hide">
                                 <div className="flex items-center gap-2 text-red-700 text-sm font-bold">
                                     <AlertCircle className="w-4 h-4 shrink-0" />
-                                    결재선이 누락된 문서입니다. {isAdminUser ? '우측 버튼으로 결재선을 복구해 주세요.' : '관리자에게 결재선 복구를 요청해 주세요.'}
+                                    {selectedDoc.line_issue || '결재선이 누락된 문서입니다.'} {isAdminUser ? '우측 버튼으로 결재선을 복구해 주세요.' : '관리자에게 결재선 복구를 요청해 주세요.'}
                                 </div>
                                 {isAdminUser && (
                                     <button

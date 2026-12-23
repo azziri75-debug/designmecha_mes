@@ -545,13 +545,14 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                                         <button
                                             onClick={() => { setPreserveApproved(true); setShowAdminLineModal(true); }}
                                             className={`px-4 py-2 rounded-xl text-sm font-bold transition-all shadow-sm flex items-center gap-2 whitespace-nowrap shrink-0 border ${
-                                                (documentData?.steps || []).length === 0
+                                                (Boolean(documentData?.line_issue) || (documentData?.steps || []).length === 0)
                                                     ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300'
                                                     : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-300'
                                             }`}
+                                            title={documentData?.line_issue || undefined}
                                         >
                                             <UserCheck className="w-4 h-4" />
-                                            {(documentData?.steps || []).length === 0 ? '결재선 복구 (누락)' : '결재선 복구/재지정'}
+                                            {(Boolean(documentData?.line_issue) || (documentData?.steps || []).length === 0) ? '결재선 복구 (이상)' : '결재선 복구/재지정'}
                                         </button>
                                         <button
                                             onClick={handleAdminDelete}
@@ -615,6 +616,22 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                             <Tab key={type.value} label={type.label} value={type.value} />
                         ))}
                     </Tabs>
+                )}
+                {isAdmin && documentData?.id && documentData?.line_issue && !adminEditMode && (
+                    <Box className="no-print" sx={{ px: 2.5, py: 1.5, bgcolor: '#fef2f2', borderTop: '1px solid #fecaca', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1.5 }}>
+                        <Typography sx={{ color: '#b91c1c', fontSize: '0.85rem', fontWeight: 700 }}>
+                            결재선 이상 감지: {documentData.line_issue}
+                        </Typography>
+                        <Button
+                            size="small"
+                            variant="contained"
+                            color="error"
+                            onClick={() => { setPreserveApproved(true); setShowAdminLineModal(true); }}
+                            sx={{ fontWeight: 'bold' }}
+                        >
+                            결재선 복구/재지정
+                        </Button>
+                    </Box>
                 )}
                 {!isReadOnly && !adminEditMode && !linesLoading && (linesError || (customApprovers || []).length === 0) && (
                     <Box className="no-print" sx={{ px: 2.5, py: 1.5, bgcolor: '#fef2f2', borderTop: '1px solid #fecaca', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1.5 }}>

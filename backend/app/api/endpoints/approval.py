@@ -446,6 +446,182 @@ async def set_approval_lines(
     result = await db.execute(result_query)
     return result.scalars().all()
 
+def _normalize_role_slot(role: Optional[str]) -> str:
+    r = (role or "").strip()
+    if "대표" in r:
+        return "대표이사"
+    if "이사" in r:
+        return "이사"
+    if "공장장" in r:
+        return "공장장"
+    if "부장" in r:
+        return "부장"
+    return r
+
+
+async def _compute_line_issues_map(
+    db: AsyncSession, docs: List[ApprovalDocument]
+) -> dict:
+    """결재 문서 목록의 결재선 이상(누락, 후순위 누락, 진행불가, 비활성 결재자) 일괄 진단."""
+    issues = {}
+    checkable = [
+        d for d in (docs or [])
+        if d.status not in (ApprovalStatus.REJECTED, ApprovalStatus.CANCELLED)
+    ]
+    if not checkable:
+        return issues
+
+    checkable_ids = [d.id for d in checkable]
+
+    step_rows = (await db.execute(
+        select(
+            ApprovalStep.document_id,
+            ApprovalStep.approver_id,
+            ApprovalStep.sequence,
+            ApprovalStep.status,
+            Staff.role,
+            Staff.name,
+            Staff.is_active,
+        )
+        .outerjoin(Staff, ApprovalStep.approver_id == Staff.id)
+        .where(ApprovalStep.document_id.in_(checkable_ids))
+        .order_by(ApprovalStep.sequence.asc())
+    )).all()
+    steps_by_doc = {}
+    for row in step_rows:
+        steps_by_doc.setdefault(row.document_id, []).append(row)
+
+    tmpl_rows = (await db.execute(
+        select(
+            ApprovalLine.doc_type,
+            ApprovalLine.department_id,
+            ApprovalLine.approver_id,
+            ApprovalLine.sequence,
+            Staff.role,
+            Staff.name,
+            Staff.is_active,
+        )
+        .outerjoin(Staff, ApprovalLine.approver_id == Staff.id)
+        .order_by(ApprovalLine.sequence.asc())
+    )).all()
+    tmpl_by_key = {}
+    for row in tmpl_rows:
+        key = (_normalize_doc_type(row.doc_type), row.department_id)
+        tmpl_by_key.setdefault(key, []).append(row)
+
+    dept_rows = (await db.execute(select(Department.id, Department.name))).all()
+    dept_name_to_id = {
+        (name or "").strip().lower(): did
+        for did, name in dept_rows
+        if name and name.strip()
+    }
+
+    def _expected_lines_for(doc_type: str, author: Optional[Staff]):
+        dt_clean = _normalize_doc_type(doc_type)
+        eff_dept_id = None
+        if author is not None:
+            eff_dept_id = author.department_id
+            if eff_dept_id is None and getattr(author, "department", None):
+                eff_dept_id = dept_name_to_id.get(author.department.strip().lower())
+
+        if eff_dept_id is not None:
+            dept_lines = tmpl_by_key.get((dt_clean, eff_dept_id))
+            if dept_lines:
+                return dept_lines
+
+        if dt_clean == "IMPORT_PURCHASE_ORDER":
+            if eff_dept_id is not None and tmpl_by_key.get(("PURCHASE_ORDER", eff_dept_id)):
+                return tmpl_by_key[("PURCHASE_ORDER", eff_dept_id)]
+            if tmpl_by_key.get(("IMPORT_PURCHASE_ORDER", None)):
+                return tmpl_by_key[("IMPORT_PURCHASE_ORDER", None)]
+            if tmpl_by_key.get(("PURCHASE_ORDER", None)):
+                return tmpl_by_key[("PURCHASE_ORDER", None)]
+            return []
+
+        return tmpl_by_key.get((dt_clean, None), [])
+
+    for doc in checkable:
+        steps = steps_by_doc.get(doc.id, [])
+        if not steps:
+            issues[doc.id] = "결재선 누락 (0명)"
+            continue
+
+        expected = _expected_lines_for(doc.doc_type, doc.author)
+        author_rank = get_staff_rank(doc.author.role if doc.author else "")
+
+        if expected:
+            remaining_actual = list(steps)
+            unmatched_expected = []
+
+            # Pass A: exact approver_id match
+            for exp in expected:
+                match_idx = next(
+                    (i for i, act in enumerate(remaining_actual) if act.approver_id == exp.approver_id),
+                    None,
+                )
+                if match_idx is not None:
+                    remaining_actual.pop(match_idx)
+                else:
+                    unmatched_expected.append(exp)
+
+            # Pass B: normalized role slot match
+            still_missing = []
+            for exp in unmatched_expected:
+                exp_slot = _normalize_role_slot(exp.role)
+                match_idx = None
+                if exp_slot:
+                    match_idx = next(
+                        (i for i, act in enumerate(remaining_actual) if _normalize_role_slot(act.role) == exp_slot),
+                        None,
+                    )
+                if match_idx is not None:
+                    remaining_actual.pop(match_idx)
+                else:
+                    still_missing.append(exp)
+
+            missing_required = []
+            for exp in still_missing:
+                if exp.approver_id == doc.author_id:
+                    continue
+                if exp.is_active is False or exp.name is None:
+                    continue
+                exp_rank = get_staff_rank(exp.role or "")
+                if exp_rank > 0 and author_rank >= exp_rank:
+                    continue
+                missing_required.append(exp)
+
+            if missing_required:
+                labels = []
+                for m in missing_required:
+                    lbl = (m.role or "").strip() or (m.name or "미지정")
+                    if lbl not in labels:
+                        labels.append(lbl)
+                max_actual_seq = max((s.sequence or 0) for s in steps)
+                max_actual_rank = max((get_staff_rank(s.role or "") for s in steps), default=0)
+                is_later_missing = any(
+                    (m.sequence or 0) > max_actual_seq or get_staff_rank(m.role or "") > max_actual_rank
+                    for m in missing_required
+                )
+                if doc.status == ApprovalStatus.COMPLETED and is_later_missing:
+                    issues[doc.id] = f"후순위 결재 누락 ({', '.join(labels)})"
+                else:
+                    issues[doc.id] = f"결재선 누락 ({', '.join(labels)})"
+                continue
+
+        if doc.status in (ApprovalStatus.PENDING, ApprovalStatus.IN_PROGRESS):
+            pending_steps = [s for s in steps if s.status == "PENDING"]
+            if not pending_steps:
+                issues[doc.id] = "결재 진행 불가 (대기자 없음)"
+            else:
+                next_step = min(pending_steps, key=lambda s: s.sequence or 0)
+                if next_step.is_active is False or next_step.name is None:
+                    issues[doc.id] = f"비활성 결재자 ({next_step.name or '미확인'})"
+                elif not any(s.sequence == doc.current_sequence for s in pending_steps):
+                    issues[doc.id] = "결재 순번 불일치"
+
+    return issues
+
+
 @router.get("/documents", response_model=List[ApprovalDocumentResponse])
 async def list_documents(
     view_mode: str = "ALL", # ALL, MY_DRAFTS, MY_WAITING, MY_COMPLETED, MY_REJECTED, WAITING_FOR_ME, ALL_PENDING, ALL_COMPLETED, ALL_REJECTED
@@ -456,6 +632,7 @@ async def list_documents(
     skip: int = 0,
     limit: Optional[int] = None,
     lite: bool = False,
+    only_line_issues: bool = False,
     db: AsyncSession = Depends(deps.get_db),
     current_user: Staff = Depends(deps.get_current_user)
 ):
@@ -522,13 +699,24 @@ async def list_documents(
     elif view_mode == "ALL_REJECTED":
         query = query.where(ApprovalDocument.status == ApprovalStatus.REJECTED)
 
-    if skip > 0:
-        query = query.offset(skip)
-    if limit is not None:
-        query = query.limit(limit)
+    if only_line_issues:
+        result = await db.execute(query.limit(2000))
+        all_docs = result.scalars().all()
+        issue_map = await _compute_line_issues_map(db, all_docs)
+        docs = [d for d in all_docs if issue_map.get(d.id)]
+        if skip > 0:
+            docs = docs[skip:]
+        if limit is not None:
+            docs = docs[:limit]
+    else:
+        if skip > 0:
+            query = query.offset(skip)
+        if limit is not None:
+            query = query.limit(limit)
+        result = await db.execute(query)
+        docs = result.scalars().all()
+        issue_map = await _compute_line_issues_map(db, docs)
 
-    result = await db.execute(query)
-    docs = result.scalars().all()
     if lite:
         att_count_map = {}
         if docs:
@@ -581,8 +769,11 @@ async def list_documents(
                 "steps": [],
                 "attachments": [],
                 "attachment_count": att_count_map.get(doc.id, 0),
+                "line_issue": issue_map.get(doc.id),
             })
         return serialized
+    for doc in docs:
+        setattr(doc, "line_issue", issue_map.get(doc.id))
     return docs
 
 @router.get("/debug_pending")
@@ -920,6 +1111,8 @@ async def get_document(
     doc = result.scalars().first()
     if not doc:
         raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
+    issue_map = await _compute_line_issues_map(db, [doc])
+    setattr(doc, "line_issue", issue_map.get(doc.id))
     return doc
 
 @router.put("/documents/{doc_id}/cancel")
@@ -1112,6 +1305,9 @@ async def admin_reset_document_steps(
         .where(ApprovalDocument.id == doc_id)
     )
     updated_doc = refreshed_res.scalars().first()
+    if updated_doc:
+        issue_map = await _compute_line_issues_map(db, [updated_doc])
+        setattr(updated_doc, "line_issue", issue_map.get(updated_doc.id))
 
     if sse_broadcaster:
         import json
