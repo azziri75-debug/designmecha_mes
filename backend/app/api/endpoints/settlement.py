@@ -31,6 +31,83 @@ def get_month_filter(model_attr, year: int, month):
     else:
         return extract('year', model_attr) == year
 
+
+async def _build_group_to_major_map(db: AsyncSession) -> Dict[int, Optional[int]]:
+    rows = (await db.execute(
+        select(ProductGroup.id, ProductGroup.type, ProductGroup.parent_id)
+    )).all()
+    mapping: Dict[int, Optional[int]] = {}
+    for gid, gtype, parent_id in rows:
+        if gtype == "MAJOR":
+            mapping[gid] = gid
+        elif parent_id:
+            mapping[gid] = parent_id
+        else:
+            mapping[gid] = None
+    return mapping
+
+
+async def _get_order_primary_major_group_map(
+    db: AsyncSession,
+    order_ids: set,
+    group_to_major: Optional[Dict[int, Optional[int]]] = None,
+) -> Dict[int, Optional[int]]:
+    """미등록/미분류 품목(할인 등) 귀속을 위해 수주별 주력 대분류(사업부) ID 조회."""
+    clean_ids = [int(oid) for oid in order_ids if oid is not None]
+    if not clean_ids:
+        return {}
+    if group_to_major is None:
+        group_to_major = await _build_group_to_major_map(db)
+
+    rows = (await db.execute(
+        select(
+            SalesOrderItem.order_id,
+            Product.group_id,
+            SalesOrderItem.quantity,
+            SalesOrderItem.unit_price,
+        )
+        .select_from(SalesOrderItem)
+        .join(Product, SalesOrderItem.product_id == Product.id)
+        .where(
+            SalesOrderItem.order_id.in_(clean_ids),
+            Product.group_id.is_not(None),
+        )
+    )).all()
+
+    scores_by_order: Dict[int, Dict[int, float]] = {}
+    for oid, gid, qty, price in rows:
+        mg_id = group_to_major.get(gid)
+        if not mg_id:
+            continue
+        amt = float(qty or 0) * float(price or 0)
+        score = amt if amt > 0 else (abs(amt) * 0.001 + 1e-6)
+        bucket = scores_by_order.setdefault(int(oid), {})
+        bucket[mg_id] = bucket.get(mg_id, 0.0) + score
+
+    return {
+        oid: max(bucket.items(), key=lambda kv: kv[1])[0]
+        for oid, bucket in scores_by_order.items()
+        if bucket
+    }
+
+
+def _resolve_item_display_name(
+    prod_name: Optional[str],
+    item_prod_name: Optional[str],
+    item_note: Optional[str],
+    unit_price: Any,
+) -> str:
+    name = (prod_name or "").strip() or (item_prod_name or "").strip() or (item_note or "").strip()
+    if name:
+        return name
+    try:
+        if float(unit_price or 0) < 0:
+            return "할인/조정"
+    except (TypeError, ValueError):
+        pass
+    return "미등록 품목"
+
+
 @router.get("/orders")
 async def get_settlement_orders(
     year: int = Query(...),
@@ -47,23 +124,51 @@ async def get_settlement_orders(
         SalesOrderItem.quantity,
         SalesOrderItem.unit_price,
         SalesOrderItem.currency,
-        (SalesOrderItem.quantity * SalesOrderItem.unit_price).label("total_price")
+        (SalesOrderItem.quantity * SalesOrderItem.unit_price).label("total_price"),
+        SalesOrder.id.label("_order_id"),
+        Product.group_id.label("_group_id"),
+        SalesOrderItem.product_name.label("_item_prod_name"),
+        SalesOrderItem.note.label("_item_note"),
     ).select_from(SalesOrder)\
      .join(SalesOrderItem, SalesOrder.id == SalesOrderItem.order_id)\
      .join(Partner, SalesOrder.partner_id == Partner.id)\
-     .join(Product, SalesOrderItem.product_id == Product.id)\
+     .outerjoin(Product, SalesOrderItem.product_id == Product.id)\
      .where(
          SalesOrder.status != OrderStatus.CANCELLED,
          get_month_filter(SalesOrder.order_date, year, month)
      )
-    
-    if major_group_id:
-        # Filter by major group (Product -> Group -> Parent Group)
-        subq = select(ProductGroup.id).where(and_(ProductGroup.parent_id == major_group_id))
-        query = query.where(and_(Product.group_id.in_(subq) | (Product.group_id == major_group_id)))
 
-    result = await db.execute(query)
-    return [dict(r._mapping) for r in result]
+    raw_rows = [dict(r._mapping) for r in (await db.execute(query)).all()]
+
+    group_to_major: Dict[int, Optional[int]] = {}
+    order_fallback_major: Dict[int, Optional[int]] = {}
+    if major_group_id:
+        group_to_major = await _build_group_to_major_map(db)
+        fallback_ids = {
+            row["_order_id"]
+            for row in raw_rows
+            if row["_order_id"] and not group_to_major.get(row["_group_id"])
+        }
+        if fallback_ids:
+            order_fallback_major = await _get_order_primary_major_group_map(db, fallback_ids, group_to_major)
+
+    results = []
+    for row in raw_rows:
+        oid = row.pop("_order_id", None)
+        gid = row.pop("_group_id", None)
+        item_prod_name = row.pop("_item_prod_name", None)
+        item_note = row.pop("_item_note", None)
+        if major_group_id:
+            eff_mg = group_to_major.get(gid) if gid else None
+            if eff_mg is None and oid is not None:
+                eff_mg = order_fallback_major.get(int(oid))
+            if eff_mg != major_group_id:
+                continue
+        row["product_name"] = _resolve_item_display_name(
+            row.get("product_name"), item_prod_name, item_note, row.get("unit_price")
+        )
+        results.append(row)
+    return results
 
 @router.get("/sales")
 async def get_settlement_sales(
@@ -88,13 +193,17 @@ async def get_settlement_sales(
         DeliveryHistoryItem.quantity,
         SalesOrderItem.unit_price,
         SalesOrderItem.currency,
-        (DeliveryHistoryItem.quantity * SalesOrderItem.unit_price).label("total_price")
+        (DeliveryHistoryItem.quantity * SalesOrderItem.unit_price).label("total_price"),
+        DeliveryHistory.order_id.label("_order_id"),
+        Product.group_id.label("_group_id"),
+        SalesOrderItem.product_name.label("_item_prod_name"),
+        SalesOrderItem.note.label("_item_note"),
     ).select_from(DeliveryHistory)\
      .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)\
      .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)\
      .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)\
      .join(Partner, SalesOrder.partner_id == Partner.id)\
-     .join(Product, SalesOrderItem.product_id == Product.id)\
+     .outerjoin(Product, SalesOrderItem.product_id == Product.id)\
      .where(
          SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
          get_month_filter(EFFECTIVE_SALES_DATE, year, month)
@@ -116,37 +225,64 @@ async def get_settlement_sales(
         SalesOrderItem.unit_price,
         SalesOrderItem.currency,
         (DeliveryHistoryItem.quantity * SalesOrderItem.unit_price).label("total_price"),
-        DeliveryHistory.statement_json.label("_stmt_json")
+        DeliveryHistory.statement_json.label("_stmt_json"),
+        DeliveryHistory.order_id.label("_order_id"),
+        Product.group_id.label("_group_id"),
+        SalesOrderItem.product_name.label("_item_prod_name"),
+        SalesOrderItem.note.label("_item_note"),
     ).select_from(DeliveryHistory)\
      .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)\
      .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)\
      .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)\
      .join(Partner, SalesOrder.partner_id == Partner.id)\
-     .join(Product, SalesOrderItem.product_id == Product.id)\
+     .outerjoin(Product, SalesOrderItem.product_id == Product.id)\
      .where(
          SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
          or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
          get_month_filter(EFFECTIVE_SALES_DATE, year, month)
      )
 
-    if major_group_id:
-        subq = select(ProductGroup.id).where(ProductGroup.parent_id == major_group_id)
-        group_filter = and_(Product.group_id.in_(subq) | (Product.group_id == major_group_id))
-        q1 = q1.where(group_filter)
-        q2 = q2.where(group_filter)
-
     res1 = await db.execute(q1)
     res2 = await db.execute(q2)
 
-    partial_rows = []
+    combined_rows = [dict(r._mapping) for r in res1]
     for r in res2:
         row_dict = dict(r._mapping)
         stmt_j = row_dict.pop("_stmt_json", None)
         if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
             continue
-        partial_rows.append(row_dict)
+        combined_rows.append(row_dict)
 
-    return [dict(r._mapping) for r in res1] + partial_rows
+    group_to_major: Dict[int, Optional[int]] = {}
+    order_fallback_major: Dict[int, Optional[int]] = {}
+    if major_group_id:
+        group_to_major = await _build_group_to_major_map(db)
+        fallback_ids = {
+            row["_order_id"]
+            for row in combined_rows
+            if row["_order_id"] and not group_to_major.get(row["_group_id"])
+        }
+        if fallback_ids:
+            order_fallback_major = await _get_order_primary_major_group_map(db, fallback_ids, group_to_major)
+
+    results = []
+    for row in combined_rows:
+        oid = row.pop("_order_id", None)
+        gid = row.pop("_group_id", None)
+        item_prod_name = row.pop("_item_prod_name", None)
+        item_note = row.pop("_item_note", None)
+        if major_group_id:
+            eff_mg = group_to_major.get(gid) if gid else None
+            if eff_mg is None and oid is not None:
+                eff_mg = order_fallback_major.get(int(oid))
+            if eff_mg != major_group_id:
+                continue
+        row["product_name"] = _resolve_item_display_name(
+            row.get("product_name"), item_prod_name, item_note, row.get("unit_price")
+        )
+        results.append(row)
+
+    return results
 
 
 @router.get("/purchases")
@@ -980,6 +1116,10 @@ async def _aggregate_accounting(
     # 베어링 회계 매출에서 시스템 연구소 매출 차감 분리
     rnd_alloc_total = 0.0
     if bearing_div_key and rnd_major_id is not None and any(v > 0 for v in bearing_ym_sales.values()):
+        pg_to_major_acc: Dict[int, Optional[int]] = {
+            gid: (gid if gtype == "MAJOR" else (parent_id if parent_id else None))
+            for gid, _, gtype, parent_id in all_pg_rows
+        }
         rnd_grp_ids = [
             gid for gid, _, _, parent_id in all_pg_rows
             if gid == rnd_major_id or parent_id == rnd_major_id
@@ -995,24 +1135,33 @@ async def _aggregate_accounting(
                 select(
                     extract("year", EFFECTIVE_SALES_DATE).label("yy"),
                     extract("month", EFFECTIVE_SALES_DATE).label("mm"),
+                    DeliveryHistory.order_id.label("oid"),
+                    Product.group_id.label("gid"),
                     func.coalesce(func.sum(krw_val), 0.0).label("v"),
                 )
                 .select_from(DeliveryHistory)
                 .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
                 .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
                 .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
-                .join(Product, SalesOrderItem.product_id == Product.id)
+                .outerjoin(Product, SalesOrderItem.product_id == Product.id)
                 .where(
                     SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
-                    Product.group_id.in_(rnd_grp_ids),
+                    or_(Product.group_id.in_(rnd_grp_ids), Product.group_id.is_(None)),
                     EFFECTIVE_SALES_DATE.is_not(None),
                 )
-                .group_by(extract("year", EFFECTIVE_SALES_DATE), extract("month", EFFECTIVE_SALES_DATE))
+                .group_by(
+                    extract("year", EFFECTIVE_SALES_DATE),
+                    extract("month", EFFECTIVE_SALES_DATE),
+                    DeliveryHistory.order_id,
+                    Product.group_id,
+                )
             )
             q_rnd_part = (
                 select(
                     extract("year", EFFECTIVE_SALES_DATE).label("yy"),
                     extract("month", EFFECTIVE_SALES_DATE).label("mm"),
+                    DeliveryHistory.order_id.label("oid"),
+                    Product.group_id.label("gid"),
                     krw_val.label("v"),
                     DeliveryHistory.statement_json.label("stmt_json"),
                 )
@@ -1020,11 +1169,11 @@ async def _aggregate_accounting(
                 .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
                 .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
                 .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
-                .join(Product, SalesOrderItem.product_id == Product.id)
+                .outerjoin(Product, SalesOrderItem.product_id == Product.id)
                 .where(
                     SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
                     or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
-                    Product.group_id.in_(rnd_grp_ids),
+                    or_(Product.group_id.in_(rnd_grp_ids), Product.group_id.is_(None)),
                     EFFECTIVE_SALES_DATE.is_not(None),
                 )
             )
@@ -1035,14 +1184,28 @@ async def _aggregate_accounting(
                 q_rnd_full = q_rnd_full.where(extract("month", EFFECTIVE_SALES_DATE) == month)
                 q_rnd_part = q_rnd_part.where(extract("month", EFFECTIVE_SALES_DATE) == month)
 
-            for yy, mm, v in (await db.execute(q_rnd_full)).all():
-                if yy and mm:
+            rnd_full_rows = (await db.execute(q_rnd_full)).all()
+            rnd_part_rows = (await db.execute(q_rnd_part)).all()
+
+            fallback_oids = {
+                int(oid) for _, _, oid, gid, _ in rnd_full_rows
+                if oid and not (pg_to_major_acc.get(gid) if gid else None)
+            } | {
+                int(oid) for _, _, oid, gid, _, _ in rnd_part_rows
+                if oid and not (pg_to_major_acc.get(gid) if gid else None)
+            }
+            rnd_order_fallback = await _get_order_primary_major_group_map(db, fallback_oids, pg_to_major_acc)
+
+            for yy, mm, oid, gid, v in rnd_full_rows:
+                eff_mg = pg_to_major_acc.get(gid) if gid else (rnd_order_fallback.get(int(oid)) if oid else None)
+                if eff_mg == rnd_major_id and yy and mm:
                     key_ym = (int(yy), int(mm))
                     rnd_sys_ym[key_ym] = rnd_sys_ym.get(key_ym, 0.0) + float(v or 0.0)
-            for yy, mm, v, stmt_j in (await db.execute(q_rnd_part)).all():
+            for yy, mm, oid, gid, v, stmt_j in rnd_part_rows:
                 if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
                     continue
-                if yy and mm:
+                eff_mg = pg_to_major_acc.get(gid) if gid else (rnd_order_fallback.get(int(oid)) if oid else None)
+                if eff_mg == rnd_major_id and yy and mm:
                     key_ym = (int(yy), int(mm))
                     rnd_sys_ym[key_ym] = rnd_sys_ym.get(key_ym, 0.0) + float(v or 0.0)
 
@@ -1160,27 +1323,70 @@ async def _get_system_sales_total_krw(
         else_=item_amount,
     )
 
+    if major_group_id is None:
+        q1 = (
+            select(func.coalesce(func.sum(krw_amount), 0.0))
+            .select_from(DeliveryHistory)
+            .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+            .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+            .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+            .outerjoin(Product, SalesOrderItem.product_id == Product.id)
+            .where(
+                SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
+                EFFECTIVE_SALES_DATE.is_not(None),
+                get_month_filter(EFFECTIVE_SALES_DATE, year, month),
+            )
+        )
+        q2 = (
+            select(krw_amount.label("amt"), DeliveryHistory.statement_json.label("stmt_json"))
+            .select_from(DeliveryHistory)
+            .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
+            .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
+            .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
+            .outerjoin(Product, SalesOrderItem.product_id == Product.id)
+            .where(
+                SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
+                or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
+                EFFECTIVE_SALES_DATE.is_not(None),
+                get_month_filter(EFFECTIVE_SALES_DATE, year, month),
+            )
+        )
+        total = float((await db.execute(q1)).scalar() or 0.0)
+        for amt, stmt_j in (await db.execute(q2)).all():
+            if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
+                continue
+            total += float(amt or 0.0)
+        return round(total, 2)
+
     q1 = (
-        select(func.coalesce(func.sum(krw_amount), 0.0))
+        select(
+            krw_amount.label("amt"),
+            DeliveryHistory.order_id.label("oid"),
+            Product.group_id.label("gid"),
+        )
         .select_from(DeliveryHistory)
         .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
         .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
         .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
-        .join(Product, SalesOrderItem.product_id == Product.id)
+        .outerjoin(Product, SalesOrderItem.product_id == Product.id)
         .where(
             SalesOrder.status.in_([OrderStatus.DELIVERY_COMPLETED, OrderStatus.DELIVERED]),
             EFFECTIVE_SALES_DATE.is_not(None),
             get_month_filter(EFFECTIVE_SALES_DATE, year, month),
         )
     )
-
     q2 = (
-        select(krw_amount.label("amt"), DeliveryHistory.statement_json.label("stmt_json"))
+        select(
+            krw_amount.label("amt"),
+            DeliveryHistory.statement_json.label("stmt_json"),
+            DeliveryHistory.order_id.label("oid"),
+            Product.group_id.label("gid"),
+        )
         .select_from(DeliveryHistory)
         .join(DeliveryHistoryItem, DeliveryHistory.id == DeliveryHistoryItem.delivery_id)
         .join(SalesOrderItem, DeliveryHistoryItem.order_item_id == SalesOrderItem.id)
         .join(SalesOrder, DeliveryHistory.order_id == SalesOrder.id)
-        .join(Product, SalesOrderItem.product_id == Product.id)
+        .outerjoin(Product, SalesOrderItem.product_id == Product.id)
         .where(
             SalesOrder.status == OrderStatus.PARTIALLY_DELIVERED,
             or_(DeliveryHistory.statement_json.is_not(None), DeliveryHistory.is_export == True),  # noqa: E712
@@ -1188,18 +1394,27 @@ async def _get_system_sales_total_krw(
             get_month_filter(EFFECTIVE_SALES_DATE, year, month),
         )
     )
+    rows1 = (await db.execute(q1)).all()
+    rows2 = (await db.execute(q2)).all()
+    group_to_major = await _build_group_to_major_map(db)
+    fallback_ids = {
+        int(oid) for _, oid, gid in rows1 if oid and not (group_to_major.get(gid) if gid else None)
+    } | {
+        int(oid) for _, _, oid, gid in rows2 if oid and not (group_to_major.get(gid) if gid else None)
+    }
+    order_fallback_major = await _get_order_primary_major_group_map(db, fallback_ids, group_to_major)
 
-    if major_group_id is not None:
-        subq = select(ProductGroup.id).where(ProductGroup.parent_id == major_group_id)
-        group_filter = and_(Product.group_id.in_(subq) | (Product.group_id == major_group_id))
-        q1 = q1.where(group_filter)
-        q2 = q2.where(group_filter)
-
-    total = float((await db.execute(q1)).scalar() or 0.0)
-    for amt, stmt_j in (await db.execute(q2)).all():
+    total = 0.0
+    for amt, oid, gid in rows1:
+        eff_mg = group_to_major.get(gid) if gid else (order_fallback_major.get(int(oid)) if oid else None)
+        if eff_mg == major_group_id:
+            total += float(amt or 0.0)
+    for amt, stmt_j, oid, gid in rows2:
         if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
             continue
-        total += float(amt or 0.0)
+        eff_mg = group_to_major.get(gid) if gid else (order_fallback_major.get(int(oid)) if oid else None)
+        if eff_mg == major_group_id:
+            total += float(amt or 0.0)
     return round(total, 2)
 
 
@@ -1340,6 +1555,7 @@ async def get_annual_analysis(
         select(
             s_yr_expr.label("yy"),
             s_mo_expr.label("mm"),
+            DeliveryHistory.order_id.label("oid"),
             Product.group_id.label("gid"),
             func.coalesce(func.sum(s_krw_val), 0.0).label("v"),
         )
@@ -1353,13 +1569,14 @@ async def get_annual_analysis(
             EFFECTIVE_SALES_DATE.is_not(None),
             s_yr_expr.in_(target_years),
         )
-        .group_by(s_yr_expr, s_mo_expr, Product.group_id)
+        .group_by(s_yr_expr, s_mo_expr, DeliveryHistory.order_id, Product.group_id)
     )
 
     q_sys_sales_partial = (
         select(
             s_yr_expr.label("yy"),
             s_mo_expr.label("mm"),
+            DeliveryHistory.order_id.label("oid"),
             Product.group_id.label("gid"),
             s_krw_val.label("v"),
             DeliveryHistory.statement_json.label("stmt_json"),
@@ -1377,29 +1594,43 @@ async def get_annual_analysis(
         )
     )
 
-    def _gid_to_key(gid: Optional[int]) -> str:
+    full_rows = (await db.execute(q_sys_sales_full)).all()
+    partial_rows = (await db.execute(q_sys_sales_partial)).all()
+
+    fallback_order_ids = {
+        int(oid) for _, _, oid, gid, _ in full_rows
+        if oid and not (group_to_major.get(gid) if gid else None)
+    } | {
+        int(oid) for _, _, oid, gid, _, _ in partial_rows
+        if oid and not (group_to_major.get(gid) if gid else None)
+    }
+    order_fallback_major = await _get_order_primary_major_group_map(db, fallback_order_ids, group_to_major)
+
+    def _gid_to_key(gid: Optional[int], order_id: Optional[int] = None) -> str:
         mg_id = group_to_major.get(gid) if gid else None
+        if mg_id is None and order_id is not None:
+            mg_id = order_fallback_major.get(int(order_id))
         if mg_id and f"group:{mg_id}" in div_meta:
             return f"group:{mg_id}"
         ensure_div_meta("other:미분류", "미분류")
         return "other:미분류"
 
-    for yy, mm, gid, v in (await db.execute(q_sys_sales_full)).all():
+    for yy, mm, oid, gid, v in full_rows:
         if not yy or not mm:
             continue
         y_int, m_int = int(yy), int(mm)
         if y_int in sys_sales and 1 <= m_int <= 12:
-            dk = _gid_to_key(gid)
+            dk = _gid_to_key(gid, oid)
             sys_sales[y_int][m_int][dk] = sys_sales[y_int][m_int].get(dk, 0.0) + float(v or 0.0)
 
-    for yy, mm, gid, v, stmt_j in (await db.execute(q_sys_sales_partial)).all():
+    for yy, mm, oid, gid, v, stmt_j in partial_rows:
         if isinstance(stmt_j, dict) and set(stmt_j.keys()) == {"extra_statements"}:
             continue
         if not yy or not mm:
             continue
         y_int, m_int = int(yy), int(mm)
         if y_int in sys_sales and 1 <= m_int <= 12:
-            dk = _gid_to_key(gid)
+            dk = _gid_to_key(gid, oid)
             sys_sales[y_int][m_int][dk] = sys_sales[y_int][m_int].get(dk, 0.0) + float(v or 0.0)
 
     # 4. 시스템 월별 매입 로드 (prev_year, year 대상: 구매발주 + 외주발주 + 대금지급기안)
