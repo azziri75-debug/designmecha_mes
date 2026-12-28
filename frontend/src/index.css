@@ -196,6 +196,20 @@ html.light-mode,
   }
 }
 
+/* A4 결재양식 내부 콤보박스·입력창은 다크모드에서도 항상 흰 배경/검정 글자 유지 */
+.a4-paper-root,
+.a4-paper-root select,
+.a4-paper-root input,
+.a4-paper-root textarea {
+  color-scheme: light !important;
+}
+.a4-paper-root select,
+.a4-paper-root select option,
+.a4-paper-root select optgroup {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+
 /* 버튼 공통 미세 인터랙션 */
 button:not(:disabled):active {
   transform: scale(0.97);

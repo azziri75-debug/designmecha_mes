@@ -225,7 +225,7 @@ const InternalDraftForm = ({ data = {}, onChange, isReadOnly, currentUser, docum
                                 <select
                                     value={data.dept || ''}
                                     onChange={(e) => handleChange({ dept: e.target.value })}
-                                    style={{ border: 'none', width: '100%', outline: 'none', background: 'transparent', cursor: 'pointer', fontSize: '14px', padding: '2px 0' }}
+                                    style={{ border: 'none', width: '100%', outline: 'none', backgroundColor: '#ffffff', color: '#000000', colorScheme: 'light', cursor: 'pointer', fontSize: '14px', padding: '2px 0' }}
                                 >
                                     <option value="">-- 부서 선택 --</option>
                                     <optgroup label="── 부서">

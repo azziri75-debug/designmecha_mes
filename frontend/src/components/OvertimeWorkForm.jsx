@@ -7,7 +7,9 @@ const selectStyle = {
     border: 'none',
     borderBottom: '1px solid #ccc',
     outline: 'none',
-    backgroundColor: 'transparent',
+    backgroundColor: '#ffffff',
+    color: '#000000',
+    colorScheme: 'light',
     fontSize: '14px',
     padding: '2px 4px',
     cursor: 'pointer'

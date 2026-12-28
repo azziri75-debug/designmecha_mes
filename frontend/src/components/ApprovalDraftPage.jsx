@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
     Box, Button, TextField, Typography, Paper, Tabs, Tab,
-    IconButton, Select, MenuItem, InputLabel, FormControl
+    IconButton, Select, MenuItem, InputLabel, FormControl,
+    createTheme, ThemeProvider
 } from '@mui/material';
 import { Printer, FileDown, Plus, Trash2, FileText, Send, UserCheck, X, CheckCircle2, MessageSquare } from 'lucide-react';
 import html2canvas from 'html2canvas';
@@ -27,6 +28,31 @@ import PurchaseOrderForm from './PurchaseOrderForm';
 import ImportPurchaseOrderForm from './ImportPurchaseOrderForm';
 import BusinessTripExpenseForm from './BusinessTripExpenseForm';
 import ApprovalGrid from './ApprovalGrid';
+
+const a4LightTheme = createTheme({
+    palette: {
+        mode: 'light',
+        background: { default: '#ffffff', paper: '#ffffff' },
+        text: { primary: '#000000', secondary: '#4b5563' },
+    },
+    components: {
+        MuiPaper: {
+            styleOverrides: {
+                root: { backgroundColor: '#ffffff', color: '#000000', backgroundImage: 'none' },
+            },
+        },
+        MuiMenu: {
+            styleOverrides: {
+                paper: { backgroundColor: '#ffffff', color: '#000000', backgroundImage: 'none' },
+            },
+        },
+        MuiMenuItem: {
+            styleOverrides: {
+                root: { color: '#000000' },
+            },
+        },
+    },
+});
 
 const DOC_TYPES = [
     { value: 'INTERNAL_DRAFT', label: '내부기안' },
@@ -609,7 +635,8 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                         sx={{ 
                             px: 2,
                             borderTop: '1px solid #f3f4f6',
-                            '& .MuiTab-root': { fontSize: '13px', minHeight: '48px' }
+                            '& .MuiTab-root': { fontSize: '13px', minHeight: '48px', color: '#4b5563' },
+                            '& .MuiTab-root.Mui-selected': { color: '#1d4ed8', fontWeight: 700 }
                         }}
                     >
                         {DOC_TYPES.map(type => (
@@ -713,6 +740,7 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
             )}
 
             <Box sx={{ width: '100%', overflowX: 'auto', pb: 4, display: 'block' }}>
+                <ThemeProvider theme={a4LightTheme}>
                 <Paper
                     ref={printRef}
                     className="a4-paper-root print-safe-area"
@@ -731,6 +759,7 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                         fontFamily: '"Malgun Gothic", "Dotum", sans-serif',
                         position: 'relative',
                         color: '#000000',
+                        colorScheme: 'light',
                         boxSizing: 'border-box',
                         overflow: 'hidden', // A4 영역 밖으로 나가지 않게 고정
                         flexShrink: 0,
@@ -751,9 +780,22 @@ const ApprovalDraftPage = ({ documentData: initialData, onSave, onCancel }) => {
                         {renderFormBody()}
                     </Box>
                 </Paper>
+                </ThemeProvider>
             </Box>
 
             <style>{`
+                .a4-paper-root,
+                .a4-paper-root select,
+                .a4-paper-root input,
+                .a4-paper-root textarea {
+                    color-scheme: light !important;
+                }
+                .a4-paper-root select,
+                .a4-paper-root select option,
+                .a4-paper-root select optgroup {
+                    background-color: #ffffff !important;
+                    color: #000000 !important;
+                }
                 @media (max-width: 768px) {
                     .a4-paper-root { 
                         width: 100% !important; 

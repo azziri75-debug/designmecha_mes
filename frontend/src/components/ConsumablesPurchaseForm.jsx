@@ -51,12 +51,12 @@ const ProductNameAutocomplete = ({ value, onChange, isReadOnly, consumableProduc
                 )}
             </Box>
             {open && filtered.length > 0 && (
-                <Paper elevation={6} sx={{ position: 'absolute', top: '100%', left: 0, minWidth: 220, zIndex: 1500, maxHeight: 200, overflowY: 'auto', border: '1px solid #e0e0e0', borderRadius: 1, mt: 0.3 }}>
+                <Paper elevation={6} sx={{ position: 'absolute', top: '100%', left: 0, minWidth: 220, zIndex: 1500, maxHeight: 200, overflowY: 'auto', bgcolor: '#ffffff', color: '#000000', backgroundImage: 'none', border: '1px solid #e0e0e0', borderRadius: 1, mt: 0.3 }}>
                     {filtered.map((p, i) => (
                         <Box key={p.id} onMouseDown={() => handleSelect(p)}
-                            sx={{ px: 1.5, py: 0.8, cursor: 'pointer', borderBottom: i < filtered.length - 1 ? '1px solid #f0f0f0' : 'none', '&:hover': { bgcolor: '#e8f5e9' } }}>
-                            <Typography variant="body2" fontWeight="bold" sx={{ fontSize: '12px', lineHeight: 1.3 }}>{p.name}</Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '11px' }}>
+                            sx={{ px: 1.5, py: 0.8, cursor: 'pointer', bgcolor: '#ffffff', borderBottom: i < filtered.length - 1 ? '1px solid #f0f0f0' : 'none', '&:hover': { bgcolor: '#e8f5e9' } }}>
+                            <Typography variant="body2" fontWeight="bold" sx={{ fontSize: '12px', lineHeight: 1.3, color: '#000000' }}>{p.name}</Typography>
+                            <Typography variant="caption" sx={{ fontSize: '11px', color: '#555555' }}>
                                 {[p.specification, p.material, p.partner_name].filter(Boolean).join(' · ')}
                             </Typography>
                         </Box>
@@ -95,12 +95,12 @@ const ProductNameField = ({ value, onChange, isReadOnly, consumableProducts }) =
                 InputProps={{ endAdornment: inputVal ? (<IconButton size="small" onMouseDown={() => { setInputVal(''); setOpen(false); onChange(null); }} sx={{ p: 0.3 }}><X size={14} /></IconButton>) : null }}
             />
             {open && filtered.length > 0 && (
-                <Paper elevation={6} sx={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 1500, maxHeight: 220, overflowY: 'auto', border: '1px solid #e0e0e0', borderRadius: 1, mt: 0.5 }}>
+                <Paper elevation={6} sx={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 1500, maxHeight: 220, overflowY: 'auto', bgcolor: '#ffffff', color: '#000000', backgroundImage: 'none', border: '1px solid #e0e0e0', borderRadius: 1, mt: 0.5 }}>
                     {filtered.map((p, i) => (
                         <Box key={p.id} onMouseDown={() => handleSelect(p)}
-                            sx={{ px: 1.5, py: 1, cursor: 'pointer', borderBottom: i < filtered.length - 1 ? '1px solid #f0f0f0' : 'none', '&:hover': { bgcolor: '#e8f5e9' }, '&:active': { bgcolor: '#c8e6c9' } }}>
-                            <Typography variant="body2" fontWeight="bold" sx={{ lineHeight: 1.3 }}>{p.name}</Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.2 }}>
+                            sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: '#ffffff', borderBottom: i < filtered.length - 1 ? '1px solid #f0f0f0' : 'none', '&:hover': { bgcolor: '#e8f5e9' }, '&:active': { bgcolor: '#c8e6c9' } }}>
+                            <Typography variant="body2" fontWeight="bold" sx={{ lineHeight: 1.3, color: '#000000' }}>{p.name}</Typography>
+                            <Typography variant="caption" sx={{ lineHeight: 1.2, color: '#555555' }}>
                                 {[p.specification, p.material, p.partner_name].filter(Boolean).join(' · ')}
                             </Typography>
                         </Box>
