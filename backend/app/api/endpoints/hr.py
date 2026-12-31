@@ -131,6 +131,125 @@ def _business_days_between(start: date, end: date) -> int:
     return count
 
 
+def _parse_iso_date(raw_val) -> Optional[date]:
+    """다양한 형식의 날짜 값을 date 객체로 안전하게 파싱 (실패 시 None)"""
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, datetime):
+        return raw_val.date()
+    if isinstance(raw_val, date):
+        return raw_val
+    s = str(raw_val).strip()
+    if not s:
+        return None
+    s = s.split('T')[0].split(' ')[0].replace('.', '-').replace('/', '-')
+    if not s:
+        return None
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def _extract_doc_years(doc_type: str, content: dict) -> set[int]:
+    """결재 문서 내용에서 실제 근태 적용 연도 집합을 추출"""
+    content = content or {}
+    if doc_type in ("VACATION", "LEAVE_REQUEST"):
+        s_date = _parse_iso_date(content.get("start_date") or content.get("date"))
+        if s_date is None:
+            return set()
+        e_date = _parse_iso_date(content.get("end_date")) or s_date
+        if e_date < s_date:
+            e_date = s_date
+        return set(range(s_date.year, e_date.year + 1))
+    if doc_type in ("EARLY_LEAVE", "OVERTIME"):
+        d_date = _parse_iso_date(content.get("date"))
+        return {d_date.year} if d_date is not None else set()
+    return set()
+
+
+def _calc_vacation_days_for_year(content: dict, year: int) -> Optional[tuple[str, float, str]]:
+    """특정 연도에 해당하는 휴가(연차/반차/병가/경조) 유형, 일수, 표시 라벨 계산"""
+    content = content or {}
+    vacation_type = str(content.get("vacation_type") or content.get("leave_type") or "연차").strip() or "연차"
+    s_date = _parse_iso_date(content.get("start_date") or content.get("date"))
+    if s_date is None:
+        return None
+    e_date = _parse_iso_date(content.get("end_date")) or s_date
+    if e_date < s_date:
+        e_date = s_date
+
+    is_half_day = ("반차" in vacation_type) or (vacation_type == "반차(Half-day)")
+    if is_half_day:
+        if s_date.year != year:
+            return None
+        return (vacation_type, 0.5, s_date.isoformat())
+
+    year_start_d = date(year, 1, 1)
+    year_end_d = date(year, 12, 31)
+    if e_date < year_start_d or s_date > year_end_d:
+        return None
+
+    clamped_s = max(s_date, year_start_d)
+    clamped_e = min(e_date, year_end_d)
+    applied_value = float(_business_days_between(clamped_s, clamped_e))
+    date_label = f"{s_date.isoformat()} ~ {e_date.isoformat()}" if e_date != s_date else s_date.isoformat()
+    return (vacation_type, applied_value, date_label)
+
+
+def _calc_early_leave_hours_for_year(
+    content: dict, year: int, work_end_minutes: int
+) -> Optional[tuple[float, str]]:
+    """특정 연도에 해당하는 외출/조퇴 시간과 표시 날짜 계산"""
+    content = content or {}
+    d_date = _parse_iso_date(content.get("date"))
+    if d_date is None or d_date.year != year:
+        return None
+
+    leave_type = content.get("leave_type") or content.get("type") or "조퇴"
+    leave_time_str = content.get("leave_time") or content.get("time")
+    return_time_str = content.get("return_time") or content.get("end_time")
+    applied_value = 0.0
+
+    try:
+        if leave_type in ("외출", "Outing") and return_time_str:
+            m_leave = _to_minutes(leave_time_str) if leave_time_str else 0
+            m_return = _to_minutes(return_time_str)
+            applied_value = round(_net_minutes(m_leave, m_return) / 60.0, 2)
+        elif leave_time_str:
+            m_leave = _to_minutes(leave_time_str)
+            applied_value = round(_net_minutes(m_leave, work_end_minutes) / 60.0, 2)
+    except (ValueError, TypeError, AttributeError):
+        applied_value = 0.0
+
+    return (applied_value, d_date.isoformat())
+
+
+def _calc_overtime_hours_for_year(content: dict, year: int) -> Optional[tuple[float, str]]:
+    """특정 연도에 해당하는 특근/야근 시간과 표시 날짜 계산"""
+    content = content or {}
+    d_date = _parse_iso_date(content.get("date"))
+    if d_date is None or d_date.year != year:
+        return None
+
+    start_time_str = content.get("start_time")
+    end_time_str = content.get("end_time")
+    applied_value = 0.0
+
+    try:
+        if start_time_str and end_time_str:
+            m_start = _to_minutes(start_time_str)
+            m_end = _to_minutes(end_time_str)
+            delta = m_end - m_start
+            if delta < 0:
+                delta += 1440  # 자정 넘어가는 경우
+            applied_value = round(delta / 60.0, 2)
+    except (ValueError, TypeError, AttributeError):
+        applied_value = 0.0
+
+    return (applied_value, d_date.isoformat())
+
+
 def calculate_base_days(join_date: date, target_year: int) -> float:
     """사내 규정 반영 연차 계산 로직"""
     if not join_date:
@@ -230,42 +349,14 @@ async def get_attendance_summary(
         content = doc.content or {}
 
         if doc.doc_type in ["VACATION", "LEAVE_REQUEST"]:
-            vacation_type = content.get("vacation_type", "연차")
-            start_date_str = content.get("start_date")
-            end_date_str = content.get("end_date") or start_date_str
+            res = _calc_vacation_days_for_year(content, year)
+            if res is None:
+                continue
+            vacation_type, applied_value, date_label = res
 
-            date_label = start_date_str
-            applied_value = 0.0
-
-            if vacation_type == "반차(Half-day)" or vacation_type == "반차":
-                applied_value = 0.5
-            else:
-                if start_date_str:
-                    try:
-                        s_date = date.fromisoformat(str(start_date_str).split('T')[0])
-                        e_date = date.fromisoformat(str(end_date_str).split('T')[0]) if end_date_str else s_date
-                        
-                        # 타겟 연도에 포함되는지 검사: 양 끝 모두 해당 연도와 다르면 스킵
-                        if s_date.year != year and e_date.year != year:
-                            continue
-                        
-                        # 연도 경계: 해당 연도 내 날짜로 클램핑하여 정확한 일수 계산
-                        clamped_s = max(s_date, date(year, 1, 1))
-                        clamped_e = min(e_date, date(year, 12, 31))
-                        applied_value = float(_business_days_between(clamped_s, clamped_e))
-                        
-                        s_pure = str(start_date_str).split('T')[0]
-                        e_pure = str(end_date_str).split('T')[0] if end_date_str else s_pure
-                        if e_pure and e_pure != s_pure:
-                            date_label = f"{s_pure} ~ {e_pure}"
-                        else:
-                            date_label = s_pure
-                    except (ValueError, TypeError):
-                        applied_value = 1.0
-
-            if vacation_type == "병가":
+            if vacation_type in ("병가", "SICK"):
                 total_sick_leave_days += applied_value
-            elif vacation_type == "경조휴가":
+            elif vacation_type in ("경조휴가", "경조사", "EVENT"):
                 total_event_leave_days += applied_value
             else:
                 total_vacation_days += applied_value
@@ -282,35 +373,10 @@ async def get_attendance_summary(
             ))
 
         elif doc.doc_type == "EARLY_LEAVE":
-            leave_type = content.get("leave_type") or content.get("type", "조퇴")
-            # 🚨 타임존 찌꺼기 방어
-            raw_date = content.get("date")
-            date_label = str(raw_date).split('T')[0] if raw_date else raw_date
-            
-            applied_value = 0.0
-
-            leave_time_str = content.get("leave_time") or content.get("time")
-            return_time_str = content.get("return_time") or content.get("end_time")
-
-            try:
-                if leave_type in ("외출", "Outing") and return_time_str:
-                    # 외출: return_time - leave_time (점심 제외)
-                    m_leave = _to_minutes(leave_time_str) if leave_time_str else 0
-                    m_return = _to_minutes(return_time_str)
-                    applied_value = round(_net_minutes(m_leave, m_return) / 60.0, 2)
-                else:
-                    # 조퇴: leave_time ~ work_end_time (점심 제외)
-                    if leave_time_str:
-                        m_leave = _to_minutes(leave_time_str)
-                        applied_value = round(_net_minutes(m_leave, work_end_minutes) / 60.0, 2)
-                            
-                # 년도 필터 확인
-                raw_pure = str(raw_date).split('T')[0] if raw_date else str(now_kst().date())
-                check_date = date.fromisoformat(raw_pure)
-                if check_date.year != year:
-                    continue
-            except (ValueError, TypeError, AttributeError):
-                applied_value = 0.0
+            res = _calc_early_leave_hours_for_year(content, year, work_end_minutes)
+            if res is None:
+                continue
+            applied_value, date_label = res
 
             total_leave_outing_hours += applied_value
             document_items.append(AttendanceDocItem(
@@ -324,28 +390,10 @@ async def get_attendance_summary(
             ))
 
         elif doc.doc_type == "OVERTIME":
-            raw_date = content.get("date")
-            date_label = str(raw_date).split('T')[0] if raw_date else raw_date
-            start_time_str = content.get("start_time")
-            end_time_str = content.get("end_time")
-            applied_value = 0.0
-
-            try:
-                if start_time_str and end_time_str:
-                    m_start = _to_minutes(start_time_str)
-                    m_end = _to_minutes(end_time_str)
-                    delta = m_end - m_start
-                    if delta < 0:
-                        delta += 1440  # 자정 넘어가는 경우
-                    applied_value = round(delta / 60.0, 2)
-                    
-                # 년도 필터 확인
-                raw_pure = str(raw_date).split('T')[0] if raw_date else str(now_kst().date())
-                check_date = date.fromisoformat(raw_pure)
-                if check_date.year != year:
-                    continue
-            except (ValueError, TypeError, AttributeError):
-                applied_value = 0.0
+            res = _calc_overtime_hours_for_year(content, year)
+            if res is None:
+                continue
+            applied_value, date_label = res
 
             total_overtime_hours += applied_value
             document_items.append(AttendanceDocItem(
@@ -687,27 +735,25 @@ async def get_monthly_attendance(
         applied_unit = "일"
 
         if doc.doc_type in ["VACATION", "LEAVE_REQUEST"]:
-            s_str = content.get("start_date")
-            e_str = content.get("end_date") or s_str
-            if not s_str: continue
-            
-            try:
-                s_date = date.fromisoformat(str(s_str).split('T')[0])
-                e_date = date.fromisoformat(str(e_str).split('T')[0]) if e_str else s_date
-                
-                # 해당 월에 하루라도 걸쳐 있는지 확인
-                if not (s_date <= end_date and e_date >= start_date):
-                    continue
-                
-                s_pure = str(s_str).split('T')[0]
-                e_pure = str(e_str).split('T')[0] if e_str else s_pure
-                doc_date_str = f"{s_pure} ~ {e_pure}" if s_pure != e_pure else s_pure
-                v_type = content.get("vacation_type", "")
-                if "반차" in v_type:
-                    applied_value = 0.5
-                else:
-                    applied_value = float(_business_days_between(s_date, e_date))
-            except: continue
+            s_date = _parse_iso_date(content.get("start_date") or content.get("date"))
+            if s_date is None:
+                continue
+            e_date = _parse_iso_date(content.get("end_date")) or s_date
+            if e_date < s_date:
+                e_date = s_date
+
+            # 해당 월에 하루라도 걸쳐 있는지 확인
+            if not (s_date <= end_date and e_date >= start_date):
+                continue
+
+            s_pure = s_date.isoformat()
+            e_pure = e_date.isoformat()
+            doc_date_str = f"{s_pure} ~ {e_pure}" if s_pure != e_pure else s_pure
+            v_type = str(content.get("vacation_type") or content.get("leave_type") or "")
+            if "반차" in v_type:
+                applied_value = 0.5
+            else:
+                applied_value = float(_business_days_between(s_date, e_date))
 
         elif doc.doc_type == "EARLY_LEAVE":
             d_str = content.get("date")
@@ -939,49 +985,23 @@ async def sync_annual_leave_usage(db: AsyncSession, staff_id: int, year: int):
     for doc in docs:
         content = doc.content or {}
         if doc.doc_type in ["VACATION", "LEAVE_REQUEST"]:
-            v_type = content.get("vacation_type", "연차")
-            val = 0.0
-            
-            try:
-                s_date = date.fromisoformat(str(content.get("start_date")).split('T')[0])
-                raw_end = content.get("end_date") or content.get("start_date")
-                e_date = date.fromisoformat(str(raw_end).split('T')[0])
-                
-                # 년도 필터 확인: 양 끝 모두 해당 연도와 다르면 스킵
-                if s_date.year != year and e_date.year != year:
-                    continue
-                    
-                if "반차" in v_type:
-                    val = 0.5
-                else:
-                    # 연도 경계: 해당 연도 내 날짜로 클램핑하여 정확한 일수 계산
-                    clamped_s = max(s_date, date(year, 1, 1))
-                    clamped_e = min(e_date, date(year, 12, 31))
-                    val = float(_business_days_between(clamped_s, clamped_e))
-            except: val = 1.0
-            
-            if v_type == "병가": s_days += val
-            elif v_type == "경조휴가": e_days += val
-            else: v_days += val
-            
+            res = _calc_vacation_days_for_year(content, year)
+            if res is None:
+                continue
+            v_type, val, _ = res
+
+            if v_type in ("병가", "SICK"):
+                s_days += val
+            elif v_type in ("경조휴가", "경조사", "EVENT"):
+                e_days += val
+            else:
+                v_days += val
+
         elif doc.doc_type == "EARLY_LEAVE":
-            try:
-                raw_date = content.get("date")
-                if raw_date:
-                    d_date = date.fromisoformat(str(raw_date).split('T')[0])
-                    if d_date.year != year:
-                        continue
-                        
-                t_str = content.get("leave_time") or content.get("time")
-                ret_str = content.get("return_time") or content.get("end_time")
-                if (content.get("leave_type") or content.get("type")) in ("외출", "Outing") and ret_str:
-                    m1 = _to_minutes(t_str)
-                    m2 = _to_minutes(ret_str)
-                    o_hours += round(_net_minutes(m1, m2) / 60.0, 2)
-                elif t_str:
-                    m1 = _to_minutes(t_str)
-                    o_hours += round(_net_minutes(m1, work_end_minutes) / 60.0, 2)
-            except: pass
+            res = _calc_early_leave_hours_for_year(content, year, work_end_minutes)
+            if res is None:
+                continue
+            o_hours += res[0]
             
     record = await get_or_create_annual_leave(db, staff_id, year)
     

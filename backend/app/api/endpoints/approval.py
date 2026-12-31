@@ -34,7 +34,7 @@ from app.schemas.approval import (
     ApprovalAttachmentCreate, ApprovalAttachmentBase,
     AdminResetStepsRequest,
 )
-from app.api.endpoints.hr import get_or_create_annual_leave, _business_days_between, sync_annual_leave_usage
+from app.api.endpoints.hr import get_or_create_annual_leave, _business_days_between, sync_annual_leave_usage, _extract_doc_years
 
 router = APIRouter()
 
@@ -1565,18 +1565,12 @@ async def process_approval(
         
         # 연차 동기화 (차감된 것 복구)
         if doc.doc_type in ["VACATION", "EARLY_LEAVE", "LEAVE_REQUEST"]:
-            # year can be extracted from doc.created_at or start_date
-            content = doc.content or {}
-            target_year = doc.created_at.year
-            if content.get("start_date"):
-                try: target_year = int(content.get("start_date")[:4])
-                except: pass
-            elif content.get("date"):
-                try: target_year = int(content.get("date")[:4])
-                except: pass
-            
+            target_years = _extract_doc_years(doc.doc_type, doc.content or {})
+            if not target_years and doc.created_at:
+                target_years = {doc.created_at.year}
             await db.flush() # Ensure doc status is REJECTED in session
-            await sync_annual_leave_usage(db, doc.author_id, target_year)
+            for target_year in sorted(target_years):
+                await sync_annual_leave_usage(db, doc.author_id, target_year)
         
         # 구매발주/외주발주 상태 동기화 (반려 시 롤백)
         if doc.doc_type == "PURCHASE_ORDER" or doc.reference_id:
@@ -1840,24 +1834,34 @@ async def create_attendance_record(db: AsyncSession, doc: ApprovalDocument):
             # 🚨 수정: 시간/타임존 찌꺼기가 묻어와도 무조건 YYYY-MM-DD만 파싱하도록 방어
             start_date = date.fromisoformat(str(start_date_str).split('T')[0])
             end_date = date.fromisoformat(str(end_date_str).split('T')[0]) if end_date_str else start_date
+            if end_date < start_date:
+                end_date = start_date
             v_type = content.get("vacation_type") or content.get("leave_type") or "연차"
-            
-            # 연차 레코드 조회/생성
-            leave_record = await get_or_create_annual_leave(db, doc.author_id, start_date.year)
-            
-            # 사용 일수 계산
-            if v_type in ["반차", "반차(Half-day)"]:
-                applied_days = 0.5
+            is_half_day = ("반차" in v_type) or (v_type == "반차(Half-day)")
+
+            # 연도별 연차 레코드 업데이트 (연도 경계 휴가는 각 연도에 분할 가산)
+            if is_half_day:
+                year_allocations = [(start_date.year, 0.5)]
             else:
-                applied_days = float(_business_days_between(start_date, end_date))
-            
-            # 연차 유형별 업데이트
-            if v_type in ["병가", "SICK"]:
-                leave_record.sick_leave_days += applied_days
-            elif v_type in ["경조사", "경조휴가", "EVENT"]:
-                leave_record.event_leave_days += applied_days
-            else: # 연차, 반차 등
-                leave_record.used_leave_hours += applied_days * 8.0
+                year_allocations = [
+                    (
+                        y,
+                        float(_business_days_between(
+                            max(start_date, date(y, 1, 1)),
+                            min(end_date, date(y, 12, 31)),
+                        )),
+                    )
+                    for y in range(start_date.year, end_date.year + 1)
+                ]
+
+            for target_year, applied_days in year_allocations:
+                leave_record = await get_or_create_annual_leave(db, doc.author_id, target_year)
+                if v_type in ["병가", "SICK"]:
+                    leave_record.sick_leave_days += applied_days
+                elif v_type in ["경조사", "경조휴가", "EVENT"]:
+                    leave_record.event_leave_days += applied_days
+                else: # 연차, 반차 등
+                    leave_record.used_leave_hours += applied_days * 8.0
             
             # 개별 근태 기록 생성
             curr = start_date
@@ -2124,6 +2128,7 @@ async def update_document(
 
         await _validate_attendance_time_rules(db, doc.doc_type, doc_in.content or {})
 
+        old_content = dict(doc.content or {})
         doc.title = doc_in.title
         doc.content = doc_in.content
         doc.attachment_file = doc_in.attachment_file
@@ -2320,6 +2325,13 @@ async def update_document(
                 if doc.doc_type in ["VACATION", "EARLY_LEAVE", "OVERTIME", "LEAVE_REQUEST"]:
                     await db.execute(delete(EmployeeTimeRecord).where(EmployeeTimeRecord.approval_id == doc.id))
                     await create_attendance_record(db, doc)
+                    if doc.doc_type in ["VACATION", "EARLY_LEAVE", "LEAVE_REQUEST"]:
+                        affected_years = _extract_doc_years(doc.doc_type, old_content) | _extract_doc_years(doc.doc_type, doc.content or {})
+                        if not affected_years and doc.created_at:
+                            affected_years = {doc.created_at.year}
+                        await db.flush()
+                        for target_year in sorted(affected_years):
+                            await sync_annual_leave_usage(db, doc.author_id, target_year)
                 elif doc.doc_type in ["SUPPLIES", "CONSUMABLES_PURCHASE"]:
                     await process_consumables(db, doc)
     
@@ -2463,15 +2475,19 @@ async def delete_document(
     
     # [Fix] 전자결재 문서와 연계된 Attendance 기록 물리적 삭제 (찌꺼기 제거)
     # EmployeeTimeRecord is imported at top of file from app.models.basics
-    if doc.doc_type in ["VACATION", "EARLY_LEAVE", "OVERTIME"]:
+    if doc.doc_type in ["VACATION", "LEAVE_REQUEST", "EARLY_LEAVE", "OVERTIME"]:
         await db.execute(delete(EmployeeTimeRecord).where(EmployeeTimeRecord.approval_id == doc_id))
         print(f"Deleted related EmployeeTimeRecord entries for document {doc_id}")
 
     await db.commit()
     
     # [Fix] 잔여 연차 동기화 (commit 직후 호출)
-    if doc.doc_type in ["VACATION", "EARLY_LEAVE"]:
-        await sync_annual_leave_usage(db, doc.author_id, doc.created_at.year)
+    if doc.doc_type in ["VACATION", "LEAVE_REQUEST", "EARLY_LEAVE"]:
+        target_years = _extract_doc_years(doc.doc_type, doc.content or {})
+        if not target_years and doc.created_at:
+            target_years = {doc.created_at.year}
+        for target_year in sorted(target_years):
+            await sync_annual_leave_usage(db, doc.author_id, target_year)
         
     return {"message": "삭제되었습니다."}
 async def sync_reference_status(db: AsyncSession, doc: ApprovalDocument):
